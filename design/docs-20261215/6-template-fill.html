@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Docs — fill a template</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+<style>
+  body { height: 100vh; overflow: hidden; }
+  .work { display: grid; grid-template-columns: 340px 1fr; height: calc(100vh - var(--topbar-h)); border-top: 1px solid var(--border); }
+  .fill { border-right: 1px solid var(--border); padding: 20px 20px 0; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); }
+  .fill h2 { margin: 0; font-size: 16px; font-weight: var(--fw-semibold); color: var(--text-strong); }
+  .fill .hint { font-size: var(--fs-sm); color: var(--text-muted); margin: 2px 0 16px; }
+  .ai-box { border: 1px solid var(--border); border-radius: 10px; padding: 12px; background: linear-gradient(160deg, #F1F2FF, var(--bg-subtle) 70%); border-color: var(--blue-wash-border); margin-bottom: 18px; }
+  .ai-box .t { display: flex; align-items: center; gap: 7px; font-size: var(--fs-sm); font-weight: var(--fw-semibold); color: var(--text-strong); }
+  .ai-box .t svg { width: 15px; height: 15px; color: var(--accent); }
+  .ai-box .brief { margin: 8px 0 10px; background: #fff; border: 1px solid var(--border); border-radius: var(--r-md); padding: 8px 10px; font-size: var(--fs-sm); line-height: 1.5; color: var(--text); min-height: 56px; }
+  .ai-box .go { display: flex; justify-content: space-between; align-items: center; font-size: var(--fs-xs); color: var(--text-muted); }
+  .ai-box .gen { height: 28px; padding: 0 11px; border-radius: var(--r-md); background: var(--accent); color: #fff; font-size: var(--fs-sm); font-weight: var(--fw-medium); display: inline-flex; align-items: center; gap: 6px; }
+  .grp { font-size: 11px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: .06em; margin: 4px 0 8px; }
+  .f { margin-bottom: 11px; }
+  .f label { display: block; font-size: var(--fs-sm); color: var(--text-muted); margin-bottom: 4px; }
+  .f .field { color: var(--text-strong); height: 32px; font-size: var(--fs-sm); }
+  .f .field.ta { height: auto; padding: 7px 10px; line-height: 1.45; align-items: flex-start; }
+  .f2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .logo-up { display: flex; align-items: center; gap: 10px; border: 1px dashed var(--border-strong); border-radius: var(--r-md); padding: 8px 10px; font-size: var(--fs-sm); color: var(--text-muted); }
+  .logo-up .lm { width: 30px; height: 30px; border-radius: 7px; background: #1D2B4F; display: grid; place-items: center; }
+  .logo-up b { color: var(--text-strong); font-weight: var(--fw-medium); display: block; }
+  .ai-filled { color: var(--accent); font-size: var(--fs-2xs); font-weight: var(--fw-medium); margin-left: 6px; }
+  .fill-foot { margin-top: auto; border-top: 1px solid var(--border); padding: 12px 0 16px; display: flex; gap: 8px; justify-content: flex-end; background: var(--bg); }
+  .stage { background: #E7ECF1; overflow: hidden; position: relative; display: flex; justify-content: center; padding-top: 28px; }
+  .stage-bar { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: none; }
+  .zoom { position: absolute; right: 16px; bottom: 16px; display: flex; gap: 2px; background: #fff; border-radius: var(--r-md); box-shadow: var(--shadow-pop); padding: 3px; font-size: var(--fs-xs); color: var(--text-muted); align-items: center; }
+  .zoom span { padding: 4px 8px; border-radius: 4px; }
+  .zoom .on { background: var(--bg-hover); color: var(--text-strong); }
+
+  /* ---- the invoice sheet (A4 proportion) ---- */
+  .sheet { width: 640px; height: 905px; background: #fff; box-shadow: 0 0 0 1px rgba(15,15,15,.05), 0 6px 24px rgba(15,15,15,.08), 0 24px 60px rgba(15,15,15,.06); border-radius: 2px; padding: 48px 56px 40px; position: relative; color: #121419; font-size: 11.5px; line-height: 1.5; }
+  .inv-top { display: flex; justify-content: space-between; align-items: flex-start; }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand .mk { width: 34px; height: 34px; border-radius: 8px; background: #1D2B4F; display: grid; place-items: center; }
+  .brand .nm { font-size: 15px; font-weight: 700; color: #1D2B4F; letter-spacing: -0.01em; }
+  .brand .tg { font-size: 10.5px; color: #8A8D93; }
+  .inv-label { text-align: right; }
+  .inv-label .w { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; color: #1B1F23; line-height: 1; }
+  .inv-label .n { color: #8A8D93; margin-top: 6px; }
+  .imeta { display: grid; grid-template-columns: 1fr 1fr 1.3fr; margin-top: 28px; border-top: 1px solid #ECEBE8; border-bottom: 1px solid #ECEBE8; }
+  .imeta > div { padding: 12px 0; }
+  .imeta > div + div { padding-left: 18px; border-left: 1px solid #ECEBE8; }
+  .k { font-size: 9.5px; text-transform: uppercase; letter-spacing: .08em; color: #8A8D93; font-weight: 600; margin-bottom: 3px; }
+  .imeta .v { font-size: 12.5px; font-weight: 600; color: #1B1F23; }
+  .imeta .due .v { font-size: 18px; color: #1D2B4F; letter-spacing: -0.01em; }
+  .parties { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 20px; }
+  .parties b { color: #1B1F23; font-size: 12px; }
+  .parties .addr { color: #5F636A; }
+  table.li { width: 100%; border-collapse: collapse; margin-top: 24px; }
+  .li th { font-size: 9.5px; text-transform: uppercase; letter-spacing: .08em; color: #8A8D93; font-weight: 600; text-align: left; padding: 0 0 8px; border-bottom: 1.5px solid #1D2B4F; }
+  .li td { font-variant-numeric: tabular-nums; padding: 9px 0; border-bottom: 1px solid #ECEBE8; vertical-align: top; }
+  .li .r { text-align: right; }
+  .li td .d { font-weight: 600; color: #1B1F23; font-size: 12px; }
+  .li td .s { color: #8A8D93; font-size: 10.5px; margin-top: 1px; }
+  .tot { margin-left: auto; width: 250px; margin-top: 10px; font-variant-numeric: tabular-nums; }
+  .tot .ln { display: flex; justify-content: space-between; padding: 5px 0; color: #5F636A; }
+  .tot .ln.total { border-top: 1px solid #ECEBE8; margin-top: 4px; padding-top: 9px; color: #1B1F23; font-weight: 600; }
+  .tot .ln.due { background: #F1F4FA; margin-top: 8px; padding: 10px 12px; border-radius: 6px; color: #1D2B4F; font-weight: 700; font-size: 14px; }
+  .pay { display: grid; grid-template-columns: 1.2fr 1fr; gap: 24px; margin-top: 22px; padding-top: 16px; border-top: 1px solid #ECEBE8; }
+  .pay .row2 { display: grid; grid-template-columns: 90px 1fr; color: #5F636A; line-height: 1.65; }
+  .pay .row2 span:nth-child(2n) { color: #1B1F23; font-weight: 500; }
+  .pay-btn { display: inline-flex; align-items: center; gap: 6px; margin-top: 8px; background: #1D2B4F; color: #fff; font-weight: 600; border-radius: 5px; padding: 6px 11px; font-size: 11px; }
+  .note { color: #5F636A; }
+  .foot { position: absolute; left: 56px; right: 56px; bottom: 30px; display: flex; justify-content: space-between; font-size: 9.5px; color: #A3A6AB; border-top: 1px solid #F0EFEC; padding-top: 10px; }
+  .fld { background: rgba(49,65,245,.07); box-shadow: inset 0 -1.5px 0 rgba(49,65,245,.45); border-radius: 2px; padding: 0 2px; margin: 0 -2px; }
+  .fld.focus { background: rgba(49,65,245,.16); }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar" data-active="finance"></aside>
+  <div class="main">
+    <header class="topbar">
+      <nav class="crumbs"><span class="crumb"><svg width="16" height="16" viewBox="0 0 16 16" style="color:#F2703C"><path fill="currentColor" d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm.8 10.6v1.1H7.3v-1.1c-1.1-.2-2-.9-2.1-2.1h1.5c.1.5.6.9 1.4.9.9 0 1.3-.4 1.3-.9 0-.6-.5-.8-1.6-1.1-1.4-.3-2.4-.8-2.4-2.1 0-1 .8-1.8 1.9-2V3.3h1.5v1.1c1.1.2 1.8 1 1.9 2H9.2c-.1-.5-.5-.8-1.2-.8-.8 0-1.1.4-1.1.8 0 .5.5.7 1.6 1 1.5.3 2.4.9 2.4 2.2 0 1.1-.8 1.8-2.1 2z"/></svg>Finance</span><span class="sep">/</span><span class="crumb">Invoice INV-2026-0142</span><span class="pill gray" style="margin-left:10px">From template · Invoice</span></nav>
+      <div class="tools"><span class="edited">Saved</span><span class="btn bordered"><svg class="ico"><use href="#i-download"/></svg>PDF</span><span class="btn bordered">Share</span><span class="btn icon"><svg class="ico"><use href="#i-more"/></svg></span></div>
+    </header>
+    <div class="work">
+      <section class="fill">
+        <h2>Fill in the invoice</h2>
+        <div class="hint">Fields update the document as you type.</div>
+        <div class="ai-box">
+          <div class="t"><svg><use href="#i-sparkle"/></svg>Fill with AI from a brief</div>
+          <div class="brief">Invoice Harbour &amp; Co. for the 8-week forecasting pilot, onboarding for 12 stores and 3 months of support. Net 30.</div>
+          <div class="go"><span>Uses your company details</span><span class="gen"><svg class="ico-sm" style="color:#fff;width:13px;height:13px"><use href="#i-sparkle"/></svg>Fill</span></div>
+        </div>
+        <div class="grp">From</div>
+        <div class="f"><label>Company name</label><div class="field">Northwind Labs Ltd</div></div>
+        <div class="f"><label>Logo</label><div class="logo-up"><span class="lm"><svg width="16" height="16" viewBox="0 0 20 20"><path d="M5 15V5l10 10V5" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span><b>northwind-mark.svg</b>Replace or remove</span></div></div>
+        <div class="f"><label>Address</label><div class="field ta">12 Harbour Street, Bristol BS1 4QA</div></div>
+        <div class="grp" style="margin-top:6px">Invoice</div>
+        <div class="f"><label>Client<span class="ai-filled">✦ filled by AI</span></label><div class="field">Harbour &amp; Co. Ltd</div></div>
+        <div class="f2">
+          <div class="f"><label>Invoice #</label><div class="field">INV-2026-0142</div></div>
+          <div class="f"><label>Date</label><div class="field">15 Dec 2026</div></div>
+        </div>
+        <div class="f"><label>Due date</label><div class="field focus">14 Jan 2027 <span style="color:var(--text-faint);margin-left:auto;font-size:12px">Net 30</span></div></div>
+        <div class="fill-foot"><span class="btn outline">Skip</span><span class="btn primary">Done</span></div>
+      </section>
+
+      <section class="stage">
+        <div class="sheet">
+          <div class="inv-top">
+            <div class="brand"><span class="mk"><svg width="18" height="18" viewBox="0 0 20 20"><path d="M5 15V5l10 10V5" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><div><div class="nm"><span class="fld">Northwind Labs</span></div><div class="tg">Applied research for retail</div></div></div>
+            <div class="inv-label"><div class="w">Invoice</div><div class="n"><span class="fld">INV-2026-0142</span></div></div>
+          </div>
+          <div class="imeta">
+            <div><div class="k">Issued</div><div class="v"><span class="fld">15 Dec 2026</span></div></div>
+            <div><div class="k">Due</div><div class="v"><span class="fld focus">14 Jan 2027</span></div></div>
+            <div class="due"><div class="k">Amount due</div><div class="v">£8,640.00</div></div>
+          </div>
+          <div class="parties">
+            <div><div class="k">From</div><b>Northwind Labs Ltd</b><div class="addr"><span class="fld">12 Harbour Street</span><br>Bristol BS1 4QA, United Kingdom<br>VAT GB 123 4567 89</div></div>
+            <div><div class="k">Bill to</div><b><span class="fld">Harbour &amp; Co. Ltd</span></b><div class="addr">Attn: Ada Okafor, Finance<br>4 Wharf Road, Leeds LS1 2AB<br>ap@harbour.example</div></div>
+          </div>
+          <table class="li">
+            <thead><tr><th>Description</th><th class="r" style="width:50px">Qty</th><th class="r" style="width:90px">Unit price</th><th class="r" style="width:90px">Amount</th></tr></thead>
+            <tbody>
+              <tr><td><div class="d">Demand forecasting pilot</div><div class="s">8 weeks · 12 stores · 12 Jan – 6 Mar 2027</div></td><td class="r">1</td><td class="r">£5,400.00</td><td class="r">£5,400.00</td></tr>
+              <tr><td><div class="d">Store onboarding and training</div><div class="s">On-site half day per store</div></td><td class="r">12</td><td class="r">£100.00</td><td class="r">£1,200.00</td></tr>
+              <tr><td><div class="d">Priority support</div><div class="s">Monthly, response within 4 business hours</div></td><td class="r">3</td><td class="r">£200.00</td><td class="r">£600.00</td></tr>
+            </tbody>
+          </table>
+          <div class="tot">
+            <div class="ln"><span>Subtotal</span><span>£7,200.00</span></div>
+            <div class="ln"><span>VAT (20%)</span><span>£1,440.00</span></div>
+            <div class="ln total"><span>Total</span><span>£8,640.00</span></div>
+            <div class="ln due"><span>Amount due</span><span>£8,640.00</span></div>
+          </div>
+          <div class="pay">
+            <div><div class="k">Payment details</div>
+              <div class="row2"><span>Bank</span><span>Clearwater Bank</span><span>Account name</span><span>Northwind Labs Ltd</span><span>Sort code</span><span>04-00-04</span><span>Account no.</span><span>12345678</span><span>Reference</span><span>INV-2026-0142</span></div>
+            </div>
+            <div><div class="k">Notes</div><div class="note">Thank you for choosing Northwind. Payment is due within 30 days. Questions? Write to accounts@northwind.example.</div><span class="pay-btn">Pay online →</span></div>
+          </div>
+          <div class="foot"><span>Northwind Labs Ltd · Registered in England and Wales No. 09876543</span><span>Page 1 of 1</span></div>
+        </div>
+        <div class="zoom"><span>−</span><span class="on">90%</span><span>+</span><span style="border-left:1px solid var(--border);border-radius:0;margin-left:2px">A4</span></div>
+      </section>
+    </div>
+  </div>
+</div>
+<script src="shell.js"></script>
+</body>
+</html>

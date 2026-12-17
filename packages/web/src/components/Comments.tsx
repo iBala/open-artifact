@@ -51,7 +51,15 @@ export interface CommentsPanelProps {
    * to paste into an assistant — and demotes sign-in to a link beneath it.
    */
   setupInstance?: string;
+  /**
+   * Set for a doc: comments can call on the AI (when the instance has it) or
+   * on the person's own agent, carry reactions, and filter to your own.
+   */
+  docFeatures?: { aiAvailable: boolean };
 }
+
+/** Who can be called on in a doc's comments, besides people. */
+type AssistantHandle = 'AI' | 'agent';
 
 export function CommentsPanel({
   artifactId,
@@ -67,15 +75,30 @@ export function CommentsPanel({
   onChanged,
   onSignIn,
   setupInstance,
+  docFeatures,
 }: CommentsPanelProps) {
   const [showResolved, setShowResolved] = useState(false);
+  const [onlyMine, setOnlyMine] = useState(false);
+  const assistants: AssistantHandle[] = docFeatures
+    ? docFeatures.aiAvailable
+      ? ['AI', 'agent']
+      : ['agent']
+    : [];
   const candidates = useMentionCandidates(artifactId, canComment);
   const list = useRef<HTMLDivElement>(null);
   /** The last reveal acted on, so one ask brings the card up once. */
   const revealed = useRef(0);
 
-  const open = threads.filter((thread) => thread.status === 'open');
-  const resolved = threads.filter((thread) => thread.status === 'resolved');
+  // "Mine": threads I started or took part in, or that wait on my agent.
+  const visible = onlyMine
+    ? threads.filter(
+        (thread) =>
+          thread.comments.some((comment) => comment.author?.id === currentUserId) ||
+          thread.ai?.waitingForUserId === currentUserId,
+      )
+    : threads;
+  const open = visible.filter((thread) => thread.status === 'open');
+  const resolved = visible.filter((thread) => thread.status === 'resolved');
   const activeIsResolved = resolved.some((thread) => thread.id === activeThreadId);
 
   // Somebody sent here about a thread that has since been resolved would
@@ -92,7 +115,7 @@ export function CommentsPanel({
   useEffect(() => {
     if (revealCount <= revealed.current || !activeThreadId) return;
 
-    const card = list.current?.querySelector(`[data-oa-thread="${activeThreadId}"]`);
+    const card = list.current?.querySelector(`[data-oa-thread="${CSS.escape(activeThreadId)}"]`);
     if (!card) return;
 
     revealed.current = revealCount;
@@ -108,12 +131,24 @@ export function CommentsPanel({
           Comments
         </h2>
         {loading && <Spinner className="text-ink-3" />}
+        {docFeatures && !loading && threads.length > 0 && (
+          <div className="oa-seg" role="group" aria-label="Show">
+            <button type="button" aria-pressed={!onlyMine} onClick={() => setOnlyMine(false)}>
+              All
+            </button>
+            <button type="button" aria-pressed={onlyMine} onClick={() => setOnlyMine(true)}>
+              Mine
+            </button>
+          </div>
+        )}
       </header>
 
       <div ref={list} className="oa-scroll min-h-0 flex-1 overflow-y-auto px-2.5 py-2.5">
         {!loading && threads.length === 0 && (
           <p className="px-1 py-6 text-[12.5px] leading-relaxed text-ink-3">
-            {canComment
+            {canComment && docFeatures
+              ? 'Select text in the doc and press Comment, or use the box below for a note about the whole doc. Write @AI to have the AI answer.'
+              : canComment
               ? 'Select any passage in the document to comment on it, or use the box below for a note about the whole thing.'
               : onSignIn
                 ? 'No comments yet. This is where a conversation lives: on a document shared with you, you can highlight any line and comment on it right here.'
@@ -133,8 +168,14 @@ export function CommentsPanel({
             onReveal={() => onRevealThread(thread.id)}
             onChanged={onChanged}
             candidates={candidates}
+            assistants={assistants}
+            docFeatures={docFeatures}
           />
         ))}
+
+        {onlyMine && open.length === 0 && resolved.length === 0 && (
+          <p className="px-1 py-6 text-[12.5px] leading-relaxed text-ink-3">Nothing of yours here.</p>
+        )}
 
         {resolved.length > 0 && (
           <div className="mt-3">
@@ -144,7 +185,7 @@ export function CommentsPanel({
               className="flex w-full items-center gap-1.5 rounded-[--radius-sm] px-1.5 py-1.5 text-[12px] text-ink-3 transition-colors hover:bg-sunken hover:text-ink"
             >
               <Chevron open={showResolved} />
-              {resolved.length} resolved
+              {showResolved ? 'Hide resolved' : `Show resolved (${resolved.length})`}
             </button>
 
             {showResolved &&
@@ -160,6 +201,8 @@ export function CommentsPanel({
                   onReveal={() => onRevealThread(thread.id)}
                   onChanged={onChanged}
                   candidates={candidates}
+                  assistants={assistants}
+                  docFeatures={docFeatures}
                 />
               ))}
           </div>
@@ -173,6 +216,8 @@ export function CommentsPanel({
             onChanged={onChanged}
             candidates={candidates}
             isArtifactOwner={isArtifactOwner}
+            assistants={assistants}
+            label={docFeatures ? 'Comment on the whole doc' : undefined}
           />
         </div>
       )}
@@ -257,6 +302,8 @@ function Thread({
   onReveal,
   onChanged,
   candidates,
+  assistants = [],
+  docFeatures,
 }: {
   thread: CommentThread;
   active: boolean;
@@ -267,7 +314,28 @@ function Thread({
   onReveal: () => void;
   onChanged: () => void;
   candidates: MentionCandidate[];
+  assistants?: AssistantHandle[];
+  docFeatures?: { aiAvailable: boolean };
 }) {
+  const [asking, setAsking] = useState<string | null>(null);
+  const aiState = thread.ai?.state ?? 'none';
+
+  // The AI answers in the background; keep looking until it has.
+  useEffect(() => {
+    if (aiState !== 'asked') return;
+    const timer = window.setInterval(onChanged, 1500);
+    return () => window.clearInterval(timer);
+  }, [aiState, onChanged]);
+
+  async function ask(to: 'ai' | 'agent') {
+    setAsking(null);
+    try {
+      await endpoints.askOnThread(thread.id, to);
+      onChanged();
+    } catch (error) {
+      setAsking(error instanceof ApiError ? error.message : 'That did not go through.');
+    }
+  }
   const [replying, setReplying] = useState(false);
   // What the tags in the last reply did — shared, or waiting on the owner.
   const [mentionNote, setMentionNote] = useState<string | null>(null);
@@ -324,6 +392,8 @@ function Thread({
         <p className="mb-2 text-[11px] leading-snug text-ink-3">
           {thread.anchor.kind === 'element'
             ? 'The element this was about is no longer in the page.'
+            : thread.anchor.kind === 'block'
+            ? 'The block this was about has been deleted.'
             : 'The passage this was about is no longer in the document.'}
         </p>
       )}
@@ -346,11 +416,28 @@ function Thread({
             canDelete={
               !comment.deleted && (comment.author?.id === currentUserId || isArtifactOwner)
             }
-            canEdit={!comment.deleted && comment.author?.id === currentUserId}
+            canEdit={!comment.deleted && comment.author?.id === currentUserId && (comment.authorKind ?? 'user') === 'user'}
             onChanged={onChanged}
+            currentUserId={currentUserId}
+            canReact={!!docFeatures && canComment}
           />
         ))}
       </div>
+
+      {aiState === 'asked' && (
+        <p className="oa-ai-line mt-2" role="status">
+          <span className="oa-ai-dot" aria-hidden="true" />
+          AI is answering…
+        </p>
+      )}
+      {aiState === 'waiting_agent' && thread.ai?.waitingFor && (
+        <p className="oa-ai-line mt-2" role="status">
+          Waiting for{' '}
+          {thread.ai.waitingForUserId === currentUserId ? 'your agent' : `${thread.ai.waitingFor}'s agent`}. It
+          answers the next time it runs.
+        </p>
+      )}
+      {asking && <p className="mt-2 text-[11px] leading-snug text-danger">{asking}</p>}
 
       {canComment && mentionNote && (
         <p className="mt-2 text-[11px] leading-snug text-ink-3">{mentionNote}</p>
@@ -360,8 +447,9 @@ function Thread({
         <div className="mt-2.5 flex items-center gap-1.5">
           {replying ? (
             <Composer
-              placeholder="Reply"
+              placeholder={assistants.includes('AI') ? 'Reply, or @AI to ask the AI' : 'Reply'}
               mentionCandidates={candidates}
+              assistants={assistants}
               isArtifactOwner={isArtifactOwner}
               onCancel={() => setReplying(false)}
               onSubmit={async (body) => {
@@ -390,6 +478,9 @@ function Thread({
               >
                 {resolved ? 'Reopen' : 'Resolve'}
               </Button>
+              {docFeatures && !resolved && aiState !== 'asked' && (
+                <ThreadAskMenu aiAvailable={docFeatures.aiAvailable} onAsk={(to) => void ask(to)} />
+              )}
               {resolved && <Badge>Resolved</Badge>}
             </>
           )}
@@ -404,13 +495,24 @@ function CommentBody({
   canDelete,
   canEdit,
   onChanged,
+  currentUserId,
+  canReact = false,
 }: {
   comment: CommentRecord;
   canDelete: boolean;
   canEdit: boolean;
   onChanged: () => void;
+  currentUserId?: string;
+  canReact?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
+  const kind = comment.authorKind ?? 'user';
+  const authorName =
+    kind === 'ai'
+      ? 'AI'
+      : kind === 'agent'
+        ? `${comment.authorLabel ?? 'Agent'}${comment.author ? ` for ${comment.author.displayName ?? comment.author.email}` : ''}`
+        : (comment.author?.displayName ?? comment.author?.email ?? 'Deleted user');
 
   if (editing) {
     return (
@@ -428,15 +530,22 @@ function CommentBody({
   }
 
   return (
-    <div className="group">
+    <div className="group relative">
       <div className="flex items-center gap-1.5">
-        {comment.author ? (
+        {kind !== 'user' ? (
+          <AssistantAvatar kind={kind} />
+        ) : comment.author ? (
           <Avatar email={comment.author.email} size={16} />
         ) : (
           <span aria-hidden="true" className="size-4 shrink-0 rounded-full bg-line" />
         )}
-        <span className="min-w-0 flex-1 truncate text-[11.5px] font-medium text-ink">
-          {comment.author?.displayName ?? comment.author?.email ?? 'Deleted user'}
+        <span
+          className={[
+            'min-w-0 flex-1 truncate text-[11.5px] font-medium',
+            kind === 'user' ? 'text-ink' : 'oa-ai-name',
+          ].join(' ')}
+        >
+          {authorName}
         </span>
         <span className="shrink-0 text-[11px] text-ink-3">
           <RelativeTime iso={comment.createdAt} />
@@ -449,11 +558,15 @@ function CommentBody({
           comment.deleted ? 'italic text-ink-3' : 'text-ink',
         ].join(' ')}
       >
-        {comment.body}
+        {comment.deleted ? comment.body : <WithMentions text={comment.body} />}
         {comment.editedAt && !comment.deleted && (
           <span className="ml-1 text-[11px] text-ink-3">(edited)</span>
         )}
       </p>
+
+      {canReact && !comment.deleted && (
+        <Reactions comment={comment} currentUserId={currentUserId ?? ''} onChanged={onChanged} />
+      )}
 
       {(canEdit || canDelete) && (
         <div className="mt-0.5 flex gap-2 text-[11px] text-ink-3 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
@@ -484,11 +597,15 @@ function NewDocumentComment({
   onChanged,
   candidates,
   isArtifactOwner,
+  assistants = [],
+  label,
 }: {
   artifactId: string;
   onChanged: () => void;
   candidates: MentionCandidate[];
   isArtifactOwner: boolean;
+  assistants?: AssistantHandle[];
+  label?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [mentionNote, setMentionNote] = useState<string | null>(null);
@@ -507,7 +624,7 @@ function NewDocumentComment({
           }}
           className="w-full rounded-[--radius] border border-line bg-surface px-2.5 py-2 text-left text-[12.5px] text-ink-3 transition-colors hover:border-ink-3 hover:text-ink"
         >
-          Comment on the whole document
+          {label ?? 'Comment on the whole document'}
         </button>
       </>
     );
@@ -517,6 +634,7 @@ function NewDocumentComment({
     <Composer
       placeholder="A note about the whole document"
       mentionCandidates={candidates}
+      assistants={assistants}
       isArtifactOwner={isArtifactOwner}
       onCancel={() => setOpen(false)}
       onSubmit={async (body) => {
@@ -540,7 +658,10 @@ export function Composer({
   mentionCandidates = [],
   /** Decides what the "Tag somebody new" offer says it will do. */
   isArtifactOwner = false,
+  /** @AI and @agent, offered in a doc. */
+  assistants = [],
 }: {
+  assistants?: AssistantHandle[];
   placeholder: string;
   initialValue?: string;
   onSubmit: (body: string) => Promise<void>;
@@ -554,7 +675,7 @@ export function Composer({
   const [problem, setProblem] = useState<string | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
 
-  const mentions = useMentionSuggestions(value, field, mentionCandidates);
+  const mentions = useMentionSuggestions(value, field, mentionCandidates, assistants);
 
   useEffect(() => {
     if (autoFocus) field.current?.focus();
@@ -655,10 +776,11 @@ function truncate(text: string, limit: number): string {
  */
 export type MentionOption =
   | { kind: 'candidate'; candidate: MentionCandidate }
-  | { kind: 'invite'; email: string };
+  | { kind: 'invite'; email: string }
+  | { kind: 'assistant'; handle: AssistantHandle };
 
 const emailOf = (option: MentionOption) =>
-  option.kind === 'candidate' ? option.candidate.email : option.email;
+  option.kind === 'candidate' ? option.candidate.email : option.kind === 'invite' ? option.email : option.handle;
 
 /**
  * What to tell the person after their comment went out. Tagging used to fail
@@ -713,6 +835,7 @@ function useMentionSuggestions(
   value: string,
   field: React.RefObject<HTMLTextAreaElement | null>,
   candidates: MentionCandidate[],
+  assistants: AssistantHandle[] = [],
 ) {
   const [activeIndex, setActiveIndex] = useState(0);
 
@@ -728,14 +851,19 @@ function useMentionSuggestions(
   const matches: MentionOption[] =
     query === null
       ? []
-      : candidates
+      : [
+          ...assistants
+            .filter((handle) => handle.toLowerCase().startsWith(query))
+            .map((handle) => ({ kind: 'assistant' as const, handle })),
+          ...candidates
           .filter(
             (candidate) =>
               candidate.email.toLowerCase().includes(query) ||
               (candidate.displayName ?? '').toLowerCase().includes(query),
           )
           .slice(0, 6)
-          .map((candidate) => ({ kind: 'candidate' as const, candidate }));
+          .map((candidate) => ({ kind: 'candidate' as const, candidate })),
+        ];
 
   // A whole address that matches nobody who can already be named is an offer
   // to bring them in, not a dead end.
@@ -820,7 +948,19 @@ function MentionList({
               index === activeIndex ? 'bg-sunken text-ink' : 'text-ink-2 hover:bg-sunken',
             ].join(' ')}
           >
-            {option.kind === 'candidate' ? (
+            {option.kind === 'assistant' ? (
+              <>
+                <AssistantAvatar kind={option.handle === 'AI' ? 'ai' : 'agent'} />
+                <span className="min-w-0 flex-1">
+                  <span className="oa-ai-name block truncate">@{option.handle}</span>
+                  <span className="block truncate text-[11px] text-ink-3">
+                    {option.handle === 'AI'
+                      ? 'Answers here in a few seconds'
+                      : 'Your connected agent answers the next time it runs'}
+                  </span>
+                </span>
+              </>
+            ) : option.kind === 'candidate' ? (
               <>
                 <Avatar email={option.candidate.email} size={16} />
                 <span className="min-w-0 flex-1 truncate">
@@ -847,5 +987,117 @@ function MentionList({
         </li>
       ))}
     </ul>
+  );
+}
+
+/** The AI, or somebody's agent: never a person's face, and never their colour. */
+function AssistantAvatar({ kind }: { kind: 'ai' | 'agent' }) {
+  return (
+    <span aria-hidden="true" className={`oa-ai-avatar${kind === 'agent' ? ' is-agent' : ''}`}>
+      {kind === 'ai' ? '✦' : '⌘'}
+    </span>
+  );
+}
+
+/** A comment's words, with @AI and @agent set apart from people. */
+function WithMentions({ text }: { text: string }) {
+  const parts = text.split(/((?:^|(?<=[\s(]))@(?:ai|agent)\b)/i);
+  return (
+    <>
+      {parts.map((part, index) =>
+        /^@(?:ai|agent)$/i.test(part) ? (
+          <span key={index} className="oa-mention-ai">
+            {part}
+          </span>
+        ) : (
+          part
+        ),
+      )}
+    </>
+  );
+}
+
+const QUICK_REACTIONS = ['👍', '❤️', '🎉', '👀', '✅'];
+
+function Reactions({
+  comment,
+  currentUserId,
+  onChanged,
+}: {
+  comment: CommentRecord;
+  currentUserId: string;
+  onChanged: () => void;
+}) {
+  const [picking, setPicking] = useState(false);
+  const reactions = comment.reactions ?? [];
+  const toggle = (emoji: string, on: boolean) => {
+    setPicking(false);
+    void endpoints.react(comment.id, emoji, on).then(onChanged, () => undefined);
+  };
+
+  return (
+    <div className={`oa-reactions${reactions.length === 0 ? ' is-empty' : ''}`}>
+      {reactions.map((reaction) => {
+        const mine = reaction.users.some((user) => user.id === currentUserId);
+        return (
+          <button
+            key={reaction.emoji}
+            type="button"
+            className={`oa-reaction${mine ? ' is-mine' : ''}`}
+            aria-pressed={mine}
+            title={reaction.users.map((user) => user.name).join(', ')}
+            onClick={() => toggle(reaction.emoji, !mine)}
+          >
+            {reaction.emoji} <span>{reaction.users.length}</span>
+          </button>
+        );
+      })}
+      <span className="relative">
+        <button
+          type="button"
+          className="oa-reaction oa-reaction-add"
+          aria-label="Add a reaction"
+          aria-expanded={picking}
+          onClick={() => setPicking((open) => !open)}
+        >
+          ☺+
+        </button>
+        {picking && (
+          <span className="oa-reaction-pick" role="menu">
+            {QUICK_REACTIONS.map((emoji) => (
+              <button
+                key={emoji}
+                type="button"
+                role="menuitem"
+                onClick={() => toggle(emoji, !reactions.some((r) => r.emoji === emoji && r.users.some((u) => u.id === currentUserId)))}
+              >
+                {emoji}
+              </button>
+            ))}
+          </span>
+        )}
+      </span>
+    </div>
+  );
+}
+
+/** Hand a thread to the AI, or to your own agent. */
+function ThreadAskMenu({ aiAvailable, onAsk }: { aiAvailable: boolean; onAsk: (to: 'ai' | 'agent') => void }) {
+  return (
+    <span className="ml-auto flex items-center gap-1">
+      {aiAvailable && (
+        <button type="button" className="oa-ask-chip" onClick={() => onAsk('ai')} title="Ask the AI to answer in this thread">
+          ✦ AI
+        </button>
+      )}
+      <button
+        type="button"
+        className="oa-ask-chip is-agent"
+        onClick={() => onAsk('agent')}
+        title="Send to your connected agent. It picks this up the next time it runs."
+      >
+        My agent
+      </button>
+    </span>
   );
 }

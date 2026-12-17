@@ -28,6 +28,16 @@ import { registerCommentRoutes } from './routes/comments.js';
 import { registerNotificationRoutes } from './routes/notifications.js';
 import { registerMcpRoutes } from './routes/mcp.js';
 import { registerOAuthRoutes } from './routes/oauth.js';
+import { registerDocOpsRoutes } from './routes/doc-ops.js';
+import { registerFolderRoutes } from './routes/folders.js';
+import { FolderService } from '../folders/service.js';
+import { ReaderService } from '../artifacts/readers.js';
+import { registerReaderRoutes } from './routes/readers.js';
+import { registerAssetRoutes } from './routes/assets.js';
+import { registerPageRoutes } from './routes/pages.js';
+import { PageService } from '../pages/service.js';
+import { AssetService, diskAssetStore, memoryAssetStore } from '../assets/service.js';
+import { createRealtime, type Realtime } from '../realtime/server.js';
 import { NotificationService } from '../notifications/service.js';
 import { CommentService } from '../comments/service.js';
 import { SharingService } from '../artifacts/sharing.js';
@@ -40,6 +50,17 @@ import { createGoogleClient, type GoogleClient } from '../auth/google.js';
 import { attachUser } from './session.js';
 import { createRateLimiter, type RateLimiter } from './rate-limit.js';
 import type { UserRow } from '../db/schema.js';
+import { AiService } from '../ai/service.js';
+import type { ModelClientFactory } from '../ai/model.js';
+import { CommentResponder } from '../ai/comment-responder.js';
+import { VersionService } from '../versions/service.js';
+import { registerCollabRoutes } from './routes/collab.js';
+import { TemplateService } from '../templates/service.js';
+import { ImportService } from '../import/service.js';
+import { ExportService } from '../export/service.js';
+import { registerTemplateRoutes } from './routes/templates.js';
+import { registerImportRoutes } from './routes/import.js';
+import { registerExportRoutes } from './routes/export.js';
 
 export interface AppDependencies {
   config: Config;
@@ -54,15 +75,31 @@ export interface AppDependencies {
    * this off, so the app's catch-all route does not answer for them.
    */
   serveWebApp?: boolean;
+  /** Overridden in tests so no test ever calls the model provider. */
+  aiClient?: ModelClientFactory;
 }
 
 export interface AppContext {
+  /** The server's own AI. Hidden everywhere when no key is set. */
+  ai: AiService;
+  /** Answers @AI in comment threads, after the request that asked returns. */
+  responder: CommentResponder;
+  versions: VersionService;
+  templates: TemplateService;
+  imports: ImportService;
+  exporter: ExportService;
   config: Config;
   database: DatabaseHandle;
   artifacts: ArtifactService;
   auth: AuthService;
   devices: DeviceFlowService;
   sharing: SharingService;
+  folders: FolderService;
+  /** Readers of links that require email verification. */
+  readers: ReaderService;
+  assets: AssetService;
+  pages: PageService;
+  realtime: Realtime;
   comments: CommentService;
   notifications: NotificationService;
   oauth: OAuthService;
@@ -89,6 +126,7 @@ export function createApp({
   mailer = createMailer(config.smtp, logger),
   google = config.google ? createGoogleClient(config.google) : unconfiguredGoogleClient(),
   serveWebApp = true,
+  aiClient,
 }: AppDependencies): Hono<AppEnv> {
   const sharing = new SharingService(database.db);
   const comments = new CommentService(database.db);
@@ -123,17 +161,78 @@ export function createApp({
       maxArtifactBytes: config.maxArtifactBytes,
       maxArtifactsPerUser: config.limits.artifactsPerUser,
       maxStorageBytesPerUser: config.limits.storageBytesPerUser,
+      markdownPublishesAsDoc: config.markdownPublishesAsDoc,
     }),
     auth,
     sharing,
+    folders: new FolderService(database.db),
+    readers: new ReaderService(database.db),
+    assets: new AssetService({
+      db: database.db,
+      store: config.assetsPath ? diskAssetStore(config.assetsPath) : memoryAssetStore(),
+      maxAssetBytes: config.maxAssetBytes,
+    }),
     comments,
     notifications,
     oauth: new OAuthService({ db: database.db, auth }),
     rateLimiter: createRateLimiter(),
+    // Filled in just below, once the services it needs exist.
+    realtime: undefined as unknown as Realtime,
+    responder: undefined as unknown as CommentResponder,
+    versions: undefined as unknown as VersionService,
+    pages: undefined as unknown as PageService,
+    templates: undefined as unknown as TemplateService,
+    imports: undefined as unknown as ImportService,
+    exporter: undefined as unknown as ExportService,
+    ai: new AiService({
+      db: database.db,
+      sessionSecret: config.sessionSecret,
+      envKey: config.anthropicApiKey,
+      ...(aiClient ? { client: aiClient } : {}),
+    }),
     devices: new DeviceFlowService({ db: database.db, auth, baseUrl: config.baseUrl }),
   };
 
+  context.pages = new PageService(database.db, context.artifacts, sharing);
+  // Backlinks follow every write of a doc's text, however it was written.
+  context.artifacts.onDocWritten = (artifactId, content) => context.pages.syncLinks(artifactId, content);
+
+  context.realtime = createRealtime({
+    isLocked: (artifactId) => context.pages.isLocked(artifactId),
+    readers: context.readers,
+    db: database.db,
+    artifacts: context.artifacts,
+    sharing,
+    auth,
+    comments,
+    baseUrl: config.baseUrl,
+    logger,
+    // The live state keeps edit history, so it runs a few times larger than
+    // the doc's text: allow four times the artifact limit, up to 16 MB.
+    maxStateBytes: Math.min(16 * 1024 * 1024, config.maxArtifactBytes * 4),
+  });
+
+  context.responder = new CommentResponder({
+    ai: context.ai,
+    comments,
+    realtime: context.realtime,
+    logger,
+    artifactType: (id) => context.artifacts.get(id).type,
+    isLocked: (id) => context.pages.isLocked(id),
+  });
+  context.versions = new VersionService(database.db, context.artifacts, context.realtime);
+  context.templates = new TemplateService({ db: database.db, artifacts: context.artifacts, ai: () => context.ai });
+  context.imports = new ImportService({
+    artifacts: context.artifacts,
+    assets: context.assets,
+    folders: context.folders,
+    sofficePath: config.sofficePath,
+  });
+  context.exporter = new ExportService({ assets: context.assets, chromiumPath: config.chromiumPath });
+
   const app = new Hono<AppEnv>();
+  realtimeByApp.set(app, context.realtime);
+  contextByApp.set(app, context);
 
   // Request id first: everything logged for a request, including a crash, carries
   // the same id, so an operator can follow one request through the log.
@@ -166,7 +265,16 @@ export function createApp({
   registerAccountRoutes(app, context);
   registerArtifactRoutes(app, context);
   registerSharingRoutes(app, context);
+  registerFolderRoutes(app, context);
+  registerReaderRoutes(app, context);
+  registerAssetRoutes(app, context);
+  registerPageRoutes(app, context);
   registerCommentRoutes(app, context);
+  registerCollabRoutes(app, context);
+  registerDocOpsRoutes(app, context);
+  registerTemplateRoutes(app, context);
+  registerImportRoutes(app, context);
+  registerExportRoutes(app, context);
   registerNotificationRoutes(app, context);
   registerMcpRoutes(app, context);
   registerOAuthRoutes(app, context);
@@ -231,4 +339,26 @@ function unconfiguredGoogleClient(): GoogleClient {
       throw new Error('Google sign-in is not configured on this instance.');
     },
   };
+}
+
+const realtimeByApp = new WeakMap<Hono<AppEnv>, Realtime>();
+
+/**
+ * The live-editing server that belongs to an app. Whoever starts the HTTP
+ * server attaches it, so websocket upgrades reach it, and flushes it before
+ * the process exits.
+ */
+export function realtimeOf(app: Hono<AppEnv>): Realtime {
+  const realtime = realtimeByApp.get(app);
+  if (!realtime) throw new Error('This app was not made by createApp.');
+  return realtime;
+}
+
+const contextByApp = new WeakMap<Hono<AppEnv>, AppContext>();
+
+/** The services behind an app, for tests that need to wait on background work. */
+export function contextOf(app: Hono<AppEnv>): AppContext {
+  const context = contextByApp.get(app);
+  if (!context) throw new Error('This app was not made by createApp.');
+  return context;
 }

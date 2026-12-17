@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>Smart Reorder — published</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+<style>
+  .diagram { border: 1px solid var(--border); border-radius: var(--r-lg); padding: 22px 16px 14px; margin: 10px 0; background: var(--bg); }
+  .diagram svg text { font-family: var(--font-sans); }
+  .figma { background: #F3F3F1; display: grid; place-items: center; }
+  .phone { width: 168px; height: 300px; background: #fff; border-radius: 22px; box-shadow: 0 0 0 6px #1F1F1F, 0 18px 40px rgba(0,0,0,.18); padding: 26px 14px 14px; font-size: 10px; color: #121419; }
+  .phone .ph-h { font-weight: 700; font-size: 13px; margin-bottom: 8px; }
+  .phone .ph-card { border: 1px solid #E8E8E6; border-radius: 8px; padding: 8px; margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center; }
+  .phone .ph-btn { background: #3141F5; color: #fff; border-radius: 5px; padding: 3px 7px; font-weight: 600; font-size: 9px; }
+  .phone .ph-low { color: #C83A33; font-weight: 600; }
+  .figma-badge { position: absolute; left: 12px; top: 12px; display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--text-muted); background: #fff; border-radius: 6px; padding: 4px 8px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+
+  .rbar { position: sticky; top: 0; z-index: 5; height: 64px; display: flex; align-items: center; justify-content: space-between; padding: 0 20px 0 28px; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--border); }
+  .rbar .doc { display: flex; align-items: center; gap: 10px; font-size: 15px; color: var(--text-strong); font-weight: 500; }
+  .rbar .doc .ws-mark { width: 26px; height: 26px; font-size: 14px; border-radius: 6px; }
+  .rbar .doc .sep { color: var(--border-strong); font-size: 18px; }
+  .rbar .doc .org { color: var(--text-muted); }
+  .rbar .acts { display: flex; align-items: center; gap: 8px; }
+  .rbar .btn svg { width: 16px; height: 16px; color: var(--text-muted); }
+  .rbar .btn.primary svg { color: #fff; }
+  .column { padding-bottom: 80px; }
+  /* diagram and embeds in dark */
+  .diagram { background: var(--bg-subtle); border-color: var(--border); }
+  .diagram rect { fill: var(--bg-hover); stroke: var(--border-strong); }
+  .diagram rect[fill="#EEF0FF"] { fill: var(--blue-wash); stroke: var(--blue-wash-border); }
+  .diagram rect[fill="#E8F4EC"] { fill: #17291F; stroke: #2B5A3E; }
+  .diagram text { fill: var(--text); }
+  .diagram text[font-size="11"] { fill: var(--text-faint); }
+  .figma { background: var(--bg-subtle); }
+  .figma-badge { background: var(--bg-hover); color: var(--text-muted); }
+  .bm-img { background: linear-gradient(135deg,#1C2550,#2A3140) !important; }
+  .tk-f { color: #E5C07B; } .tk-s { color: #98C379; } .tk-n { color: #D19A66; } .tk-p { color: #7C88FF; }
+  .mark { position: fixed; right: 18px; bottom: 18px; z-index: 6; display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px 0 8px; border-radius: 6px; background: var(--bg-subtle); border: 1px solid var(--border); font-size: 12px; color: var(--text-muted); }
+  .mark .m { width: 18px; height: 18px; border-radius: 4px; background: var(--accent); color: #fff; font-size: 9px; font-weight: 700; display: grid; place-items: center; }
+</style>
+<style>.contents { --contents-left: 32px; }</style>
+</head>
+<body>
+<header class="rbar">
+  <div class="doc"><span class="ws-mark">A</span><span class="org">Acme, Inc</span><span class="sep">/</span>Smart Reorder</div>
+  <div class="acts">
+    <span class="btn icon" title="Light mode"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="10" cy="10" r="3.4"/><path d="M10 2.5v1.8M10 15.7v1.8M2.5 10h1.8M15.7 10h1.8M4.7 4.7l1.3 1.3M14 14l1.3 1.3M4.7 15.3 6 14M14 6l1.3-1.3"/></svg></span>
+    <span class="btn bordered"><svg><use href="#i-download"/></svg>PDF</span>
+    <span class="btn bordered"><svg><use href="#i-copy"/></svg>Duplicate</span>
+    <span class="btn bordered"><svg><use href="#i-comment"/></svg>Comment</span>
+    <span class="btn primary">Sign in</span>
+  </div>
+</header>
+<div class="canvas with-contents">
+      <nav class="contents">
+        <h6>Contents</h6>
+        <a>Problem</a><a class="on">Goals and non-goals</a><a>Requirements</a><a>How it works</a>
+        <a class="l2">Reorder point</a><a class="l2">Supplier API</a><a>Design</a>
+      </nav>
+      <article class="column">
+        <div class="page-icon">🚀</div>
+        <h1 class="title">Smart Reorder </h1>
+        <div class="byline">
+          <span>Bala updated Dec 15</span><span class="dotsep">·</span><span>Viewed by 6 people</span><span class="dotsep">·</span>
+          <span class="pill orange"><span class="d"></span>In review</span>
+        </div>
+
+        <div class="callout">
+          <span class="e">💡</span>
+          <p class="p"><strong>Summary.</strong> Store managers re-order stock by gut feel and run out of best sellers every weekend. Smart Reorder predicts each SKU's reorder point and drafts the purchase order, so a manager approves in one tap instead of counting shelves.</p>
+        </div>
+
+        <h2 class="h2">Problem</h2>
+        <div class="blk">
+          
+          <p class="p">In <span class="doclink"><span class="e">📄</span>Customer interviews</span>, 9 of 12 managers said they re-order on Sunday night from memory. Stock-outs on the top 50 SKUs cost an estimated <strong>4.1% of weekend revenue</strong>. <span class="mention"><span class="at">@</span>Maya Chen</span> is pulling the exact number from the POS data.</p>
+        </div>
+        <div class="quote">"I know we'll run out of oat milk by Saturday. I just never have time to place the order on Thursday."</div>
+
+        <h2 class="h2">Goals and non-goals</h2>
+        <ul class="list todo">
+          <li class="done"><span class="box on"><svg><use href="#i-check"/></svg></span><span class="t">Cut stock-outs on the top 50 SKUs by half</span></li>
+          <li class="done"><span class="box on"><svg><use href="#i-check"/></svg></span><span class="t">Draft a PO in under 10 seconds</span></li>
+          <li><span class="box"></span><span class="t">Manager approves or edits in one tap, from mobile</span></li>
+        </ul>
+        <div class="toggle"><span class="tri"><svg viewBox="0 0 12 12"><path d="M4 2.5 8.5 6 4 9.5z" fill="currentColor"/></svg></span><span>Non-goals <span class="muted">(3)</span></span></div>
+
+        <h2 class="h2">Requirements</h2>
+        <div class="blk" style="position:relative">
+          <p class="p">The first release ships to Mid-Market stores with more than 400 SKUs, where the pain is sharpest.</p>
+                  </div>
+        <div class="table-wrap">
+          <table class="tbl">
+            <thead><tr><th style="width:44px">#</th><th>Requirement</th><th style="width:88px">Priority</th><th style="width:96px">Owner</th><th style="width:120px">Status</th></tr></thead>
+            <tbody>
+              <tr><td class="muted">R1</td><td>Predict a reorder point per SKU per store, refreshed nightly</td><td><span class="pill red">P0</span></td><td><span class="mention"><span class="at">@</span>Ravi</span></td><td><span class="pill green"><span class="d"></span>Done</span></td></tr>
+              <tr><td class="muted">R2</td><td>Draft one PO per supplier, grouped by delivery day</td><td><span class="pill red">P0</span></td><td><span class="mention"><span class="at">@</span>Maya</span></td><td><span class="pill blue"><span class="d"></span>In progress</span></td></tr>
+              <tr><td class="muted">R3</td><td>Approve, edit quantities or snooze from a push notification</td><td><span class="pill orange">P1</span></td><td><span class="mention"><span class="at">@</span>Bala</span></td><td><span class="pill gray"><span class="d"></span>Not started</span></td></tr>
+              <tr><td class="muted">R4</td><td>Explain each suggested quantity in one sentence</td><td><span class="pill orange">P1</span></td><td><span class="mention"><span class="at">@</span>Ravi</span></td><td><span class="pill gray"><span class="d"></span>Not started</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2 class="h2">How it works</h2>
+        <div class="diagram">
+          <svg viewBox="0 0 688 120" width="100%">
+            <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#9DA6B1"/></marker></defs>
+            <g font-size="13" fill="#121419">
+              <rect x="4" y="38" width="128" height="44" rx="8" fill="#F4F7FA" stroke="#C5CDD7"/><text x="68" y="65" text-anchor="middle">POS sales</text>
+              <rect x="186" y="38" width="140" height="44" rx="8" fill="#EEF0FF" stroke="#C7CCFC"/><text x="256" y="65" text-anchor="middle">Demand forecast</text>
+              <rect x="380" y="38" width="128" height="44" rx="8" fill="#EEF0FF" stroke="#C7CCFC"/><text x="444" y="65" text-anchor="middle">Draft PO</text>
+              <rect x="556" y="38" width="132" height="44" rx="8" fill="#E8F4EC" stroke="#A8D5B8"/><text x="622" y="65" text-anchor="middle">Manager approves</text>
+              <path d="M132 60h50" stroke="#9DA6B1" stroke-width="1.4" marker-end="url(#ar)"/><path d="M326 60h50" stroke="#9DA6B1" stroke-width="1.4" marker-end="url(#ar)"/><path d="M508 60h50" stroke="#9DA6B1" stroke-width="1.4" marker-end="url(#ar)"/>
+              <path d="M623 82v22H444v-18" stroke="#9DA6B1" stroke-width="1.4" fill="none" stroke-dasharray="4 4" marker-end="url(#ar)"/>
+              <text x="534" y="116" text-anchor="middle" font-size="11" fill="#9DA6B1">edits feed back</text>
+              <text x="256" y="26" text-anchor="middle" font-size="11" fill="#9DA6B1">nightly</text>
+            </g>
+          </svg>
+        </div>
+        <div class="caption" style="margin-top:-2px">Figure 1 · How a purchase order is drafted</div>
+
+        <h3 class="h3">Reorder point</h3>
+        <p class="p">For each SKU, with daily demand <em>d</em>, supplier lead time <em>L</em> in days and service level <em>z</em>:</p>
+        <div class="math"><i>ROP</i> = <i>d̄</i> · <i>L</i> + <i>z</i> · <i>σ<sub>d</sub></i> √<span style="text-decoration:overline"><i>L</i></span></div>
+        <div class="blk">
+          <p class="p">We target a 97.5% service level on the top 50 SKUs and 90% on the long tail, which keeps working capital flat.</p>
+          
+        </div>
+
+        <h3 class="h3">Supplier API</h3>
+        <div class="code">
+          <div class="code-bar"><span>JSON</span><span>Copy</span></div>
+<pre><span class="tk-p">{</span>
+  <span class="tk-f">"supplier_id"</span>: <span class="tk-s">"sup_oatly_eu"</span>,
+  <span class="tk-f">"deliver_on"</span>: <span class="tk-s">"2026-12-18"</span>,
+  <span class="tk-f">"lines"</span>: [
+    { <span class="tk-f">"sku"</span>: <span class="tk-s">"OAT-1L"</span>, <span class="tk-f">"qty"</span>: <span class="tk-n">48</span>, <span class="tk-f">"reason"</span>: <span class="tk-s">"weekend demand +38%"</span> }
+  ]
+<span class="tk-p">}</span></pre>
+        </div>
+
+        <h2 class="h2">Design</h2>
+        <div class="cols c2">
+          <div>
+            <h3 class="h3" style="margin-top:4px">Store manager</h3>
+            <ul class="list bul"><li>Morning push: "3 orders ready"</li><li>Approve all, or tap a line to edit</li><li>Snooze a supplier for a week</li></ul>
+          </div>
+          <div>
+            <h3 class="h3" style="margin-top:4px">Head office</h3>
+            <ul class="list bul"><li>Stock-out rate by store</li><li>Override service levels per category</li><li>Export POs to the ERP</li></ul>
+          </div>
+        </div>
+        <div class="embed">
+          <div class="embed-frame figma">
+            <span class="figma-badge"><svg width="12" height="16" viewBox="0 0 38 57"><path fill="#1ABCFE" d="M19 28.5a9.5 9.5 0 1 1 19 0 9.5 9.5 0 0 1-19 0z"/><path fill="#0ACF83" d="M0 47.5A9.5 9.5 0 0 1 9.5 38H19v9.5a9.5 9.5 0 1 1-19 0z"/><path fill="#FF7262" d="M19 0v19h9.5a9.5 9.5 0 1 0 0-19z"/><path fill="#F24E1E" d="M0 9.5A9.5 9.5 0 0 0 9.5 19H19V0H9.5A9.5 9.5 0 0 0 0 9.5z"/><path fill="#A259FF" d="M0 28.5A9.5 9.5 0 0 0 9.5 38H19V19H9.5A9.5 9.5 0 0 0 0 28.5z"/></svg>Figma · Approve flow</span>
+            <div class="phone">
+              <div class="ph-h">Orders ready</div>
+              <div class="ph-card"><span><b>Oatly</b><br><span class="ph-low">2 days left</span></span><span class="ph-btn">Approve</span></div>
+              <div class="ph-card"><span><b>Barista Co</b><br>48 lines</span><span class="ph-btn">Approve</span></div>
+              <div class="ph-card"><span><b>FreshDairy</b><br>Snoozed</span><span style="color:#9DA6B1">Undo</span></div>
+            </div>
+          </div>
+          <div class="embed-cap"><svg class="ico-sm"><use href="#i-embed"/></svg>figma.com/proto/smart-reorder-approve</div>
+        </div>
+        <div class="bookmark">
+          <div class="bm-text">
+            <div class="bm-title">Safety stock: what it is and how to calculate it</div>
+            <div class="bm-desc">Service-level based safety stock, with worked examples for variable demand and lead time.</div>
+            <div class="bm-url"><svg class="ico-sm"><use href="#i-globe"/></svg>supplychain.example.com</div>
+          </div>
+          <div class="bm-img" style="background: linear-gradient(135deg,#DCEBFA,#F4E6DA)"></div>
+        </div>
+        
+      </article>
+    </div>
+<a class="mark"><span class="m">OA</span>Published with Open Artifact</a>
+<script src="shell.js"></script>
+</body>
+</html>

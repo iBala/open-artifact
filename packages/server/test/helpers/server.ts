@@ -3,6 +3,7 @@
  * leaving the process, and no shared state between tests.
  */
 
+import type { ModelClientFactory } from '../../src/ai/model.js';
 import type { Hono } from 'hono';
 import { loadConfig, type Config } from '../../src/config.js';
 import { openDatabase, type DatabaseHandle } from '../../src/db/index.js';
@@ -49,12 +50,15 @@ function createFakeGoogleClient(): FakeGoogleClient {
 
 export function createTestServer(
   env: Record<string, string | undefined> = {},
-  options: { serveWebApp?: boolean } = {},
+  options: { serveWebApp?: boolean; aiClient?: ModelClientFactory } = {},
 ): TestServer {
   const config = loadConfig({
     BASE_URL: TEST_BASE_URL,
     SESSION_SECRET: 'test-session-secret-that-is-long-enough',
     NODE_ENV: 'test',
+    // The database below is in memory, so files are too, unless a test asks for
+    // a folder. Otherwise the default would be ./data/assets, the dev server's.
+    DATABASE_PATH: ':memory:',
     ...env,
   });
 
@@ -77,6 +81,7 @@ export function createTestServer(
     mailer,
     google,
     serveWebApp: options.serveWebApp ?? false,
+    ...(options.aiClient ? { aiClient: options.aiClient } : {}),
   });
 
   const request = (path: string, init?: RequestInit) =>

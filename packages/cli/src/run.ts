@@ -17,6 +17,7 @@ import { logout, whoami } from './commands/session.js';
 import { publish, get, deleteArtifact, list } from './commands/publish.js';
 import { share } from './commands/share.js';
 import { comments } from './commands/comments.js';
+import { doc } from './commands/doc.js';
 
 export interface ParsedArguments {
   command: string;
@@ -188,6 +189,18 @@ async function dispatch(
         instance,
       });
 
+    case 'doc':
+      return doc(context, {
+        action: parsed.positional[0] ?? '',
+        id: parsed.positional[1],
+        out: stringFlag(parsed.flags, 'out'),
+        ops: stringFlag(parsed.flags, 'ops'),
+        direct: parsed.flags.direct === true || parsed.flags.direct === 'true',
+        ifRevision: stringFlag(parsed.flags, 'if-revision'),
+        thread: stringFlag(parsed.flags, 'thread'),
+        instance,
+      });
+
     case 'help':
     case '--help':
     case '-h':
@@ -247,6 +260,14 @@ const HELP = `
     comments reply THREAD_ID --body TEXT    reply on a thread
     comments resolve THREAD_ID              mark a thread settled
     comments reopen THREAD_ID               reopen a resolved thread
+
+  Docs, block by block
+    doc read ID [--out FILE]                Markdown with each block's id and the
+                                            doc's revision
+    doc edit ID --ops FILE [--if-revision R] [--thread THREAD_ID] [--direct]
+                                            apply a JSON list of ops; they arrive
+                                            as suggestions unless --direct and the
+                                            owner allows it
 
   Everywhere
     --json            print one JSON object and nothing else

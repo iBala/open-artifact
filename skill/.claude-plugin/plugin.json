@@ -1,6 +1,6 @@
 {
   "name": "open-artifact",
-  "description": "Publish HTML and Markdown as shareable web pages, update them in place, manage who can see them, and read reader comments back.",
+  "description": "Publish HTML and Markdown as shareable web pages, edit docs block by block, manage who can see them, and read reader comments back.",
   "version": "0.1.0",
   "author": {
     "name": "Bala Panneerselvam",

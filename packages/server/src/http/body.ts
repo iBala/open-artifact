@@ -63,6 +63,11 @@ export async function readJsonObject(
  * the body itself as JSON-RPC rather than as a plain object.
  */
 export async function readTextWithin(request: Request, maxBytes: number): Promise<string> {
+  return new TextDecoder().decode(await readBytesWithin(request, maxBytes));
+}
+
+/** Reads the whole body as bytes, under the same cap, for uploads. */
+export async function readBytesWithin(request: Request, maxBytes: number): Promise<Uint8Array> {
   const declared = request.headers.get('content-length');
   if (declared !== null) {
     const length = Number(declared);
@@ -73,9 +78,9 @@ export async function readTextWithin(request: Request, maxBytes: number): Promis
   // No stream to read in chunks: some runtimes and most tests hand over a body
   // that is already a string. It is in memory either way, so measure and move on.
   if (!body) {
-    const text = await request.text();
-    if (byteLength(text) > maxBytes) throw tooLarge(maxBytes);
-    return text;
+    const bytes = new Uint8Array(await request.arrayBuffer());
+    if (bytes.byteLength > maxBytes) throw tooLarge(maxBytes);
+    return bytes;
   }
 
   const reader = body.getReader();
@@ -100,7 +105,7 @@ export async function readTextWithin(request: Request, maxBytes: number): Promis
     reader.releaseLock();
   }
 
-  return new TextDecoder().decode(concat(chunks, total));
+  return concat(chunks, total);
 }
 
 function concat(chunks: Uint8Array[], total: number): Uint8Array {
@@ -113,9 +118,6 @@ function concat(chunks: Uint8Array[], total: number): Uint8Array {
   return joined;
 }
 
-function byteLength(text: string): number {
-  return new TextEncoder().encode(text).byteLength;
-}
 
 function tooLarge(maxBytes: number): ApiError {
   return new ApiError(

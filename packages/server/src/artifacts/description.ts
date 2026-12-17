@@ -14,7 +14,7 @@
  * it is settled before this is ever called; see link-preview.ts.
  */
 
-import type { ArtifactType } from '@open-artifact/shared';
+import { contentFormatOf, type ArtifactType } from '@open-artifact/shared';
 
 /**
  * How much of the document to show.
@@ -32,7 +32,8 @@ export function deriveDescription(
   /** The document's title, so the description does not simply repeat it. */
   title: string,
 ): string | null {
-  const prose = type === 'html' ? proseFromHtml(content) : proseFromMarkdown(content);
+  const prose =
+    contentFormatOf(type) === 'html' ? proseFromHtml(content) : proseFromMarkdown(content);
   return normalise(prose, title);
 }
 

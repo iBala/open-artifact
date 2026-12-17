@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Docs — import</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+<style>
+  body { height: 100vh; overflow: hidden; }
+  .stage { display: flex; gap: 24px; align-items: flex-start; }
+  .step-label { color: rgba(255,255,255,.92); font-size: var(--fs-sm); font-weight: var(--fw-medium); margin: 0 0 10px 4px; display: flex; gap: 8px; align-items: center; }
+  .step-label b { width: 20px; height: 20px; border-radius: 50%; background: rgba(255,255,255,.2); display: grid; place-items: center; font-size: 11px; }
+  .dialog { width: 600px; }
+  .d-head { display: flex; align-items: center; justify-content: space-between; padding: 18px 20px 0; }
+  .d-title { font-size: 18px; font-weight: 600; color: var(--text-strong); }
+  .d-sub { font-size: var(--fs-sm); color: var(--text-muted); padding: 4px 20px 0; }
+  .d-body { padding: 16px 20px 20px; }
+  .d-foot { display: flex; align-items: center; justify-content: space-between; padding: 14px 20px; border-top: 1px solid var(--border); }
+  .sources { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .src { border: 1px solid var(--border); border-radius: var(--r-lg); padding: 12px; display: flex; flex-direction: column; gap: 10px; font-size: var(--fs-sm); color: var(--text-muted); }
+  .src svg { width: 26px; height: 26px; }
+  .src .n { color: var(--text-strong); font-weight: var(--fw-semibold); font-size: var(--fs-md); }
+  .src.on { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); background: color-mix(in srgb, var(--accent) 3%, var(--bg)); }
+  .src .fmts { font-size: var(--fs-xs); }
+  .lbl { font-size: 11px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--text-muted); margin: 18px 0 6px; }
+  .url-row { display: flex; gap: 8px; }
+  .url-row .field { flex: 1; overflow: hidden; white-space: nowrap; }
+  .url-row .field span { overflow: hidden; text-overflow: ellipsis; }
+  .note { display: flex; gap: 8px; align-items: flex-start; font-size: var(--fs-xs); color: var(--text-muted); margin-top: 8px; line-height: 1.5; }
+  .note svg { width: 14px; height: 14px; margin-top: 1px; color: var(--text-faint); flex: none; }
+  .found { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 10px 12px; border-radius: var(--r-md); background: var(--bg-subtle); border: 1px solid var(--border); font-size: var(--fs-sm); color: var(--text-strong); }
+  .found svg.g { width: 22px; height: 22px; }
+  .found .ok { margin-left: auto; color: var(--green); display: flex; gap: 4px; align-items: center; font-weight: var(--fw-medium); }
+  .found .ok svg { width: 14px; height: 14px; }
+  .or { display: flex; align-items: center; gap: 10px; font-size: var(--fs-xs); color: var(--text-faint); margin: 18px 0 12px; }
+  .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+  .drop { border: 1.5px dashed var(--border-strong); border-radius: var(--r-lg); padding: 26px 16px; text-align: center; background: var(--bg-subtle); }
+  .drop .up { width: 36px; height: 36px; margin: 0 auto 8px; border-radius: 50%; background: var(--bg); border: 1px solid var(--border); display: grid; place-items: center; }
+  .drop .up svg { width: 18px; height: 18px; color: var(--text-muted); }
+  .drop .t { font-size: var(--fs-md); color: var(--text-strong); font-weight: var(--fw-medium); }
+  .drop .t u { color: var(--accent); text-decoration: none; }
+  .drop .s { font-size: var(--fs-xs); color: var(--text-muted); margin-top: 4px; }
+  .into { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--text-muted); }
+  .into .pick { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border: 1px solid var(--border); border-radius: var(--r-md); color: var(--text-strong); background: var(--bg); }
+  .into .pick svg { width: 12px; height: 12px; color: var(--text-faint); }
+  .btns { display: flex; gap: 8px; }
+  /* report */
+  .doneline { display: flex; align-items: center; gap: 12px; }
+  .doneline .ck { width: 36px; height: 36px; border-radius: 50%; background: var(--green-wash); display: grid; place-items: center; flex: none; }
+  .doneline .ck svg { width: 18px; height: 18px; color: var(--green); }
+  .bar { height: 4px; border-radius: 2px; background: var(--green-suggest); margin: 16px 0 0; }
+  .filecard { display: flex; align-items: center; gap: 12px; margin-top: 16px; padding: 12px; border: 1px solid var(--border); border-radius: var(--r-lg); }
+  .filecard svg.w { width: 28px; height: 28px; }
+  .filecard .fn { font-size: var(--fs-md); font-weight: var(--fw-medium); color: var(--text-strong); }
+  .filecard .fm { font-size: var(--fs-xs); color: var(--text-muted); margin-top: 2px; }
+  .filecard .arrow { color: var(--text-faint); margin: 0 4px; }
+  .filecard .dest { margin-left: auto; font-size: var(--fs-sm); color: var(--text-strong); display: flex; align-items: center; gap: 6px; }
+  .counts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
+  .count { border-radius: var(--r-md); border: 1px solid var(--border); padding: 10px 12px; }
+  .count .v { font-size: 20px; font-weight: var(--fw-semibold); color: var(--text-strong); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+  .count .k { font-size: var(--fs-xs); color: var(--text-muted); }
+  .issues { margin-top: 6px; border: 1px solid var(--border); border-radius: var(--r-lg); overflow: hidden; }
+  .issue { display: grid; grid-template-columns: 18px 1fr auto; gap: 10px; align-items: center; padding: 10px 12px; font-size: var(--fs-sm); }
+  .issue + .issue { border-top: 1px solid var(--border); }
+  .issue .what { color: var(--text-strong); }
+  .issue .how { color: var(--text-muted); font-size: var(--fs-xs); margin-top: 1px; }
+  .issue .dotc { width: 8px; height: 8px; border-radius: 50%; margin-left: 5px; }
+  .issue .go { font-size: var(--fs-xs); color: var(--text-muted); border: 1px solid var(--border); border-radius: var(--r-sm); padding: 2px 8px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar" data-active="import"></aside>
+  <div class="main">
+    <header class="topbar">
+      <nav class="crumbs">
+        <span class="crumb"><svg class="ico c-purple" style="width:18px;height:18px"><use href="#i-flag-f"/></svg>Q1 launch</span><span class="sep">/</span>
+        <span class="crumb">Smart Reorder PRD</span>
+      </nav>
+      <div class="tools">
+        <span class="edited">Edited just now</span>
+        <div class="facepile">
+          <span class="av av-b">B</span><span class="av av-m">M</span>
+        </div>
+        <span class="agent-pill"><span class="dot"></span><svg class="ico-sm"><use href="#i-agent"/></svg>Claude Code</span>
+        <span style="width:8px"></span>
+        <span class="mode"><svg class="ico"><use href="#i-pencil"/></svg>Editing<svg class="ico-sm" style="color:var(--text-faint)"><use href="#i-chev"/></svg></span>
+        <span class="btn icon"><svg class="ico"><use href="#i-comment"/></svg></span>
+        <span class="btn bordered">Share</span>
+        <span class="btn bordered"><svg class="ico-sm" style="color:var(--text-strong)"><use href="#i-plus-f"/></svg>New doc</span>
+                <span class="btn icon"><svg class="ico"><use href="#i-more"/></svg></span>
+      </div>
+    </header>
+
+    <div class="canvas with-contents">
+      <nav class="contents">
+        <h6>Contents</h6>
+        <a>Problem</a><a class="on">Goals and non-goals</a><a>Requirements</a><a>How it works</a>
+        <a class="l2">Reorder point</a><a class="l2">Supplier API</a><a>Design</a>
+      </nav>
+      <article class="column">
+        <div class="page-icon">🚀</div>
+        <h1 class="title">Smart Reorder <svg class="ico" style="display:inline-block;width:24px;height:24px;color:var(--text-strong);vertical-align:2px"><use href="#i-star-f"/></svg></h1>
+        <div class="byline">
+          <span>You updated 2 minutes ago</span><span class="dotsep">·</span><span>Viewed by 6 people</span><span class="dotsep">·</span>
+          <span class="pill orange"><span class="d"></span>In review</span>
+        </div>
+
+        <div class="callout">
+          <span class="e">💡</span>
+          <p class="p"><strong>Summary.</strong> Store managers re-order stock by gut feel and run out of best sellers every weekend. Smart Reorder predicts each SKU's reorder point and drafts the purchase order, so a manager approves in one tap instead of counting shelves.</p>
+        </div>
+
+        <h2 class="h2">Problem</h2>
+        <div class="blk">
+          <span class="comment-dot" style="top:6px"><svg><use href="#i-comment"/></svg>2</span>
+          <p class="p">In <span class="doclink"><span class="e">📄</span>Customer interviews</span>, 9 of 12 managers said they re-order <span class="commented">on Sunday night from memory</span>. Stock-outs on the top 50 SKUs cost an estimated <strong>4.1% of weekend revenue</strong>. <span class="mention"><span class="at">@</span>Maya Chen</span> is pulling the exact number<span class="remote-caret" data-name="Maya"></span> from the POS data.</p>
+        </div>
+        <div class="quote">"I know we'll run out of oat milk by Saturday. I just never have time to place the order on Thursday."</div>
+
+        <h2 class="h2">Goals and non-goals</h2>
+      </article>
+    </div>
+
+  </div>
+</div>
+
+<div class="scrim">
+  <div class="stage">
+    <div>
+      <div class="step-label"><b>1</b>Choose what to import</div>
+      <div class="dialog">
+        <div class="d-head"><span class="d-title">Import</span><span class="btn icon"><svg class="ico"><use href="#i-x"/></svg></span></div>
+        <div class="d-sub">Bring a document in as an editable doc. Formatting, tables, images and comments come with it.</div>
+        <div class="d-body">
+          <div class="sources">
+            <div class="src on"><svg><use href="#i-gdoc"/></svg><div><div class="n">Google Docs</div><div class="fmts">Paste a link</div></div></div>
+            <div class="src"><svg><use href="#i-word"/></svg><div><div class="n">Word</div><div class="fmts">.docx, .doc, .odt, .rtf</div></div></div>
+            <div class="src"><svg style="color:var(--text-strong)"><use href="#i-md"/></svg><div><div class="n">Markdown &amp; more</div><div class="fmts">.md, .html, .txt</div></div></div>
+          </div>
+          <div class="lbl">Google Docs link</div>
+          <div class="url-row">
+            <div class="field focus"><svg class="ico-sm" style="color:var(--text-faint)"><use href="#i-link"/></svg><span>https://docs.google.com/document/d/1xQ7vB2…/edit</span></div>
+            <span class="btn primary">Import</span>
+          </div>
+          <div class="found"><svg class="g"><use href="#i-gdoc"/></svg><span><b>Q1 launch — kickoff notes</b> · 14 pages</span><span class="ok"><svg><use href="#i-check"/></svg>Readable</span></div>
+          <div class="note"><svg><use href="#i-lock"/></svg><span>Works for docs shared as “anyone with the link”. Private docs need Google sign-in, which is coming soon.</span></div>
+          <div class="or">or drop files</div>
+          <div class="drop">
+            <div class="up"><svg><use href="#i-upload"/></svg></div>
+            <div class="t">Drag files here, or <u>browse</u></div>
+            <div class="s">.docx, .doc, .odt, .rtf, .md, .html, .txt · up to 50 MB each · several at once</div>
+          </div>
+        </div>
+        <div class="d-foot">
+          <span class="into">Into<span class="pick"><svg class="c-purple" style="width:15px;height:15px;flex:none"><use href="#i-flag-f"/></svg>Q1 launch<svg><use href="#i-chev"/></svg></span></span>
+          <span class="btns"><span class="btn bordered">Cancel</span></span>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="step-label"><b>2</b>Import report</div>
+      <div class="dialog">
+        <div class="d-head"><span class="d-title" style="display:flex;align-items:center;gap:10px"><span style="width:24px;height:24px;border-radius:50%;background:var(--green-wash);display:grid;place-items:center"><svg style="width:14px;height:14px;color:var(--green)"><use href="#i-check"/></svg></span>Import complete</span><span class="btn icon"><svg class="ico"><use href="#i-x"/></svg></span></div>
+        <div class="d-body" style="padding-top:12px">
+          <div class="filecard">
+            <svg class="w"><use href="#i-word"/></svg>
+            <div><div class="fn">Supplier API spec.docx</div><div class="fm">312 KB · 18 pages · converted in 4s</div></div>
+            <div class="dest"><svg class="ico-sm arrow"><use href="#i-caret"/></svg><svg class="c-purple" style="width:15px;height:15px;flex:none"><use href="#i-flag-f"/></svg>Q1 launch</div>
+          </div>
+          <div class="counts">
+            <div class="count"><div class="v">42</div><div class="k">blocks</div></div>
+            <div class="count"><div class="v">3</div><div class="k">tables</div></div>
+            <div class="count"><div class="v">6</div><div class="k">images</div></div>
+            <div class="count"><div class="v">2</div><div class="k">comments</div></div>
+          </div>
+          <div class="lbl" style="display:flex;justify-content:space-between"><span>3 things changed on the way in</span><span style="color:var(--text-faint);font-weight:400;text-transform:none;letter-spacing:0;font-size:12px">Everything else came over as-is</span></div>
+          <div class="issues">
+            <div class="issue"><span class="dotc" style="background:#E9C84A"></span><div><div class="what">Text box on page 3</div><div class="how">Converted to a callout</div></div><span class="go">Show</span></div>
+            <div class="issue"><span class="dotc" style="background:#E9C84A"></span><div><div class="what">WordArt heading “Supplier API”</div><div class="how">Became a plain Heading 1</div></div><span class="go">Show</span></div>
+            <div class="issue"><span class="dotc" style="background:#E9C84A"></span><div><div class="what">Two-column section on pages 7–8</div><div class="how">Kept as a 2-column layout block</div></div><span class="go">Show</span></div>
+          </div>
+          <div class="note" style="margin-top:12px"><svg><use href="#i-comment"/></svg><span>Both Word comments are attached to the same text, with their original authors and dates.</span></div>
+        </div>
+        <div class="d-foot">
+          <span class="btn bordered">Import another</span>
+          <span class="btn primary">Open doc</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="shell.js"></script>
+</body>
+</html>

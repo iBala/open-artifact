@@ -19,6 +19,8 @@ import {
   type MintedMcpToken,
 } from '../api.js';
 import { useAccount } from '../App.jsx';
+import { AiSettings } from '../components/AiSettings.js';
+import { useAiStatus } from '../doc/collab/useAiStatus.js';
 import {
   Button,
   Badge,
@@ -38,6 +40,7 @@ export function Sessions() {
   const [failed, setFailed] = useState(false);
   const [working, setWorking] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<SessionEntry | null>(null);
+  const ai = useAiStatus();
 
   const load = () => {
     setFailed(false);
@@ -168,6 +171,8 @@ export function Sessions() {
         <ConnectAssistant onConnected={load} />
       </Group>
 
+      {ai.admin && <AiSettings />}
+
       <CloseAccount />
 
       <Dialog
@@ -191,6 +196,7 @@ export function Sessions() {
           </>
         }
       />
+
     </div>
   );
 }

@@ -14,10 +14,12 @@
  * that produced it, because "90 days" is not a thing anybody can picture.
  */
 
+import { SHARE_ROLES, DEFAULT_SHARE_ROLE, type ShareRole } from '@open-artifact/shared';
 import { useEffect, useState } from 'react';
 import { EXPIRY_PRESETS, parseExpiry, isExpired } from '@open-artifact/shared';
 import { endpoints, ApiError, type SharedArtifact, type SharingState } from '../api.js';
 import { Button, TextInput, Badge, Spinner, ErrorNote, Divider, Dialog } from './primitives.js';
+import { VerificationCard, AiModeRow, Switch } from './share/ProtectedLink.js';
 
 export function ShareDialog({
   artifact,
@@ -37,6 +39,7 @@ export function ShareDialog({
 }) {
   const [state, setState] = useState<SharingState | null>(null);
   const [entry, setEntry] = useState('');
+  const [role, setRole] = useState<ShareRole>(DEFAULT_SHARE_ROLE);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -57,8 +60,8 @@ export function ShareDialog({
     setProblem(null);
     try {
       const next = value.includes('@')
-        ? await endpoints.sharePerson(artifact.id, value)
-        : await endpoints.shareDomain(artifact.id, value);
+        ? await endpoints.sharePerson(artifact.id, value, role)
+        : await endpoints.shareDomain(artifact.id, value, role);
       setState(next);
       // The first share is what stamps the deadline, so this one has to report
       // back too or the bar never learns the artifact has one.
@@ -132,6 +135,7 @@ export function ShareDialog({
           aria-label="Share with an email address or a domain"
           disabled={busy}
         />
+        <RolePicker value={role} onChange={setRole} disabled={busy} label="Role for who you are adding" />
         <Button type="submit" tone="primary" busy={busy} disabled={!entry.trim()}>
           Share
         </Button>
@@ -151,7 +155,7 @@ export function ShareDialog({
         ) : (
           <>
             {nobodyElse && (
-              <p className="px-0.5 py-2 text-[12.5px] text-ink-3">
+              <p className="px-0.5 py-2 text-[13px] text-ink-3">
                 Only you can see this at the moment.
               </p>
             )}
@@ -162,6 +166,8 @@ export function ShareDialog({
                   key={person.id}
                   label={person.email}
                   badge={person.pending ? 'Not signed in yet' : null}
+                  role={person.role}
+                  onRole={(next) => void run(endpoints.sharePerson(artifact.id, person.email, next))}
                   onRemove={() => void run(endpoints.unsharePerson(artifact.id, person.email))}
                   disabled={busy}
                 />
@@ -171,6 +177,8 @@ export function ShareDialog({
                   key={domain.id}
                   label={`Everybody at ${domain.domain}`}
                   badge={null}
+                  role={domain.role}
+                  onRole={(next) => void run(endpoints.shareDomain(artifact.id, domain.domain, next))}
                   onRemove={() => void run(endpoints.unshareDomain(artifact.id, domain.domain))}
                   disabled={busy}
                 />
@@ -186,16 +194,22 @@ export function ShareDialog({
                 onChange={(next) => void togglePublic(next)}
               />
               <span className="flex-1">
-                <span className="block text-[12.5px] font-medium text-ink">
+                <span className="block text-[13px] font-medium text-ink">
                   Anybody with the link
                 </span>
-                <span className="mt-0.5 block text-[11.5px] leading-relaxed text-ink-3">
-                  {state.isPublic
+                <span className="mt-0.5 block text-[12px] leading-relaxed text-ink-3">
+                  {state.isPublic && state.verification.required
+                    ? 'Anyone who has the link can read this once they confirm their email. Only the people above can comment.'
+                    : state.isPublic
                     ? 'Anyone who has the link can read this without signing in. Only the people above can comment.'
                     : 'Off. Only the people above can open it, and only after signing in.'}
                 </span>
               </span>
             </label>
+
+            {state.isPublic && (
+              <VerificationCard artifactId={artifact.id} state={state} disabled={busy} run={run} />
+            )}
 
             {!nobodyElse && (
               <>
@@ -205,6 +219,16 @@ export function ShareDialog({
                   disabled={busy}
                   onChange={(token) => void changeExpiry(token)}
                 />
+              </>
+            )}
+
+            {artifact.type === 'doc' && (
+              <>
+                <Divider className="my-3" />
+                <AiModeRow artifactId={artifact.id} mode={state.aiEditMode} disabled={busy} run={run} />
+                <p className="mt-3 text-[12px] text-ink-3">
+                  To link to one part of the doc, use “Copy link to block” from that block’s menu.
+                </p>
               </>
             )}
           </>
@@ -247,12 +271,12 @@ function ExpiryRow({
   return (
     <div className="flex items-start gap-2.5">
       <span className="flex-1">
-        <span className="block text-[12.5px] font-medium text-ink">
+        <span className="block text-[13px] font-medium text-ink">
           {gone ? 'This link has expired' : 'Link expires'}
         </span>
         <span
           className={[
-            'mt-0.5 block text-[11.5px] leading-relaxed',
+            'mt-0.5 block text-[12px] leading-relaxed',
             gone ? 'text-danger' : 'text-ink-3',
           ].join(' ')}
         >
@@ -268,7 +292,7 @@ function ExpiryRow({
           onChange={(event) => setPicked(event.target.value)}
           className={[
             'h-7 rounded-[--radius] border border-line bg-surface px-1.5',
-            'text-[11.5px] text-ink transition-colors duration-100',
+            'text-[12px] text-ink transition-colors duration-100',
             'hover:border-ink-3 focus:border-accent disabled:opacity-50',
           ].join(' ')}
         >
@@ -319,62 +343,75 @@ function describeDeadline(expiresAt: string | null, gone: boolean): string {
     : `${when}. Everybody but you loses access then.`;
 }
 
+const ROLE_LABEL: Record<ShareRole, string> = {
+  viewer: 'Can view',
+  commenter: 'Can comment',
+  editor: 'Can edit',
+};
+
+/** Who can do what, picked per share. Each role includes the ones above it. */
+function RolePicker({
+  value,
+  onChange,
+  disabled,
+  label,
+}: {
+  value: ShareRole;
+  onChange: (role: ShareRole) => void;
+  disabled: boolean;
+  label: string;
+}) {
+  return (
+    <select
+      value={value}
+      disabled={disabled}
+      aria-label={label}
+      onChange={(event) => onChange(event.target.value as ShareRole)}
+      className={[
+        'h-7 shrink-0 rounded-[--radius] border border-line bg-surface px-1.5',
+        'text-[12px] text-ink transition-colors duration-100',
+        'hover:border-ink-3 focus:border-accent disabled:opacity-50',
+      ].join(' ')}
+    >
+      {SHARE_ROLES.map((option) => (
+        <option key={option} value={option}>
+          {ROLE_LABEL[option]}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 function Row({
   label,
   badge,
+  role,
+  onRole,
   onRemove,
   disabled,
 }: {
   label: string;
   badge: string | null;
+  role: ShareRole;
+  onRole: (role: ShareRole) => void;
   onRemove: () => void;
   disabled: boolean;
 }) {
   return (
     <li className="group flex items-center gap-2 rounded-[--radius-sm] px-0.5 py-1.5 hover:bg-sunken">
-      <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink">{label}</span>
+      <span className="min-w-0 flex-1 truncate text-[13px] text-ink">{label}</span>
       {badge && <Badge>{badge}</Badge>}
+      <RolePicker value={role} onChange={onRole} disabled={disabled} label={`What ${label} can do`} />
       <button
         type="button"
         onClick={onRemove}
         disabled={disabled}
         aria-label={`Stop sharing with ${label}`}
         // Visible on hover for a mouse, and always once focused by keyboard.
-        className="shrink-0 rounded-[--radius-xs] px-1.5 py-0.5 text-[11.5px] text-ink-3 opacity-0 transition-opacity hover:text-danger focus-visible:opacity-100 group-hover:opacity-100 disabled:opacity-30"
+        className="shrink-0 rounded-[--radius-xs] px-1.5 py-0.5 text-[12px] text-ink-3 opacity-0 transition-opacity hover:text-danger focus-visible:opacity-100 group-hover:opacity-100 disabled:opacity-30"
       >
         Remove
       </button>
     </li>
-  );
-}
-
-/** A switch, because the public toggle is a state rather than an action. */
-function Switch({
-  checked,
-  disabled,
-  onChange,
-}: {
-  checked: boolean;
-  disabled: boolean;
-  onChange: (next: boolean) => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className={[
-        'mt-px h-[18px] w-[30px] shrink-0 rounded-full border transition-colors duration-150',
-        checked ? 'border-transparent bg-accent' : 'border-line bg-sunken',
-        'disabled:opacity-50',
-      ].join(' ')}
-    >
-      <span
-        className="block size-3.5 rounded-full bg-white shadow-sm transition-transform duration-150"
-        style={{ transform: `translateX(${checked ? 13 : 1.5}px)` }}
-      />
-    </button>
   );
 }

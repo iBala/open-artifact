@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Docs — comments, AI replies and suggesting</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+<style>
+  .column { margin-left: 64px; }
+  .sbar { position: sticky; top: var(--topbar-h); z-index: 4; display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 16px 0 20px; background: var(--green-wash); border-top: 1px solid color-mix(in srgb, var(--green-suggest) 18%, var(--border)); border-bottom: 1px solid color-mix(in srgb, var(--green-suggest) 18%, var(--border)); font-size: var(--fs-sm); color: var(--text-strong); }
+  .sbar .ico { width: 16px; height: 16px; color: var(--green); }
+  .sbar b { font-weight: var(--fw-semibold); }
+  .sbar .facepile { margin: 0 0 0 4px; }
+  .sbar .facepile .av { box-shadow: 0 0 0 2px var(--green-wash); }
+  .sbar .sp { flex: 1; }
+  .sbar .nav { color: var(--text-muted); display: inline-flex; gap: 2px; align-items: center; }
+  .sbar .nav span { width: 24px; height: 24px; display: grid; place-items: center; border-radius: var(--r-sm); }
+  .sbar .btn { height: 26px; font-size: var(--fs-sm); }
+  .sbar .btn.acc { background: var(--green-suggest); color: #fff; font-weight: var(--fw-medium); }
+  .sbar .btn.rej { border: 1px solid color-mix(in srgb, var(--green-suggest) 25%, var(--border-strong)); background: var(--bg); }
+
+  ins.sg.p-maya { color: #B5560B; border-bottom-color: #D9730D; background: color-mix(in srgb, #D9730D 10%, transparent); }
+  del.sg.p-maya { color: #B5560B; }
+  .sg-chip { display: inline-flex; align-items: center; height: 26px; border: 1px solid var(--border); border-radius: var(--r-md); font-size: var(--fs-xs); overflow: hidden; margin: 4px 0 6px; background: var(--bg); }
+  .sg-chip > span { display: inline-flex; align-items: center; gap: 6px; height: 100%; padding: 0 9px; }
+  .sg-chip .who { background: var(--bg-subtle); color: var(--text-strong); font-weight: var(--fw-medium); }
+  .sg-chip .who .faint { color: var(--text-faint); font-weight: var(--fw-regular); }
+  .sg-chip .acc { color: var(--green-suggest); border-left: 1px solid var(--border); font-weight: var(--fw-medium); }
+  .sg-chip .rej { color: var(--text-muted); border-left: 1px solid var(--border); }
+  .sg-chip svg { width: 13px; height: 13px; }
+  .sg-chip .av { box-shadow: none; }
+  .sg-block.maya { border-left-color: #D9730D; background: linear-gradient(90deg, color-mix(in srgb, #D9730D 6%, transparent), transparent 70%); }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; }
+
+  .mfilter { position: absolute; top: -4px; left: 0; width: 280px; display: flex; align-items: center; justify-content: space-between; }
+  .mfilter .seg-ctl span { padding: 3px 9px; }
+  .mfilter .seg-ctl b { font-weight: var(--fw-medium); color: var(--text-faint); margin-left: 3px; }
+  .mfilter .seg-ctl .on b { color: var(--text-muted); }
+  .mfilter .btn { height: 26px; color: var(--text-muted); font-size: var(--fs-sm); }
+  .mcard .mhead .av { box-shadow: none; }
+  .ai-tag { font-size: 10px; font-weight: var(--fw-semibold); letter-spacing: .02em; color: #B4532A; background: #FBEDE6; border-radius: 3px; padding: 0 4px; line-height: 15px; }
+  .mquote { margin: 0 0 10px; padding-left: 8px; border-left: 2px solid var(--yellow-line); color: var(--text-muted); font-size: var(--fs-xs); line-height: 1.45; }
+  .mlink { margin: 8px 0 0 28px; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid color-mix(in srgb, var(--green-suggest) 30%, var(--border)); background: var(--green-wash); border-radius: var(--r-md); font-size: var(--fs-xs); color: var(--green); font-weight: var(--fw-medium); }
+  .mlink svg { width: 14px; height: 14px; }
+  .mlink .v { margin-left: auto; color: var(--text-strong); }
+  .react { margin: 8px 0 0 28px; display: flex; gap: 4px; }
+  .react span { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 7px; border-radius: var(--r-pill); border: 1px solid var(--border); font-size: var(--fs-xs); color: var(--text-muted); }
+  .react span.mine { border-color: var(--blue-select-border); background: var(--blue-select); color: #1F6FBF; }
+  .react .add { width: 26px; padding: 0; justify-content: center; }
+  .react .add svg { width: 14px; height: 14px; }
+  .mcard .reply-box { font-size: var(--fs-sm); }
+  .reply-box .hints { display: flex; gap: 6px; align-items: center; color: var(--text-faint); }
+  .reply-box .hints svg { width: 15px; height: 15px; }
+  .thinking { margin: 6px 0 0 28px; display: flex; align-items: center; gap: 6px; color: var(--text-faint); font-size: var(--fs-xs); }
+  .wait { margin: 10px 0 0 28px; display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border-radius: var(--r-md); background: var(--bg-subtle); border: 1px dashed var(--border-strong); font-size: var(--fs-xs); color: var(--text-muted); line-height: 1.45; }
+  .wait .spin { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--border-strong); border-top-color: var(--text-muted); flex: none; margin-top: 2px; }
+  .wait b { color: var(--text-strong); font-weight: var(--fw-medium); }
+  .mcard.collapsed { padding: 10px 12px; }
+  .mcard.collapsed .mbody { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .more-replies { margin: 10px 0 0 28px; font-size: var(--fs-xs); color: var(--text-muted); }
+  .connector { position: absolute; left: calc(100% + 4px); height: 1px; width: 44px; background: var(--yellow-line); }
+
+  /* Register v2 */
+  .column { margin-left: 56px; }
+  .margin { left: calc(100% + 40px); }
+  .sbar { background: var(--bg); border-top: 0; border-bottom: 1px solid var(--border); height: 48px; padding: 0 20px 0 32px; font-size: 14px; }
+  .sbar .facepile .av { box-shadow: 0 0 0 2px var(--bg); }
+  .sbar .btn { height: 30px; font-size: 13px; }
+  .mcard { border: 1px solid var(--border); box-shadow: none; padding: 14px; }
+  .mcard.active { border-color: var(--border-strong); box-shadow: 0 1px 2px rgba(18,20,25,.04), 0 8px 24px rgba(18,20,25,.07); }
+  .mname { font-size: 14px; font-weight: 600; }
+  .mbody { font-size: 14px; line-height: 1.55; }
+  .mquote { border-left-color: #E8B500; font-size: 12.5px; }
+  .reply-box { border-radius: 6px; background: var(--bg-subtle); border-color: var(--border); }
+  .react span.mine { border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); background: var(--blue-wash); color: var(--accent); }
+  .mfilter .seg-ctl { background: var(--bg-subtle); border: 1px solid var(--border); }
+  .sg-chip { border-radius: 6px; height: 28px; }
+  .wait { border-radius: 6px; background: var(--bg-subtle); }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar" data-active="prd"></aside>
+  <div class="main">
+    <header class="topbar">
+      <nav class="crumbs">
+        <span class="crumb"><svg class="ico c-purple" style="width:18px;height:18px"><use href="#i-flag-f"/></svg>Q1 launch</span><span class="sep">/</span>
+        <span class="crumb">Smart Reorder PRD</span>
+      </nav>
+      <div class="tools">
+        <span class="edited">Edited just now</span>
+        <div class="facepile">
+          <span class="av av-b">B</span><span class="av av-m">M</span>
+        </div>
+        <span class="agent-pill"><span class="dot"></span><svg class="ico-sm"><use href="#i-agent"/></svg>Claude Code</span>
+        <span style="width:8px"></span>
+        <span class="mode suggesting"><svg class="ico"><use href="#i-suggest"/></svg>Suggesting<svg class="ico-sm"><use href="#i-chev"/></svg></span>
+        <span class="btn icon" style="background:var(--bg-hover)"><svg class="ico" style="color:var(--text-strong)"><use href="#i-comment"/></svg></span>
+        <span class="btn bordered">Share</span>
+        <span class="btn bordered"><svg class="ico-sm" style="color:var(--text-strong)"><use href="#i-plus-f"/></svg>New doc</span>
+                <span class="btn icon"><svg class="ico"><use href="#i-more"/></svg></span>
+      </div>
+    </header>
+    <div class="sbar">
+      <svg class="ico"><use href="#i-suggest"/></svg>
+      <span><b>4 suggestions</b> from</span>
+      <div class="facepile"><span class="av xs av-m">M</span><span class="av xs av-ai"><svg><use href="#i-sparkle"/></svg></span></div>
+      <span class="muted">Maya and Claude</span>
+      <span class="nav"><span>‹</span><span>›</span></span>
+      <span class="sp"></span>
+      <span class="btn bordered">Reject all</span>
+      <span class="btn primary"><svg class="ico-sm" style="width:13px;height:13px;color:#fff"><use href="#i-check"/></svg>Accept all</span>
+    </div>
+
+    <div class="canvas">
+      <article class="column">
+        <div class="page-icon">🚀</div>
+        <h1 class="title">Smart Reorder <svg class="ico" style="display:inline-block;width:24px;height:24px;color:var(--text-strong);vertical-align:2px"><use href="#i-star-f"/></svg></h1>
+        <div class="byline">
+          <span>You updated 2 minutes ago</span><span class="dotsep">·</span><span>Viewed by 6 people</span><span class="dotsep">·</span>
+          <span class="pill orange"><span class="d"></span>In review</span>
+        </div>
+
+        <div class="callout">
+          <span class="e">💡</span>
+          <p class="p"><strong>Summary.</strong> Store managers re-order stock by gut feel and run out of best sellers every weekend. Smart Reorder predicts each SKU's reorder point and drafts the purchase order, so a manager approves in one tap instead of counting shelves.</p>
+        </div>
+
+        <h2 class="h2">Problem</h2>
+        <div class="blk sg-block maya">
+          <p class="p">In <span class="doclink"><span class="e">📄</span>Customer interviews</span>, 9 of 12 managers said they re-order <del class="sg p-maya">on Sunday night from memory</del> <ins class="sg p-maya">on Sunday night, from memory, with no sales data in front of them</ins>.</p>
+          <div class="sg-chip"><span class="who"><span class="av xs av-m">M</span>Maya <span class="faint">· 4m</span></span><span class="acc"><svg><use href="#i-check"/></svg>Accept</span><span class="rej"><svg><use href="#i-x"/></svg>Reject</span></div>
+        </div>
+        <div class="blk sg-block">
+          <p class="p">Stock-outs on the top 50 SKUs cost <span class="commented" id="aa">an estimated <strong>4.1% of weekend revenue</strong></span><ins class="sg">, measured from POS data for Jun–Nov across 38 stores</ins>.</p>
+          <div class="sg-chip"><span class="who"><span class="av xs av-ai"><svg><use href="#i-sparkle"/></svg></span>Claude <span class="faint">· from comment</span></span><span class="acc"><svg><use href="#i-check"/></svg>Accept</span><span class="rej"><svg><use href="#i-x"/></svg>Reject</span></div>
+        </div>
+        <div class="quote">"I know we'll run out of oat milk by Saturday. I just never have time to place the order on Thursday."</div>
+
+        <h2 class="h2">Goals and non-goals</h2>
+        <ul class="list todo">
+          <li class="done"><span class="box on"><svg><use href="#i-check"/></svg></span><span class="t">Cut stock-outs on the top 50 SKUs by half</span></li>
+          <li class="done"><span class="box on"><svg><use href="#i-check"/></svg></span><span class="t">Draft a PO in under 10 seconds</span></li>
+          <li><span class="box"></span><span class="t">Manager approves or edits in one tap, <del class="sg p-maya">from mobile</del> <ins class="sg p-maya">from a push notification</ins></span></li>
+        </ul>
+        <div class="chips" style="margin-left:28px"><div class="sg-chip"><span class="who"><span class="av xs av-m">M</span>Maya <span class="faint">· 2m</span></span><span class="acc"><svg><use href="#i-check"/></svg>Accept</span><span class="rej"><svg><use href="#i-x"/></svg>Reject</span></div></div>
+
+        <h2 class="h2">Requirements</h2>
+        <p class="p">The first release ships to <span class="commented soft" id="ab">Mid-Market stores with more than 400 SKUs</span>, where the pain is sharpest.</p>
+        <div class="table-wrap">
+          <table class="tbl">
+            <thead><tr><th style="width:44px">#</th><th>Requirement</th><th style="width:88px">Priority</th><th style="width:96px">Owner</th><th style="width:120px">Status</th></tr></thead>
+            <tbody>
+              <tr><td class="muted">R1</td><td>Predict a reorder point per SKU per store, refreshed nightly</td><td><span class="pill red">P0</span></td><td><span class="mention"><span class="at">@</span>Ravi</span></td><td><span class="pill green"><span class="d"></span>Done</span></td></tr>
+              <tr><td class="muted">R2</td><td>Draft one PO per supplier, grouped by delivery day</td><td><span class="pill red">P0</span></td><td><span class="mention"><span class="at">@</span>Maya</span></td><td><span class="pill blue"><span class="d"></span>In progress</span></td></tr>
+              <tr><td class="muted">R3</td><td>Approve, edit quantities or snooze from a push notification</td><td><span class="pill orange">P1</span></td><td><span class="mention"><span class="at">@</span>Bala</span></td><td><span class="pill gray"><span class="d"></span>Not started</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <h3 class="h3">Reorder point</h3>
+        <div class="blk sg-block">
+          <p class="p">We target a <del class="sg">95%</del> <ins class="sg">97.5%</ins> service level on the top 50 SKUs <ins class="sg">and 90% on the long tail</ins>.</p>
+          <div class="sg-chip"><span class="who"><span class="av xs av-ai"><svg><use href="#i-agent"/></svg></span>Claude Code <span class="faint">· via MCP</span></span><span class="acc"><svg><use href="#i-check"/></svg>Accept</span><span class="rej"><svg><use href="#i-x"/></svg>Reject</span></div>
+        </div>
+
+        <!-- ===== right margin ===== -->
+        <div class="margin">
+          <div class="mfilter">
+            <div class="seg-ctl"><span class="on">Open<b>3</b></span><span>Resolved<b>5</b></span><span>Mine</span></div>
+            <span class="btn icon"><svg class="ico" style="width:16px;height:16px"><use href="#i-filter"/></svg></span>
+          </div>
+
+          <!-- thread a: @AI -->
+          <div class="mcard active" data-anchor="aa">
+            <div class="mquote">an estimated 4.1% of weekend revenue</div>
+            <div class="mcomment">
+              <div class="mhead"><span class="av sm av-m">M</span><span class="mname">Maya Chen</span><span class="mtime">12m</span></div>
+              <div class="mbody"><span class="mention"><span class="at">@</span>AI</span> is the 4.1% figure measurable from POS data?</div>
+            </div>
+            <div class="mcomment">
+              <div class="mhead"><span class="av sm av-ai"><svg><use href="#i-sparkle"/></svg></span><span class="mname">Claude</span><span class="ai-tag">AI</span><span class="mtime">12m</span></div>
+              <div class="mbody">Yes. Lost sales can be estimated from zero-stock hours × the SKU's normal hourly rate. Jun–Nov POS data across 38 stores gives 4.1% ± 0.6%. I added the source to the sentence.</div>
+              <div class="mlink"><svg><use href="#i-suggest"/></svg>Suggested 1 edit<span class="v">View</span></div>
+            </div>
+            <div class="mcomment">
+              <div class="mhead"><span class="av sm av-b">B</span><span class="mname">Bala</span><span class="mtime">6m</span></div>
+              <div class="mbody">Does that undercount stores that close early on Sundays?</div>
+            </div>
+            <div class="mcomment">
+              <div class="mhead"><span class="av sm av-ai"><svg><use href="#i-sparkle"/></svg></span><span class="mname">Claude</span><span class="ai-tag">AI</span><span class="mtime">5m</span></div>
+              <div class="mbody">Slightly. Using each store's own opening hours moves it to 4.3%. Worth stating as "about 4%" until Maya's pull lands.</div>
+              <div class="react"><span class="mine">👍 2</span><span>🎯 1</span><span class="add"><svg><use href="#i-reaction"/></svg></span></div>
+            </div>
+            <div class="reply-box"><span>Reply, or @AI to ask again…</span><span class="hints"><svg><use href="#i-at"/></svg><svg><use href="#i-send"/></svg></span></div>
+          </div>
+
+          <!-- thread b: @agent -->
+          <div class="mcard" data-anchor="ab">
+            <div class="mquote">Mid-Market stores with more than 400 SKUs</div>
+            <div class="mcomment">
+              <div class="mhead"><span class="av sm av-b">B</span><span class="mname">Bala</span><span class="mtime">3m</span></div>
+              <div class="mbody"><span class="mention"><span class="at">@</span>agent</span> pull the store counts by SKU band from the warehouse and add a sizing table here.</div>
+            </div>
+            <div class="wait"><span class="spin"></span><span><b>Waiting for Claude Code</b><br>Bala's agent picks this up on its next run.</span></div>
+          </div>
+
+          <!-- thread c: collapsed person thread -->
+          <div class="mcard collapsed" data-anchor="ab">
+            <div class="mhead"><span class="av sm av-r">R</span><span class="mname">Ravi</span><span class="mtime">1h</span></div>
+            <div class="mbody">Can we say which model refreshes nightly?</div>
+            <div class="more-replies">2 replies</div>
+          </div>
+        </div>
+      </article>
+    </div>
+  </div>
+</div>
+<script src="shell.js"></script>
+<script>
+  // Align each margin card to its anchor; push down to avoid overlaps.
+  const col = document.querySelector('.column');
+  let floor = 40;
+  document.querySelectorAll('.mcard[data-anchor]').forEach(c => {
+    const a = document.getElementById(c.dataset.anchor);
+    const want = a.getBoundingClientRect().top - col.getBoundingClientRect().top - 10;
+    const top = Math.max(want, floor);
+    c.style.top = top + 'px';
+    floor = top + c.offsetHeight + 12;
+  });
+</script>
+</body>
+</html>

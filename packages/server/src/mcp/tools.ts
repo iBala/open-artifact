@@ -19,86 +19,39 @@
  * so an injected instruction in a comment has nowhere good to go.
  */
 
-import type { ArtifactService } from '../artifacts/service.js';
-import type { SharingService } from '../artifacts/sharing.js';
-import type { CommentService, ThreadStatus } from '../comments/service.js';
-import type { NotificationService } from '../notifications/service.js';
-import type { Mailer } from '../mail/mailer.js';
-import type { RateLimiter, RateLimit } from '../http/rate-limit.js';
-import type { Config } from '../config.js';
-import type { UserRow, McpConnectionRow } from '../db/schema.js';
 import { ApiError } from '../errors.js';
+import { renderThreads, DEFAULT_THREAD_CAP, MAX_THREAD_CAP } from './render-threads.js';
 import {
-  renderThreads,
-  DEFAULT_THREAD_CAP,
-  MAX_THREAD_CAP,
-} from './render-threads.js';
+  checkLimit,
+  clampLimit,
+  clampThreadLimit,
+  errorResult,
+  optionalArgBoolean,
+  optionalArgInteger,
+  optionalArgString,
+  optionalFormat,
+  optionalStatus,
+  requireArgInteger,
+  requireArgString,
+  requireFormat,
+  requireWithinContentCap,
+  textResult,
+  urlFor,
+  type McpTool,
+  type McpToolAnnotations,
+  type McpToolContext,
+  type McpToolResult,
+} from './kit.js';
+
+import { DOC_TOOLS, docForComments, docForThread, threadsWaitingForAgent } from './doc-tools.js';
+
+export { MCP_CONTENT_CAP_BYTES, type McpToolContext, type McpToolResult } from './kit.js';
 import { parseExpiry, describeRemaining, type ExpirySpec } from '@open-artifact/shared';
 import { nowIso } from '../time.js';
 import { isValidEmail } from '../auth/email-address.js';
 import { sharedArtifactEmail } from '../mail/templates.js';
 import { instanceNameFrom } from '../http/routes/auth.js';
 
-/**
- * The content cap for an MCP publish. Far below the 5 MB artifact limit on
- * purpose: content here is generated token by token, so anything approaching a
- * megabyte is a runaway generation, not a real document.
- */
-export const MCP_CONTENT_CAP_BYTES = 1024 * 1024;
-
-/** What a tools/call hands back. isError true is a failure the model should read. */
-export interface McpToolResult {
-  content: { type: 'text'; text: string }[];
-  isError?: boolean;
-}
-
-export interface McpToolContext {
-  artifacts: ArtifactService;
-  sharing: SharingService;
-  comments: CommentService;
-  notifications: NotificationService;
-  mailer: Mailer;
-  rateLimiter: RateLimiter;
-  config: Config;
-  /** Who this call acts as, and through which connection. */
-  user: UserRow;
-  connection: McpConnectionRow;
-}
-
-/**
- * What a tool does to the world, in the three flags the MCP spec defines.
- *
- * These are hints for the client, not enforcement — the real limits are in the
- * tool bodies and in the access checks underneath them. What they buy is an
- * honest prompt: a client that knows `share_artifact` reaches other people can
- * confirm before calling it, and one that knows `list_comments` only reads can
- * stop asking. Both directories that list this server also require them, and
- * mislabelling is the usual reason a submission comes back.
- *
- * The rule for filling them in: describe the tool as it is, not as the safest
- * thing it could be. `readOnly` false on something that only reads is as wrong
- * as the reverse, because it trains a client to ignore the flag.
- */
-interface McpToolAnnotations {
-  /** Human-readable name for a client's own UI. */
-  title: string;
-  /** True when the tool changes nothing. */
-  readOnlyHint: boolean;
-  /** True when the tool can remove or overwrite something already there. */
-  destructiveHint: boolean;
-  /** True when calling it twice with the same arguments is the same as once. */
-  idempotentHint: boolean;
-  /** True when it touches anything beyond this instance's own store. */
-  openWorldHint: boolean;
-}
-
-interface McpTool {
-  name: string;
-  annotations: McpToolAnnotations;
-  description: string;
-  inputSchema: Record<string, unknown>;
-  run(args: Record<string, unknown>, ctx: McpToolContext): Promise<McpToolResult> | McpToolResult;
-}
 
 const OUTSIDE_CONNECTION =
   'That artifact was published outside this connection, so it cannot be edited here. Open it in the browser to manage it.';
@@ -201,6 +154,14 @@ const updateArtifact: McpTool = {
     const baseVersion = requireArgInteger(args, 'base_version');
     const format = optionalFormat(args);
     const title = optionalArgString(args, 'title');
+    // A doc is live: replacing it wholesale would skip the owner's choice
+    // between suggestions and direct edits, and drop its block ids and open
+    // suggestions. Docs change through edit_doc, block by block.
+    if (artifact.type === 'doc') {
+      return errorResult(
+        `"${artifact.title}" is a doc. Change it with edit_doc (read_doc first for its block ids), not update_artifact.`,
+      );
+    }
     requireWithinContentCap(content);
 
     const limited = checkLimit(ctx, 'publish', ctx.config.limits.publishesPerHour);
@@ -372,6 +333,8 @@ const shareArtifact: McpTool = {
     const deadline = expiry
       ? ctx.sharing.shortenTo(artifact.id, expiry)
       : ctx.artifacts.get(artifact.id).expiresAt;
+    // Open editors pick up the new link deadline now, not at the next sweep.
+    ctx.app?.realtime.reauthorize(artifact.id);
 
     // Only a genuinely new share sends mail, the same as the web route: re-sharing
     // with someone already on the list must not email them again.
@@ -427,14 +390,18 @@ const listComments: McpTool = {
     openWorldHint: false,
   },
   description:
-    'Read the comments people have left on an artifact this connection published. Each thread ' +
-    'says what it is about — the passage the reader selected and the heading it sits under — so ' +
-    'you can change the right text rather than guess. Pass since to see only what is new after ' +
-    'the last time you looked.',
+    'Read the comments people have left on an artifact this connection published, or on a doc ' +
+    'you can open. Each thread says what it is about — the passage or block the reader selected — so ' +
+    'you can change the right text rather than guess. Threads where someone asked for your agent ' +
+    'come first; leave out artifact_id to see only those, across every doc. Pass since to see only ' +
+    'what is new after the last time you looked.',
   inputSchema: {
     type: 'object',
     properties: {
-      artifact_id: { type: 'string' },
+      artifact_id: {
+        type: 'string',
+        description: 'Leave out to list the threads that asked for your agent, on any doc.',
+      },
       status: { type: 'string', enum: ['open', 'resolved'] },
       since: {
         type: 'string',
@@ -447,10 +414,12 @@ const listComments: McpTool = {
         description: `How many threads to return, newest first. Defaults to ${DEFAULT_THREAD_CAP}, at most ${MAX_THREAD_CAP}.`,
       },
     },
-    required: ['artifact_id'],
   },
   run(args, ctx) {
-    const artifact = requireConnectionArtifact(ctx, requireArgString(args, 'artifact_id'));
+    const reference = optionalArgString(args, 'artifact_id');
+    if (reference === undefined) return listWaitingForAgent(ctx);
+
+    const artifact = docForComments(ctx, reference) ?? requireConnectionArtifact(ctx, reference);
     const status = optionalStatus(args);
     const since = optionalArgString(args, 'since');
     const limit = clampThreadLimit(optionalArgInteger(args, 'limit'));
@@ -458,7 +427,11 @@ const listComments: McpTool = {
     // The service validates `since` and refuses a timestamp it cannot read, which
     // is better than silently returning everything and letting an agent believe
     // it has caught up.
-    const threads = ctx.comments.list(artifact.id, { status, since });
+    const listed = ctx.comments.list(artifact.id, { status, since });
+    // Threads that asked for this person's agent come first: they are the work.
+    const isWaiting = (thread: (typeof listed)[number]) =>
+      thread.ai.state === 'waiting_agent' && thread.ai.waitingForUserId === ctx.user.id;
+    const threads = [...listed.filter(isWaiting), ...listed.filter((thread) => !isWaiting(thread))];
     if (threads.length === 0) {
       return textResult(
         since === undefined ? 'No comments yet.' : `Nothing new since ${since}.`,
@@ -502,14 +475,30 @@ const replyToComment: McpTool = {
   run(args, ctx) {
     const threadId = requireArgString(args, 'thread_id');
     const body = requireArgString(args, 'body');
-    // Scope travels thread → artifact → connection, and re-checks the artifact is
-    // still this connection's and this user's before writing.
-    const artifact = requireConnectionArtifactForThread(ctx, threadId);
+    // On a doc, the person's own comment access decides. Otherwise scope travels
+    // thread → artifact → connection, and re-checks the artifact is still this
+    // connection's and this user's before writing.
+    const doc = docForThread(ctx, threadId, 'comment');
+    const artifact = doc ?? requireConnectionArtifactForThread(ctx, threadId);
 
     const limited = checkLimit(ctx, 'comment', ctx.config.limits.commentsPerHour);
     if (limited) return limited;
 
-    const reply = ctx.comments.reply(threadId, ctx.user, body);
+    // On a doc the reply is labelled as this person's agent, so nobody mistakes
+    // it for the person typing; it answers a hand-off if there was one.
+    const reply = doc
+      ? ctx.comments.postAs(
+          threadId,
+          { kind: 'agent', userId: ctx.user.id, label: ctx.connection.label || 'Agent' },
+          body,
+        )
+      : ctx.comments.reply(threadId, ctx.user, body);
+    if (doc) {
+      const thread = ctx.comments.threadView(threadId);
+      if (thread.ai.state === 'waiting_agent' && thread.ai.waitingForUserId === ctx.user.id) {
+        ctx.comments.setAiState(threadId, 'answered');
+      }
+    }
     ctx.notifications.notifyReply({
       comment: { id: reply.id, threadId },
       artifact,
@@ -542,7 +531,7 @@ const resolveCommentThread: McpTool = {
   },
   run(args, ctx) {
     const threadId = requireArgString(args, 'thread_id');
-    const artifact = requireConnectionArtifactForThread(ctx, threadId);
+    const artifact = docForThread(ctx, threadId, 'comment') ?? requireConnectionArtifactForThread(ctx, threadId);
 
     ctx.comments.setStatus(threadId, ctx.user, artifact.ownerId, 'resolved');
     return textResult('Thread resolved.');
@@ -550,9 +539,8 @@ const resolveCommentThread: McpTool = {
 };
 
 /**
- * The tool list, in one place. A guard test pins these exact eight names, so
- * adding a tool that widens what a connection can do fails loudly rather than
- * slipping in.
+ * The tool list, in one place. A guard test pins these exact names, so adding a
+ * tool that widens what a connection can do fails loudly rather than slipping in.
  */
 const TOOLS: readonly McpTool[] = [
   publishArtifact,
@@ -563,7 +551,26 @@ const TOOLS: readonly McpTool[] = [
   listComments,
   replyToComment,
   resolveCommentThread,
+  ...DOC_TOOLS,
 ];
+
+/** list_comments with no artifact: every thread that asked for this person's agent. */
+function listWaitingForAgent(ctx: McpToolContext): McpToolResult {
+  const waiting = threadsWaitingForAgent(ctx);
+  if (waiting.length === 0) return textResult('Nobody has asked for your agent on any doc.');
+  return textResult(
+    waiting
+      .map(({ artifact, threadIds }) => {
+        const threads = threadIds.map((id) => ctx.comments.threadView(id));
+        return (
+          `doc: ${artifact.title} — doc_id: ${artifact.id}
+` +
+          renderThreads(threads, threads.length, { type: artifact.type, content: artifact.content, version: artifact.version })
+        );
+      })
+      .join('\n\n'),
+  );
+}
 
 const BY_NAME = new Map(TOOLS.map((tool) => [tool.name, tool]));
 
@@ -650,117 +657,3 @@ function requireConnectionArtifactForThread(ctx: McpToolContext, threadId: strin
   return requireConnectionArtifact(ctx, artifactId);
 }
 
-const WINDOW_SECONDS = 3600;
-
-/** Draws on the same per-user budget as the ordinary API, never a separate one. */
-function checkLimit(ctx: McpToolContext, bucket: string, limit: number): McpToolResult | null {
-  const rule: RateLimit = { limit, windowSeconds: WINDOW_SECONDS };
-  const retryAfter = ctx.rateLimiter.check(bucket, ctx.user.id, rule);
-  if (retryAfter === null) return null;
-  return errorResult(
-    `That is more than this instance allows. Try again in ${describeWait(retryAfter)}.`,
-  );
-}
-
-function requireWithinContentCap(content: string): void {
-  const bytes = Buffer.byteLength(content, 'utf8');
-  if (bytes > MCP_CONTENT_CAP_BYTES) {
-    throw new ApiError(
-      'payload_too_large',
-      `That content is ${Math.round(bytes / 1024)} KB. Documents published this way are capped at ${MCP_CONTENT_CAP_BYTES / 1024} KB — anything larger is almost always a runaway generation.`,
-    );
-  }
-}
-
-function requireFormat(args: Record<string, unknown>): 'markdown' | 'html' {
-  const value = args.format;
-  if (value !== 'markdown' && value !== 'html') {
-    throw new ApiError('validation_failed', 'format is required and must be "markdown" or "html".');
-  }
-  return value;
-}
-
-function optionalFormat(args: Record<string, unknown>): 'markdown' | 'html' | undefined {
-  if (args.format === undefined || args.format === null) return undefined;
-  return requireFormat(args);
-}
-
-function optionalStatus(args: Record<string, unknown>): ThreadStatus | undefined {
-  const value = args.status;
-  if (value === undefined || value === null) return undefined;
-  if (value !== 'open' && value !== 'resolved') {
-    throw new ApiError('validation_failed', 'status must be "open" or "resolved".');
-  }
-  return value;
-}
-
-function clampLimit(value: number | undefined): number {
-  if (value === undefined) return 50;
-  return Math.max(1, Math.min(200, value));
-}
-
-function clampThreadLimit(value: number | undefined): number {
-  if (value === undefined) return DEFAULT_THREAD_CAP;
-  return Math.max(1, Math.min(MAX_THREAD_CAP, value));
-}
-
-function requireArgString(args: Record<string, unknown>, field: string): string {
-  const value = args[field];
-  if (typeof value !== 'string' || value.length === 0) {
-    throw new ApiError('validation_failed', `${field} is required and must be text.`);
-  }
-  return value;
-}
-
-function optionalArgString(args: Record<string, unknown>, field: string): string | undefined {
-  const value = args[field];
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== 'string') {
-    throw new ApiError('validation_failed', `${field} must be text.`);
-  }
-  return value;
-}
-
-function requireArgInteger(args: Record<string, unknown>, field: string): number {
-  const value = args[field];
-  if (typeof value !== 'number' || !Number.isInteger(value)) {
-    throw new ApiError('validation_failed', `${field} is required and must be a whole number.`);
-  }
-  return value;
-}
-
-function optionalArgInteger(args: Record<string, unknown>, field: string): number | undefined {
-  const value = args[field];
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== 'number' || !Number.isInteger(value)) {
-    throw new ApiError('validation_failed', `${field} must be a whole number.`);
-  }
-  return value;
-}
-
-function optionalArgBoolean(args: Record<string, unknown>, field: string): boolean | undefined {
-  const value = args[field];
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== 'boolean') {
-    throw new ApiError('validation_failed', `${field} must be true or false.`);
-  }
-  return value;
-}
-
-function urlFor(ctx: McpToolContext, slug: string): string {
-  return `${ctx.config.baseUrl}/a/${slug}`;
-}
-
-function textResult(text: string): McpToolResult {
-  return { content: [{ type: 'text', text }] };
-}
-
-function errorResult(text: string): McpToolResult {
-  return { content: [{ type: 'text', text }], isError: true };
-}
-
-function describeWait(seconds: number): string {
-  if (seconds < 60) return `${seconds} seconds`;
-  const minutes = Math.ceil(seconds / 60);
-  return minutes === 1 ? 'a minute' : `${minutes} minutes`;
-}

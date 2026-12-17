@@ -129,6 +129,7 @@ export function registerMcpRoutes(app: Hono<AppEnv>, context: AppContext): void 
     }
 
     const toolContext: McpToolContext = {
+      app: context,
       artifacts: context.artifacts,
       sharing: context.sharing,
       comments: context.comments,
@@ -161,6 +162,7 @@ async function dispatch(
         protocolVersion: negotiateBodyVersion(params),
         capabilities: { tools: {} },
         serverInfo: SERVER_INFO,
+        instructions: SERVER_INSTRUCTIONS,
       });
 
     case 'tools/list':
@@ -252,6 +254,16 @@ function negotiateHeaderVersion(header: string | undefined): string {
   if (header !== undefined && SUPPORTED_PROTOCOL_VERSIONS.includes(header)) return header;
   return LATEST_PROTOCOL_VERSION;
 }
+
+/**
+ * Read by the harness before its first call. Short on purpose: it says only
+ * what an agent would otherwise get wrong on its first doc.
+ */
+const SERVER_INSTRUCTIONS =
+  'Docs are edited block by block. Before you create or edit a doc, call doc_guide once per ' +
+  'session. Read a doc with read_doc and change it with edit_doc; never replace a whole doc to ' +
+  'change part of it. Your changes arrive as suggestions for a person to accept. When asked to ' +
+  'handle comments, call list_comments with no artifact_id to see the threads waiting for you.';
 
 /** The version to answer initialize with: the client's, if we speak it, else ours. */
 function negotiateBodyVersion(params: Record<string, unknown>): string {

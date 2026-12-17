@@ -25,11 +25,16 @@
  * too. Removing it reopens the hole.
  */
 
+import { contentFormatOf } from '@open-artifact/shared';
 import type { Hono } from 'hono';
 import type { AppContext, AppEnv } from '../app.js';
 import { renderMarkdown } from '../../render/markdown.js';
 import { requireAccess, canAccess } from '../../artifacts/access.js';
 import { BRIDGE_SCRIPT } from '../../comments/bridge.js';
+import { readerFacts } from '../reader-pass.js';
+import { docToHtml, embedPagePath, markdownToDoc } from '@open-artifact/doc';
+import { escapeHtml } from '../../render/escape.js';
+import type { UserRow } from '../../db/schema.js';
 
 /**
  * What artifact content is allowed to do.
@@ -64,7 +69,7 @@ export function registerViewRoutes(app: Hono<AppEnv>, context: AppContext): void
    */
   app.get('/a/:slug/content', (c) => {
     const artifact = artifacts.getBySlug(c.req.param('slug'));
-    requireAccess(c.get('user') ?? null, sharing.accessFactsFor(artifact), 'view');
+    requireAccess(c.get('user') ?? null, readerFacts(c, context, artifact), 'view');
 
     c.header('Content-Security-Policy', CONTENT_SECURITY_POLICY);
     c.header('X-Content-Type-Options', 'nosniff');
@@ -75,7 +80,17 @@ export function registerViewRoutes(app: Hono<AppEnv>, context: AppContext): void
 
     const isPublic = artifact.isPublic === 1;
 
-    if (artifact.type === 'markdown') {
+    // A doc renders its blocks: callouts, columns, embeds, maths and the rest,
+    // with links to other docs resolved for this reader only.
+    if (artifact.type === 'doc') {
+      c.header('X-Artifact-Version', String(artifact.version));
+      return c.body(renderDocContent(context, c.get('user') ?? null, artifact.content, isPublic), 200, {
+        'Content-Type': 'text/html; charset=utf-8',
+      });
+    }
+
+    // Markdown renders from its source.
+    if (contentFormatOf(artifact.type) === 'markdown') {
       /**
        * Which version these bytes were rendered from.
        *
@@ -129,5 +144,41 @@ export function registerViewRoutes(app: Hono<AppEnv>, context: AppContext): void
     }
 
     return c.body(artifact.content, 200, { 'Content-Type': 'text/html; charset=utf-8' });
+  });
+}
+
+/**
+ * A doc's blocks as HTML for one reader. A linked doc shows its title only to
+ * a reader who could open it, so a link never leaks another doc's name.
+ */
+function renderDocContent(context: AppContext, viewer: UserRow | null, markdown: string, isPublic: boolean): string {
+  const { artifacts: service, sharing: shares, config: settings } = context;
+  let html: string;
+  try {
+    html = docToHtml(markdownToDoc(markdown), {
+      embedSrc: embedPagePath,
+      resolve: (id) => {
+        try {
+          const target = service.get(id);
+          return canAccess(viewer, shares.accessFactsFor(target), 'view') ? { slug: target.slug, title: target.title } : null;
+        } catch {
+          return null;
+        }
+      },
+    });
+  } catch {
+    // A snapshot the converter cannot read still shows as text.
+    html = `<pre>${escapeHtml(markdown)}</pre>`;
+  }
+  if (!isPublic) return html;
+  // Strangers leave through the same interstitial as public Markdown.
+  const origin = new URL(settings.baseUrl).origin;
+  return html.replace(/href="(https?:\/\/[^"]+)"/g, (whole, href: string) => {
+    try {
+      const target = new URL(href.replace(/&amp;/g, '&'));
+      return target.origin === origin ? whole : `href="/leaving?to=${encodeURIComponent(target.href)}"`;
+    } catch {
+      return whole;
+    }
   });
 }

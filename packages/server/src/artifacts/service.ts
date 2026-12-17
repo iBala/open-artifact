@@ -12,11 +12,11 @@
  *    a realistic accident, and silently keeping only the last one loses work.
  */
 
-import { eq, and, desc } from 'drizzle-orm';
+import { eq, and, desc, inArray } from 'drizzle-orm';
 import type { ArtifactType } from '@open-artifact/shared';
 import { isArtifactType } from '@open-artifact/shared';
 import type { Db } from '../db/index.js';
-import { artifacts, artifactVersions, artifactStars, type ArtifactRow } from '../db/schema.js';
+import { artifacts, artifactVersions, artifactStars, assets, type ArtifactRow } from '../db/schema.js';
 import { newId, newSlug } from '../ids.js';
 import { nowIso } from '../time.js';
 import { ApiError, notFound } from '../errors.js';
@@ -68,10 +68,30 @@ export interface ArtifactServiceOptions {
   /** How much one person may keep. Checked before every create. */
   maxArtifactsPerUser?: number;
   maxStorageBytesPerUser?: number;
+  /**
+   * Once existing Markdown has been converted to docs, new Markdown publishes
+   * become docs too, so there is one kind of document from then on.
+   */
+  markdownPublishesAsDoc?: boolean;
 }
 
 export class ArtifactService {
+  /**
+   * Called after a doc's whole text is replaced through update(), by the API,
+   * the CLI or an agent. The live-editing server sets it, so the new text merges
+   * into the live document instead of being overwritten by its next store.
+   */
+  onDocReplaced: ((artifactId: string, content: string) => void) | null = null;
+
+  /**
+   * Called whenever a doc's text is written, however it got there (created,
+   * replaced, or snapshotted from the live document). Keeps derived data such
+   * as backlinks in step.
+   */
+  onDocWritten: ((artifactId: string, content: string) => void) | null = null;
+
   private readonly db: Db;
+  private readonly markdownPublishesAsDoc: boolean;
   private readonly maxArtifactBytes: number;
   private readonly maxArtifactsPerUser: number;
   private readonly maxStorageBytesPerUser: number;
@@ -81,7 +101,9 @@ export class ArtifactService {
     maxArtifactBytes,
     maxArtifactsPerUser = Number.MAX_SAFE_INTEGER,
     maxStorageBytesPerUser = Number.MAX_SAFE_INTEGER,
+    markdownPublishesAsDoc = false,
   }: ArtifactServiceOptions) {
+    this.markdownPublishesAsDoc = markdownPublishesAsDoc;
     this.db = db;
     this.maxArtifactBytes = maxArtifactBytes;
     this.maxArtifactsPerUser = maxArtifactsPerUser;
@@ -102,10 +124,34 @@ export class ArtifactService {
       .where(eq(artifacts.ownerId, ownerId))
       .all();
 
+    const ids = rows.map((row) => row.id);
+    // Uploaded files count too: a person's storage is everything they keep here.
+    const fileBytes =
+      ids.length === 0
+        ? 0
+        : this.db
+            .select()
+            .from(assets)
+            .where(inArray(assets.artifactId, ids))
+            .all()
+            .reduce((total, row) => total + row.bytes, 0);
+
     return {
       artifacts: rows.length,
-      bytes: rows.reduce((total, row) => total + Buffer.byteLength(row.content, 'utf8'), 0),
+      bytes: rows.reduce((total, row) => total + Buffer.byteLength(row.content, 'utf8'), 0) + fileBytes,
     };
+  }
+
+  /** Throws unless this person has room for this many more bytes, as for an upload. */
+  requireStorage(ownerId: string, incomingBytes: number): void {
+    const usage = this.usageOf(ownerId);
+    if (usage.bytes + incomingBytes > this.maxStorageBytesPerUser) {
+      throw new ApiError(
+        'validation_failed',
+        `That would put you over the ${formatBytes(this.maxStorageBytesPerUser)} this instance allows per person. Delete something first.`,
+        { usedBytes: usage.bytes, limit: this.maxStorageBytesPerUser },
+      );
+    }
   }
 
   private requireRoom(ownerId: string, incomingBytes: number): void {
@@ -129,8 +175,10 @@ export class ArtifactService {
   }
 
   create(input: CreateArtifactInput): ArtifactDetail {
-    const type = this.requireType(input.type);
-    const content = this.requireContent(input.content);
+    const asked = this.requireType(input.type);
+    const type = asked === 'markdown' && this.markdownPublishesAsDoc ? 'doc' : asked;
+    // A new doc may start blank; text types need something to show.
+    const content = this.requireContent(input.content, { allowEmpty: type === 'doc' });
     const explicitTitle = normaliseGivenTitle(input.title);
     this.requireRoom(input.ownerId, Buffer.byteLength(content, 'utf8'));
 
@@ -168,13 +216,25 @@ export class ArtifactService {
         .run();
     });
 
+    if (row.type === 'doc') this.onDocWritten?.(row.id, row.content);
     return toDetail(row as ArtifactRow);
   }
 
   update(id: string, input: UpdateArtifactInput): ArtifactDetail {
     const existing = this.requireRow(id);
     const type = input.type === undefined ? existing.type : this.requireType(input.type);
-    const content = this.requireContent(input.content);
+    if ((existing.type === 'doc') !== (type === 'doc')) {
+      // A doc's source of truth is its live document, not this text. Turning one
+      // into the other would orphan comments and the live state, so it is a
+      // separate, explicit conversion rather than a side effect of an update.
+      throw new ApiError(
+        'unsupported_type',
+        existing.type === 'doc'
+          ? 'This is a doc. Send Markdown without changing the type, or create a new artifact for HTML.'
+          : 'An existing artifact cannot become a doc by updating it. Create a new doc instead.',
+      );
+    }
+    const content = this.requireContent(input.content, { allowEmpty: type === 'doc' });
     const explicitTitle = normaliseGivenTitle(input.title);
 
     if (!Number.isInteger(input.baseVersion)) {
@@ -230,11 +290,81 @@ export class ArtifactService {
         .run();
     });
 
+    if (type === 'doc') {
+      this.onDocReplaced?.(id, content);
+      this.onDocWritten?.(id, content);
+    }
     return this.get(id);
   }
 
   get(id: string): ArtifactDetail {
     return toDetail(this.requireRow(id));
+  }
+
+  /**
+   * Writes a doc's Markdown snapshot, derived from its live document.
+   *
+   * Unlike update(), there is no baseVersion: the live document already merged
+   * every editor's changes, so there is nothing to conflict with. Most writes
+   * refresh the text only. With `version: true` (the document went idle, or an
+   * agent's batch landed) it also records a version, so history holds
+   * meaningful states rather than one row per keystroke.
+   */
+  writeSnapshot(
+    id: string,
+    content: string,
+    options: {
+      version: boolean;
+      /** Why a version is recorded: 'idle', 'agent', 'ai'. Kept on the version row. */
+      reason?: string;
+      /** The person a version is credited to, if any. */
+      createdByUserId?: string | null;
+    },
+  ): ArtifactDetail {
+    const existing = this.requireRow(id);
+    if (existing.type !== 'doc') {
+      throw new ApiError('unsupported_type', 'Only a doc has a live snapshot.');
+    }
+    const title = existing.titleIsExplicit === 1 ? existing.title : deriveTitle('doc', content);
+    const unchanged = content === existing.content && title === existing.title;
+
+    // A version is due when the text differs from the last one recorded, not
+    // from the live snapshot, which earlier quiet writes already brought up to date.
+    const lastRecorded = this.db
+      .select({ content: artifactVersions.content, title: artifactVersions.title })
+      .from(artifactVersions)
+      .where(and(eq(artifactVersions.artifactId, id), eq(artifactVersions.version, existing.currentVersion)))
+      .get();
+    const versionDue =
+      options.version && (lastRecorded?.content !== content || lastRecorded?.title !== title);
+    if (unchanged && !versionDue) return toDetail(existing);
+    if (!unchanged) this.onDocWritten?.(id, content);
+
+    const timestamp = nowIso();
+    const version = versionDue ? existing.currentVersion + 1 : existing.currentVersion;
+
+    this.db.transaction((tx) => {
+      tx.update(artifacts)
+        .set({ content, title, currentVersion: version, updatedAt: unchanged ? existing.updatedAt : timestamp })
+        .where(eq(artifacts.id, id))
+        .run();
+      if (version !== existing.currentVersion) {
+        tx.insert(artifactVersions)
+          .values({
+            id: newId('ver'),
+            artifactId: id,
+            version,
+            type: 'doc',
+            title,
+            content,
+            createdAt: timestamp,
+            reason: options.reason ?? null,
+            createdByUserId: options.createdByUserId ?? null,
+          })
+          .run();
+      }
+    });
+    return this.get(id);
   }
 
   /** Null when there is no such artifact, for callers that must not throw. */
@@ -375,14 +505,14 @@ export class ArtifactService {
     if (!isArtifactType(type)) {
       throw new ApiError(
         'unsupported_type',
-        `Artifacts can be "markdown" or "html". Got "${type}".`,
+        `Artifacts can be "markdown", "html" or "doc". Got "${type}".`,
       );
     }
     return type;
   }
 
-  private requireContent(content: string): string {
-    if (typeof content !== 'string' || content.length === 0) {
+  private requireContent(content: string, options: { allowEmpty?: boolean } = {}): string {
+    if (typeof content !== 'string' || (content.length === 0 && !options.allowEmpty)) {
       throw new ApiError('validation_failed', 'content is required and cannot be empty.');
     }
     const bytes = Buffer.byteLength(content, 'utf8');

@@ -29,7 +29,7 @@ test('a dark system gets a dark app, and a light one gets light', async ({ brows
   const darkPage = await dark.newPage();
   await server.signInBrowser(dark);
   await darkPage.goto(server.baseUrl);
-  await expect(darkPage.getByRole('heading', { name: 'Artifacts' })).toBeVisible();
+  await expect(darkPage.getByRole('heading', { name: /^Good (morning|afternoon|evening)/ })).toBeVisible();
   expect(await themeOf(darkPage)).toBe('dark');
   await dark.close();
 
@@ -37,7 +37,7 @@ test('a dark system gets a dark app, and a light one gets light', async ({ brows
   const lightPage = await light.newPage();
   await server.signInBrowser(light);
   await lightPage.goto(server.baseUrl);
-  await expect(lightPage.getByRole('heading', { name: 'Artifacts' })).toBeVisible();
+  await expect(lightPage.getByRole('heading', { name: /^Good (morning|afternoon|evening)/ })).toBeVisible();
   expect(await themeOf(lightPage)).toBe('light');
   await light.close();
 });
@@ -54,7 +54,7 @@ test('choosing a theme holds across a reload, and beats the system setting', asy
   expect(await themeOf(page)).toBe('dark');
 
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Artifacts' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /^Good (morning|afternoon|evening)/ })).toBeVisible();
   expect(await themeOf(page)).toBe('dark');
 
   await context.close();

@@ -92,6 +92,27 @@
       "when": 1786087578918,
       "tag": "0012_link_expiry",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1797331284048,
+      "tag": "0013_docs_foundation",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1797494898600,
+      "tag": "0014_docs_part_two",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "6",
+      "when": 1797503523413,
+      "tag": "0015_sign_in_code_purpose",
+      "breakpoints": true
     }
   ]
 }

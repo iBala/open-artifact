@@ -71,6 +71,28 @@ export function signInCodeEmail({
   };
 }
 
+export interface ReaderCodeEmailInput {
+  code: string;
+  title: string;
+  ownerName: string | null;
+  expiryMinutes: number;
+}
+
+/** The code a reader types to open a link that requires email verification. */
+export function readerCodeEmail({ code, title, ownerName, expiryMinutes }: ReaderCodeEmailInput): EmailContent {
+  const grouped = formatSignInCode(code);
+  const subject = `${grouped} is your code to read “${title}”`;
+  const opening = `${ownerName ?? 'Its owner'} asks readers of “${title}” to confirm their email address. Enter this code to open it.`;
+  const instruction = `It works once and expires in ${expiryMinutes} minutes. The owner can see who opened the doc and when.`;
+  const reassurance = 'If you did not ask for this, you can ignore this email. Nothing opens without the code.';
+  const text = [opening, '', `    ${grouped}`, '', instruction, '', reassurance].join('\n');
+  return {
+    subject,
+    text,
+    html: layout(subject, [paragraph(opening), codeBlock(grouped), paragraph(instruction), footnote(reassurance)]),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // The bits every email is built from
 // ---------------------------------------------------------------------------

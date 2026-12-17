@@ -22,7 +22,12 @@
  * public, standalone, with a way to sign in. Both use the same body.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { contentFormatOf } from '@open-artifact/shared';
+// The editor and its libraries load when a doc opens, not with the app.
+const LiveDocBody = lazy(() => import('../doc/LiveDocBody'));
+const DocReader = lazy(() => import('../doc/DocReader').then((module) => ({ default: module.DocReader })));
+import { useAiStatus } from '../doc/collab/useAiStatus';
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   endpoints,
   ApiError,
@@ -35,6 +40,7 @@ import { useStars } from '../stars.jsx';
 import { useRouter, Link } from '../router.jsx';
 import { Button, Badge, RelativeTime, Spinner, Dialog } from '../components/primitives.js';
 import { ShareDialog } from '../components/ShareDialog.js';
+import { DocMoreMenu } from '../export/DocMoreMenu.js';
 import { ThemeControl } from '../components/ThemeControl.js';
 import { CommentsPanel, Composer, useMentionCandidates } from '../components/Comments.js';
 import { readSelection, locatePassage, type SelectedPassage } from '../components/selection.js';
@@ -47,6 +53,9 @@ import {
   type BridgeSelection,
 } from '../components/frame-bridge.js';
 import { NotFound } from './NotFound.js';
+import { ReaderGate } from '../components/share/ReaderGate.js';
+import type { ReaderGate as ReaderGateInfo } from '../api.js';
+import { useDiscourageCopying } from '../components/share/discourage-copying.js';
 import { describeRemaining } from '@open-artifact/shared';
 import type { CommentThread } from '@open-artifact/shared';
 
@@ -58,7 +67,7 @@ export function Artifact({ slug }: { slug: string }) {
   const { user } = useAccount();
   const { navigate } = useRouter();
 
-  const { artifact, setArtifact, missing, expired } = useArtifact(slug);
+  const { artifact, setArtifact, missing, expired, gate, retry } = useArtifact(slug);
   const [sharingOpen, setSharingOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [showComments, setShowComments] = useState(true);
@@ -74,6 +83,8 @@ export function Artifact({ slug }: { slug: string }) {
 
   const conversation = useComments(artifact?.id ?? null, artifact?.youMay?.comment ?? false);
   useLinkedThread(conversation.threads, conversation.revealThread);
+  useDiscourageCopying(artifact?.reading?.blockCopy === true);
+  const ai = useAiStatus();
 
   // Seed the shared star state from what the server said about this artifact, so
   // the bar's star and the sidebar's agree the moment the page opens.
@@ -82,6 +93,7 @@ export function Artifact({ slug }: { slug: string }) {
   }, [artifact?.id, artifact?.starred, stars]);
 
   if (expired) return <ExpiredArtifact slug={slug} expired={expired} />;
+  if (gate) return <ReaderGate slug={slug} gate={gate} onVerified={retry} />;
   if (missing) return <NotFound />;
   if (!artifact) return <Loading />;
 
@@ -150,6 +162,16 @@ export function Artifact({ slug }: { slug: string }) {
             </Button>
           </>
         )}
+
+        {/* Copy, export and save as template. Hidden from readers where the
+            owner asked them not to copy; the owner always keeps it. */}
+        {(artifact.type === 'doc' || artifact.type === 'markdown') &&
+          (isOwner || artifact.reading?.blockCopy !== true) && (
+          <DocMoreMenu
+            artifact={{ id: artifact.id, slug: artifact.slug, title: artifact.title ?? '', type: artifact.type }}
+            canSaveTemplate={artifact.type === 'doc'}
+          />
+        )}
       </Bar>
 
       {/* A public artifact this person did not write is a stranger's page. The
@@ -160,10 +182,14 @@ export function Artifact({ slug }: { slug: string }) {
         <Body
           slug={slug}
           artifact={artifact}
+          person={{ id: user.id, name: user.displayName ?? user.email }}
+          onTitle={(title) => setArtifact((current) => (current && current.title !== title ? { ...current, title } : current))}
           threads={conversation.threads}
           activeThreadId={conversation.activeThreadId}
           revealCount={conversation.revealCount}
           onNewThread={conversation.reload}
+          onFocusThread={conversation.focusThread}
+          onRevealThread={conversation.revealThread}
           canComment={conversation.canComment}
           isArtifactOwner={isOwner}
           // The owner wrote it and already uses this, and somebody already set up
@@ -191,6 +217,7 @@ export function Artifact({ slug }: { slug: string }) {
             onFocusThread={conversation.focusThread}
             onRevealThread={conversation.revealThread}
             onChanged={conversation.reload}
+            docFeatures={artifact.type === 'doc' ? { aiAvailable: ai.available } : undefined}
           />
         )}
       </div>
@@ -245,9 +272,14 @@ export function PublicArtifact({
   // this is for — is a large part of understanding the product before signing
   // up. The threads endpoint needs only view access, which a public artifact
   // grants to everyone.
-  const conversation = useComments(artifact.id, false);
+  // A protected link's readers verified to read, not to see the discussion.
+  // A doc's reading view is the page alone: no comments and no AI reasoning
+  // (settled 2026-12-15). Its discussion is for the people it is shared with.
+  const isProtected = artifact.reading?.protected === true || artifact.type === 'doc';
+  const conversation = useComments(isProtected ? null : artifact.id, false);
   useLinkedThread(conversation.threads, conversation.revealThread);
-  const [showComments, setShowComments] = useState(true);
+  const [showComments, setShowComments] = useState(!isProtected);
+  useDiscourageCopying(artifact.reading?.blockCopy === true);
 
   return (
     <div className="flex h-dvh flex-col">
@@ -260,16 +292,18 @@ export function PublicArtifact({
             down. Signed-in people set it once in their account menu instead. */}
         <ThemeControl className="mr-0.5" />
 
-        <Button
-          size="sm"
-          tone={showComments ? 'default' : 'ghost'}
-          onClick={() => setShowComments((shown) => !shown)}
-        >
-          Comments
-          {conversation.openCount > 0 && (
-            <span className="ml-0.5 tabular-nums text-ink-3">{conversation.openCount}</span>
-          )}
-        </Button>
+        {!isProtected && (
+          <Button
+            size="sm"
+            tone={showComments ? 'default' : 'ghost'}
+            onClick={() => setShowComments((shown) => !shown)}
+          >
+            Comments
+            {conversation.openCount > 0 && (
+              <span className="ml-0.5 tabular-nums text-ink-3">{conversation.openCount}</span>
+            )}
+          </Button>
+        )}
         <Button size="sm" onClick={onSignIn}>
           Sign in
         </Button>
@@ -432,6 +466,8 @@ function CautionIcon() {
 function Body({
   slug,
   artifact,
+  person,
+  onTitle,
   threads = [],
   activeThreadId = null,
   revealCount = 0,
@@ -443,9 +479,16 @@ function Body({
   fullSource = false,
   onLeaveEditing,
   leaveGuard,
+  onFocusThread,
+  onRevealThread,
 }: {
+  onFocusThread?: (threadId: string | null) => void;
+  onRevealThread?: (threadId: string) => void;
   slug: string;
   artifact: SharedArtifact;
+  /** Who is looking, for their caret in a live doc. Absent on a public page. */
+  person?: { id: string; name: string };
+  onTitle?: (title: string) => void;
   threads?: CommentThread[];
   activeThreadId?: string | null;
   revealCount?: number;
@@ -460,9 +503,44 @@ function Body({
   onLeaveEditing?: () => void;
   leaveGuard?: { current: (() => boolean) | null };
 }) {
+  if (artifact.type === 'doc' && person) {
+    return (
+      <div className="oa-scroll min-h-0 flex-1 overflow-y-auto" data-oa-protected="">
+        <Suspense fallback={<DocLoading />}>
+          <LiveDocBody
+            // A new doc starts fresh: its own connection, mode and permissions.
+            key={artifact.id}
+            artifact={artifact}
+            person={person}
+            onTitle={onTitle}
+            threads={threads ?? []}
+            activeThreadId={activeThreadId ?? null}
+            revealCount={revealCount ?? 0}
+            canComment={canComment ?? false}
+            isOwner={isArtifactOwner ?? false}
+            onFocusThread={onFocusThread ?? (() => undefined)}
+            onRevealThread={onRevealThread ?? (() => undefined)}
+            onThreadsChanged={onNewThread ?? (() => undefined)}
+          />
+        </Suspense>
+      </div>
+    );
+  }
+
+  // Somebody reading without an account: the doc's blocks as the server draws them.
+  if (artifact.type === 'doc') {
+    return (
+      <div className="oa-scroll min-h-0 flex-1 overflow-y-auto" data-oa-protected="">
+        <Suspense fallback={<DocLoading />}>
+          <DocReader slug={slug} artifactId={artifact.id} />
+        </Suspense>
+      </div>
+    );
+  }
+
   return (
-    <div className="oa-scroll min-h-0 flex-1 overflow-y-auto">
-      {artifact.type === 'markdown' ? (
+    <div className="oa-scroll min-h-0 flex-1 overflow-y-auto" data-oa-protected="">
+      {contentFormatOf(artifact.type) === 'markdown' ? (
         <RenderedMarkdown
           slug={slug}
           artifactId={artifact.id}
@@ -1206,6 +1284,7 @@ function CommentGlyph() {
   );
 }
 
+/** A doc, live, with everything for working on it together. */
 /**
  * The conversation about an artifact.
  *
@@ -1233,14 +1312,31 @@ function useComments(artifactId: string | null, canComment: boolean) {
     reveal: 0,
   });
 
+  // The artifact whose threads are wanted now. A slow answer about the one
+  // somebody just left must not replace the threads of the one they opened.
+  const wanted = useRef(artifactId);
+  wanted.current = artifactId;
+
   const reload = useCallback(() => {
     if (!artifactId) return;
 
     endpoints
       .comments(artifactId)
-      .then((response) => setThreads(response.threads))
-      .catch(() => setThreads([]))
-      .finally(() => setLoading(false));
+      .then((response) => {
+        if (wanted.current === artifactId) setThreads(response.threads);
+      })
+      .catch(() => {
+        if (wanted.current === artifactId) setThreads([]);
+      })
+      .finally(() => {
+        if (wanted.current === artifactId) setLoading(false);
+      });
+  }, [artifactId]);
+
+  // A different artifact starts with no threads, not the last one's.
+  useEffect(() => {
+    setThreads([]);
+    setLoading(true);
   }, [artifactId]);
 
   useEffect(reload, [reload]);
@@ -1301,12 +1397,15 @@ export function useArtifact(slug: string) {
   const [artifact, setArtifact] = useState<SharedArtifact | null>(null);
   const [missing, setMissing] = useState(false);
   const [expired, setExpired] = useState<ExpiredLink | null>(null);
+  const [gate, setGate] = useState<ReaderGateInfo | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let current = true;
     setArtifact(null);
     setMissing(false);
     setExpired(null);
+    setGate(null);
 
     endpoints
       .artifactBySlug(slug)
@@ -1320,16 +1419,29 @@ export function useArtifact(slug: string) {
         // exist" are deliberately the same answer, which this screen must not
         // undo by telling them apart.
         const gone = error instanceof ApiError ? error.expiredLink : null;
+        // A protected link that this address is not verified for: the gate
+        // says what it is, and the content stays on the server.
+        const protectedLink = error instanceof ApiError ? error.readerGate : null;
         if (gone) setExpired(gone);
+        else if (protectedLink) setGate(protectedLink);
         else setMissing(true);
       });
 
     return () => {
       current = false;
     };
-  }, [slug]);
+  }, [slug, attempt]);
 
-  return { artifact, setArtifact, missing, expired };
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  return { artifact, setArtifact, missing, expired, gate, retry };
+}
+
+/**
+ * While a doc's code loads: the page's own background and nothing else. It is
+ * usually there before a spinner could even be noticed, so none is shown.
+ */
+function DocLoading() {
+  return <div className="min-h-full" aria-busy="true" />;
 }
 
 function Loading() {

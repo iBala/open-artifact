@@ -1,6 +1,6 @@
 ---
 name: open-artifact
-description: Publish HTML and Markdown as shareable web pages, update them in place, and manage who can see them. Use when the user asks to publish or share a document as a link, and when the user has set Open Artifact as their default for Markdown and HTML, publish or open those here automatically.
+description: Publish HTML and Markdown as shareable web pages, update them in place, edit shared docs block by block, and manage who can see them. Use when the user asks to publish or share a document as a link, and when the user has set Open Artifact as their default for Markdown and HTML, publish or open those here automatically.
 ---
 
 # Open Artifact
@@ -151,6 +151,47 @@ open-artifact publish report.md --id art_x7Kp2mQ9nR4tVw8y --json
 Exit code `7` means somebody else changed the artifact since you read it. Do not
 retry blindly: that is exactly the case where retrying destroys their change.
 Tell the user what happened and ask what they want to do.
+
+## Docs
+
+A doc is an artifact people edit in the browser, together, with comments and
+suggestions. Change a doc block by block, never by publishing the whole file
+again: blocks carry the comments people left, and other people may be typing.
+
+Connected over MCP, call `doc_guide` once per session before you create or edit
+a doc. It lists the blocks, their Markdown, and which structure suits which kind
+of doc. Then use `read_doc` and `edit_doc`.
+
+From the command line:
+
+```bash
+open-artifact doc read art_x7Kp2mQ9nR4tVw8y --json
+```
+
+The `markdown` field shows each block's id as `<!-- b:k3f9x2ab -->` above it,
+and `revision` identifies this state of the doc. Write the changes as a JSON list
+of ops by block id and send them:
+
+```json
+[
+  { "op": "setText", "id": "k3f9x2ab", "find": "next quarter", "text": "in March" },
+  { "op": "insert", "after": "k3f9x2ab", "markdown": "| Risk | Owner |\n| --- | --- |\n| Scope | Bala |" },
+  { "op": "delete", "id": "p0q8w7er" }
+]
+```
+
+```bash
+open-artifact doc edit art_x7Kp2mQ9nR4tVw8y --ops ops.json --if-revision REVISION --json
+```
+
+The ops are `insert`, `replace`, `setText`, `update`, `move` and `delete`. A batch
+lands whole or not at all. Your changes arrive as suggestions for a person to
+accept. `--direct` applies them outright, but only when the doc's owner has
+allowed agents to edit directly. Pass `--thread THREAD_ID` when the change
+answers a comment, then reply on that thread.
+
+Exit code `7` means the doc changed since you read it. Read it again and rebuild
+the ops against the new ids.
 
 ## Sharing
 

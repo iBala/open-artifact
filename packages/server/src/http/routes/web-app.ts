@@ -160,7 +160,8 @@ export function registerWebAppRoutes(app: Hono<AppEnv>, context: AppContext): vo
     if (artifact === null) return c.html(document);
 
     const canonical = `${context.config.baseUrl.replace(/\/$/, '')}/a/${slug}`;
-    return c.html(applyPreview(document, previewFor(artifact, nowIso()), canonical));
+    const requiresVerification = context.sharing.accessFactsFor(artifact).requireVerification === true;
+    return c.html(applyPreview(document, previewFor(artifact, nowIso(), { requiresVerification }), canonical));
   });
 }
 

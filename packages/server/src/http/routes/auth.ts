@@ -221,7 +221,11 @@ export function registerAuthRoutes(app: Hono<AppEnv>, context: AppContext): void
   /** Sign out of this browser. */
   app.post('/api/auth/sign-out', (c) => {
     const token = readSessionCookie(c);
-    if (token) auth.revokeSession(token);
+    if (token) {
+      auth.revokeSession(token);
+      // Docs this browser has open stop updating for it now, not on reload.
+      context.realtime.disconnectSession(token);
+    }
     clearSessionCookie(c, config);
     return c.json({ signedOut: true });
   });
@@ -320,6 +324,8 @@ export function registerAuthRoutes(app: Hono<AppEnv>, context: AppContext): void
     if (!auth.revokeSessionById(currentUser(c).id, c.req.param('id'))) {
       throw new ApiError('not_found', 'No such session.');
     }
+    // That browser's open docs are re-checked now and closed, since its session is gone.
+    context.realtime.revalidate();
     return c.body(null, 204);
   });
 

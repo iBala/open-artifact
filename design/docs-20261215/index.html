@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Docs — M0 design review</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+  body { background: #F4F7FA; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 56px 32px 96px; }
+  h1 { font-size: 32px; letter-spacing: -0.02em; color: var(--text-strong); margin: 0 0 6px; }
+  .lede { color: var(--text-muted); font-size: 15px; margin: 0 0 40px; max-width: 680px; }
+  .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 28px; }
+  a.card { display: block; background: #fff; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; color: inherit; text-decoration: none; transition: box-shadow 150ms, transform 150ms; }
+  a.card:hover { box-shadow: var(--shadow-pop); transform: translateY(-2px); }
+  .shot { height: 300px; overflow: hidden; border-bottom: 1px solid var(--border); background: #fff; }
+  .shot img { width: 100%; display: block; }
+  .meta { padding: 14px 18px 16px; }
+  .meta b { color: var(--text-strong); font-size: 15px; }
+  .meta p { margin: 4px 0 0; color: var(--text-muted); font-size: 13px; line-height: 1.5; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Docs · M0 design review</h1>
+  <p class="lede">Thirteen screens for sign-off before the build starts. Each one opens at full size; the PNGs are in <code>png/</code>.</p>
+  <div class="grid" id="grid"></div>
+</div>
+<script>
+const screens = [
+  ['1-editor', 'Editor', 'Cover, icon, every block family, live presence, selection toolbar, an agent suggestion, and folders in the sidebar.'],
+  ['1b-contents-hover', 'Contents on hover', 'The contents rail rests as a strip of dashes, one per heading, and opens into the full list on hover.'],
+  ['2-comments', 'Comments and suggesting', '@AI replies in a thread, an @agent hand-off waiting on Claude Code, suggestions from a person and the AI, and accept all.'],
+  ['3-slash', 'Slash menu and block menu', 'The full block catalogue, grouped and searchable, plus the ⋮⋮ block menu.'],
+  ['4-ask-ai', 'Ask AI in the editor', 'Quick actions on a selection, and a generated result with accept, discard and try again.'],
+  ['5-templates', 'Template gallery', 'Start blank, import, or start from about 60 templates, or describe the doc and let AI build it.'],
+  ['6-template-fill', 'Using a template', 'Fill-in fields beside a live, print-ready invoice.'],
+  ['7-letterhead', 'Letterheads', 'Three company letterhead styles: classic, modern and minimal.'],
+  ['8-import', 'Import', 'A Google Docs link, Word or Markdown, and the report of anything that did not map cleanly.'],
+  ['9-share-export', 'Share and export', 'Roles, publish to web, the AI-on-this-doc setting, export formats and page settings.'],
+  ['10-folders', 'Folders', 'Nested personal folders, dragging into a folder, Move to…, and the folder menu.'],
+  ['11-reading-dark', 'Reading view (dark)', 'The published page for readers: no editing chrome, the contents strip and the corner mark.'],
+  ['12-email-gate', 'Sensitive link: email check', 'A public link that asks readers to verify their email with a one-time code before the doc opens.'],
+];
+document.getElementById('grid').innerHTML = screens.map(([f, t, d]) =>
+  `<a class="card" href="${f}.html"><div class="shot"><img src="png/${f}.png" alt=""></div><div class="meta"><b>${t}</b><p>${d}</p></div></a>`).join('');
+</script>
+</body>
+</html>

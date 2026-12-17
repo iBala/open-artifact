@@ -85,4 +85,8 @@ describe('title normalisation', () => {
     expect(title.endsWith('…')).toBe(true);
     expect(title).not.toMatch(/wor…$/);
   });
+  it('calls an empty doc Untitled, as the editor does', () => {
+    expect(deriveTitle('doc', '')).toBe('Untitled');
+    expect(deriveTitle('doc', '# Launch plan\n\nBody')).toBe('Launch plan');
+  });
 });

@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Docs — folders</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+<style>
+  body { height: 100vh; overflow: hidden; }
+  .home { width: 760px; margin: 0 64px 0 auto; padding: 56px 0 80px; }
+  .greet { font-size: 28px; font-weight: var(--fw-bold); letter-spacing: -0.015em; color: var(--text-strong); margin: 0 0 4px; }
+  .greet-sub { color: var(--text-muted); font-size: var(--fs-md); margin-bottom: 28px; }
+  .sec-h { display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-sm); color: var(--text-muted); font-weight: var(--fw-medium); margin: 28px 0 10px; }
+  .sec-h .ico { width: 14px; height: 14px; }
+  .sec-h span { display: inline-flex; align-items: center; gap: 6px; }
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .card { border: 1px solid var(--border); border-radius: var(--r-lg); overflow: hidden; background: var(--bg); box-shadow: 0 1px 2px rgba(15,15,15,.03); }
+  .thumb { height: 96px; position: relative; background: var(--bg-subtle); border-bottom: 1px solid var(--border); overflow: hidden; }
+  .thumb .mini { position: absolute; left: 16px; right: 16px; top: 18px; }
+  .mini i { display: block; height: 5px; border-radius: 3px; background: var(--border-strong); margin-bottom: 6px; }
+  .mini i.t { height: 8px; width: 60%; background: var(--text-faint); margin-bottom: 9px; }
+  .thumb .em { position: absolute; left: 14px; bottom: 10px; font-size: 26px; }
+  .card-b { padding: 18px 12px 12px; }
+  .card-t { font-size: var(--fs-md); font-weight: var(--fw-medium); color: var(--text-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card-m { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: var(--fs-xs); color: var(--text-muted); }
+  .type { display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 6px; border-radius: var(--r-sm); font-size: var(--fs-2xs); font-weight: var(--fw-semibold); letter-spacing: .02em; }
+  .type svg { width: 11px; height: 11px; }
+  .type.doc { background: var(--gray-wash); color: var(--text-muted); }
+  .type.html { background: var(--orange-wash); color: var(--orange); }
+  .type.sheet { background: var(--green-wash); color: var(--green); }
+  .folders { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
+  .fold { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--border); border-radius: var(--r-lg); }
+  .fold .fe { width: 36px; height: 36px; border-radius: var(--r-md); background: var(--bg-subtle); display: grid; place-items: center; font-size: 18px; flex: none; }
+  .fold .ft { font-size: var(--fs-md); font-weight: var(--fw-medium); color: var(--text-strong); }
+  .fold .fm { font-size: var(--fs-xs); color: var(--text-muted); }
+  .fold.new { border-style: dashed; color: var(--text-muted); }
+  .fold.new .fe { background: transparent; border: 1px dashed var(--border-strong); }
+  .fold.new .fe svg { width: 16px; height: 16px; }
+
+  /* overlays */
+  .row-more { margin-left: auto; width: 20px; height: 20px; border-radius: var(--r-sm); display: grid; place-items: center; background: var(--border); }
+  .row-more svg { width: 14px; height: 14px; color: var(--text-strong); }
+  .ghost { position: fixed; z-index: 30; display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border-radius: var(--r-md); background: var(--bg); box-shadow: var(--shadow-pop); font-size: var(--fs-md); color: var(--text-strong); transform: rotate(-2deg); opacity: .96; }
+  .ghost svg { width: 16px; height: 16px; color: var(--text-muted); }
+  .drop-line { position: fixed; z-index: 29; height: 2px; background: var(--blue); border-radius: 1px; }
+  .drop-tip { position: fixed; z-index: 30; font-size: var(--fs-2xs); color: #fff; background: var(--text-strong); border-radius: var(--r-sm); padding: 2px 6px; }
+  .ctx { position: fixed; width: 236px; z-index: 25; }
+  .ctx .mi-row { height: 30px; }
+  .ctx .mi-row svg { width: 16px; height: 16px; color: var(--text-muted); }
+  .ctx .danger, .ctx .danger svg { color: var(--red); }
+  .ctx .foot { font-size: var(--fs-2xs); color: var(--text-faint); padding: 2px 8px 6px 34px; line-height: 1.4; }
+  .moveto { position: fixed; width: 340px; z-index: 25; }
+  .mt-head { padding: 12px 12px 0; font-size: var(--fs-sm); color: var(--text-muted); }
+  .mt-head b { color: var(--text-strong); font-weight: var(--fw-medium); }
+  .mt-search { margin: 10px 12px 6px; }
+  .tree { padding: 2px 6px 6px; font-size: var(--fs-md); }
+  .tree .row { height: 30px; }
+  .tree .row.cur .label::after { content: "Current"; font-size: var(--fs-2xs); color: var(--text-faint); margin-left: 8px; }
+  .tree .row.pick { background: var(--blue-select); box-shadow: inset 0 0 0 1px var(--blue-select-border); }
+  .tree .row.pick .ck { margin-left: auto; width: 14px; height: 14px; color: var(--blue); }
+  .mt-foot { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-top: 1px solid var(--border); }
+  .mt-foot .btn { height: 26px; font-size: var(--fs-sm); }
+  .mt-foot .new { color: var(--text-muted); }
+  .mt-foot .new svg { width: 14px; height: 14px; }
+  .fm-g { display: inline-flex; align-items: center; gap: 4px; }
+  .tree .row { padding-left: 26px; }
+  .tree .row.indent-1 { padding-left: 50px; }
+  .tree .row.pick { background: var(--blue-wash); box-shadow: inset 0 0 0 1px var(--blue-wash-border); }
+  .tree .row.pick .label { color: var(--text-strong); font-weight: 600; }
+  .tree .row .label { color: var(--text); }
+  .tree .row.pick .ck { color: var(--accent); }
+  .mt-head { font-size: 11px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; padding-top: 14px; }
+  .mt-head b { text-transform: none; letter-spacing: 0; font-size: 13px; font-weight: 600; }
+  .sec-h > span:first-child { font-size: 11px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--text-muted); }
+  .greet { font-weight: 600; font-size: 30px; }
+  .card { box-shadow: none; }
+  .card:first-child .thumb { background: linear-gradient(135deg,#E6E9FE,#EEF2F6) !important; }
+  .ctx .foot { padding-left: 36px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar" data-active="home" data-drop="clients"></aside>
+  <div class="main">
+    <header class="topbar"><nav class="crumbs"><span class="crumb"><svg class="ico-sm" style="color:var(--text-muted)"><use href="#i-home"/></svg>Home</span></nav>
+      <div class="tools"><span class="btn bordered"><svg class="ico-sm"><use href="#i-import"/></svg>Import</span><span class="btn primary"><svg class="ico-sm"><use href="#i-plus"/></svg>New doc</span></div></header>
+    <div class="home">
+      <h1 class="greet">Good afternoon, Bala</h1>
+      <div class="greet-sub">3 comments waiting for you · Claude Code suggested 2 edits on Smart Reorder PRD</div>
+
+      <div class="sec-h"><span><svg class="ico"><use href="#i-clock"/></svg>Recently edited</span><span>View all</span></div>
+      <div class="cards">
+        <div class="card"><div class="thumb" style="background:linear-gradient(135deg,#F6D6C4,#CFE3F7)"></div><div class="card-b"><div class="card-t">Smart Reorder PRD</div><div class="card-m"><span class="type doc"><svg><use href="#i-doc"/></svg>DOC</span><span class="fm-g"><svg class="c-purple" style="width:13px;height:13px;flex:none"><use href="#i-flag-f"/></svg>Q1 launch</span> · 2m</div></div></div>
+        <div class="card"><div class="thumb" style="background:#1F1F1F"><div class="mini" style="top:22px"><i class="t" style="background:#fff;width:50%"></i><i style="background:#3A3A3A;width:80%"></i><i style="background:#3141F5;width:28%;height:12px;margin-top:10px"></i></div></div><div class="card-b"><div class="card-t">Pricing page</div><div class="card-m"><span class="type html"><svg><use href="#i-html"/></svg>HTML</span><span class="fm-g"><svg class="c-purple" style="width:13px;height:13px;flex:none"><use href="#i-flag-f"/></svg>Q1 launch</span> · 1h</div></div></div>
+        <div class="card"><div class="thumb"><div class="mini"><i class="t"></i><i></i><i style="width:85%"></i><i style="width:70%"></i></div></div><div class="card-b"><div class="card-t">Supplier API spec</div><div class="card-m"><span class="type doc"><svg><use href="#i-doc"/></svg>DOC</span><span class="fm-g"><svg class="c-purple" style="width:13px;height:13px;flex:none"><use href="#i-flag-f"/></svg>Q1 launch</span> · Word import</div></div></div>
+        <div class="card"><div class="thumb"><div class="mini" style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px"><i style="margin:0"></i><i style="margin:0"></i><i style="margin:0"></i><i style="margin:0"></i><i style="margin:0;background:#BFE0CB"></i><i style="margin:0"></i><i style="margin:0"></i><i style="margin:0"></i><i style="margin:0"></i><i style="margin:0;background:#BFE0CB"></i><i style="margin:0"></i><i style="margin:0"></i></div></div><div class="card-b"><div class="card-t">Revenue model</div><div class="card-m"><span class="type sheet"><svg><use href="#i-sheet"/></svg>SHEET</span><span class="fm-g"><svg class="c-orange" style="width:13px;height:13px;flex:none"><use href="#i-coin-f"/></svg>Finance</span> · 3h</div></div></div>
+        <div class="card"><div class="thumb" style="background:#FBF7F0"><div class="mini" style="left:22px;right:22px"><i class="t" style="width:30%;background:#1D2B4F"></i><i style="width:45%"></i><i style="margin-top:14px"></i><i></i><i style="width:60%"></i></div></div><div class="card-b"><div class="card-t">Letter to Northwind</div><div class="card-m"><span class="type doc"><svg><use href="#i-doc"/></svg>DOC</span><span class="fm-g"><svg class="c-green" style="width:13px;height:13px;flex:none"><use href="#i-users-f"/></svg>Clients</span> · Yesterday</div></div></div>
+        <div class="card"><div class="thumb"><div class="mini"><i class="t" style="width:40%"></i><i style="width:30%"></i><i style="margin-top:12px;height:18px;background:var(--grid)"></i><i style="height:18px;background:var(--grid)"></i></div></div><div class="card-b"><div class="card-t">Invoice INV-2041</div><div class="card-m"><span class="type doc"><svg><use href="#i-doc"/></svg>DOC</span><span class="fm-g"><svg class="c-orange" style="width:13px;height:13px;flex:none"><use href="#i-coin-f"/></svg>Finance</span> · Yesterday</div></div></div>
+        </div>
+
+      <div class="sec-h"><span><svg class="ico"><use href="#i-folder"/></svg>Folders</span><span>Only you see your folders</span></div>
+      <div class="folders">
+        <div class="fold"><span class="fe" style="background:#F3ECFE"><svg class="c-purple" style="width:18px;height:18px;flex:none"><use href="#i-flag-f"/></svg></span><div><div class="ft">Q1 launch</div><div class="fm">5 items</div></div></div>
+        <div class="fold"><span class="fe" style="background:#E6F6EE"><svg class="c-green" style="width:18px;height:18px;flex:none"><use href="#i-users-f"/></svg></span><div><div class="ft">Clients</div><div class="fm">12 items · 3 folders</div></div></div>
+        <div class="fold"><span class="fe" style="background:#FEEEE6"><svg class="c-orange" style="width:18px;height:18px;flex:none"><use href="#i-coin-f"/></svg></span><div><div class="ft">Finance</div><div class="fm">8 items</div></div></div>
+        <div class="fold"><span class="fe" style="background:#E8F0FC"><svg class="c-blue" style="width:18px;height:18px;flex:none"><use href="#i-code-f"/></svg></span><div><div class="ft">Engineering</div><div class="fm">6 items</div></div></div>
+        <div class="fold new" style="display:none"><span class="fe"><svg><use href="#i-plus"/></svg></span><div class="ft" style="color:var(--text-muted)">New folder</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="pop ctx" id="ctx">
+  <div class="menu-list">
+    <div class="mi-row"><svg><use href="#i-pencil"/></svg>Rename</div>
+    <div class="mi-row"><svg><use href="#i-emoji"/></svg>Change icon</div>
+    <div class="menu-sep"></div>
+    <div class="mi-row on"><svg><use href="#i-plus"/></svg>New doc in folder</div>
+    <div class="mi-row"><svg><use href="#i-folder"/></svg>New subfolder</div>
+    <div class="mi-row"><svg><use href="#i-import"/></svg>Import into folder</div>
+    <div class="menu-sep"></div>
+    <div class="mi-row danger"><svg><use href="#i-trash"/></svg>Delete folder</div>
+    <div class="foot">Its 6 items leave the folder. Nothing is deleted.</div>
+  </div>
+</div>
+
+<div class="pop moveto" id="moveto">
+  <div class="mt-head">Move <b>Pricing page</b> to</div>
+  <div class="mt-search"><div class="field focus"><svg class="ico-sm" style="color:var(--text-faint)"><use href="#i-search"/></svg><span>Search folders</span></div></div>
+  <div class="tree">
+    <div class="row cur"><svg class="caret open"><use href="#i-caret"/></svg><svg class="ico c-purple" style="width:18px;height:18px;flex:none"><use href="#i-flag-f"/></svg><span class="label">Q1 launch</span></div>
+    <div class="row pick"><svg class="caret open"><use href="#i-caret"/></svg><svg class="ico c-green" style="width:18px;height:18px;flex:none"><use href="#i-users-f"/></svg><span class="label">Clients</span><svg class="ck"><use href="#i-check"/></svg></div>
+    <div class="row indent-1"><svg class="caret"><use href="#i-caret"/></svg><svg class="ico" style="width:18px;height:18px;flex:none"><use href="#i-folder"/></svg><span class="label">Northwind</span></div>
+    <div class="row indent-1"><svg class="caret"><use href="#i-caret"/></svg><svg class="ico" style="width:18px;height:18px;flex:none"><use href="#i-folder"/></svg><span class="label">Greenleaf Grocers</span></div>
+    <div class="row indent-1"><svg class="caret" style="visibility:hidden"><use href="#i-caret"/></svg><svg class="ico" style="width:18px;height:18px;flex:none"><use href="#i-folder"/></svg><span class="label">Client templates</span></div>
+    <div class="row"><svg class="ico c-orange" style="width:18px;height:18px;flex:none"><use href="#i-coin-f"/></svg><span class="label">Finance</span></div>
+    <div class="row"><svg class="ico c-blue" style="width:18px;height:18px;flex:none"><use href="#i-code-f"/></svg><span class="label">Engineering</span></div>
+  </div>
+  <div class="mt-foot"><span class="btn new"><svg><use href="#i-plus"/></svg>New folder</span><span style="display:flex;gap:6px"><span class="btn bordered">Cancel</span><span class="btn primary">Move</span></span></div>
+</div>
+
+<script src="shell.js"></script>
+<script>
+  const rows = [...document.querySelectorAll('.sidebar .row')];
+  const byLabel = t => rows.find(r => r.querySelector('.label')?.textContent === t);
+  // Hovered HTML row, with its "…" button.
+  const pricing = byLabel('Pricing page');
+  pricing.style.background = 'var(--bg-hover)';
+  pricing.insertAdjacentHTML('beforeend', '<span class="row-more"><svg><use href="#i-more"/></svg></span>');
+  const pr = pricing.getBoundingClientRect();
+  const mt = document.getElementById('moveto');
+  mt.style.left = (pr.right + 10) + 'px';
+  mt.style.top = (pr.bottom + 6 - mt.offsetHeight) + 'px';
+  // Right-click menu on the Engineering folder.
+  const eng = byLabel('Engineering');
+  eng.style.background = 'var(--bg-hover)';
+  const er = eng.getBoundingClientRect();
+  const ctx = document.getElementById('ctx');
+  ctx.style.left = (er.right + 10) + 'px';
+  ctx.style.top = (er.top - 8) + 'px';
+  // Dragging "Board update — Dec" onto Clients.
+  const clients = document.querySelector('.sidebar .drop-target');
+  const cr = clients.getBoundingClientRect();
+  document.body.insertAdjacentHTML('beforeend',
+    `<div class="ghost" style="left:${cr.left + 104}px; top:${cr.top + 16}px"><svg><use href="#i-doc"/></svg>Supplier API spec</div>`);
+  const spec = byLabel('Supplier API spec');
+  spec.style.opacity = '.4';
+</script>
+</body>
+</html>

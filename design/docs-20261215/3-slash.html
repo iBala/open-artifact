@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Docs — slash menu and block menu</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+<style>
+  .slash { width: 600px; left: -4px; top: 32px; padding: 0; overflow: hidden; }
+  .slash-search { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border-bottom: 1px solid var(--border); font-size: var(--fs-md); color: var(--text-faint); }
+  .slash-search .q { color: var(--text-strong); }
+  .slash-search .ico { width: 16px; height: 16px; }
+  .slash-search .ai-hint { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-xs); color: #B4532A; background: #FBEDE6; border-radius: var(--r-sm); padding: 2px 8px; }
+  .slash-search .ai-hint svg { width: 12px; height: 12px; }
+  .slash-body { display: grid; grid-template-columns: 1fr 1fr; padding: 4px 6px 8px; }
+  .slash-col { padding: 0 2px; }
+  .slash-col + .slash-col { border-left: 1px solid var(--border); padding-left: 8px; }
+  .sh { font-size: var(--fs-xs); color: var(--text-faint); font-weight: var(--fw-medium); padding: 10px 8px 4px; }
+  .si { display: flex; align-items: center; gap: 10px; height: 29px; padding: 0 8px; border-radius: var(--r-md); font-size: var(--fs-md); color: var(--text); }
+  .si.on { background: var(--bg-hover); }
+  .si .t { width: 22px; height: 22px; flex: none; border: 1px solid var(--border); border-radius: 5px; display: grid; place-items: center; background: var(--bg); color: var(--text); font-size: 11px; font-weight: var(--fw-bold); }
+  .si .t svg { width: 14px; height: 14px; }
+  .si .t.serif { font-family: Georgia, serif; font-size: 12px; }
+  .si .h { margin-left: auto; font: 11px/1 ui-monospace, "SF Mono", Menlo, monospace; color: var(--text-faint); }
+  .si .new { margin-left: auto; font-size: 10px; font-weight: var(--fw-semibold); color: var(--blue); }
+  .si .brand { border: 0; }
+  .slash-foot { display: flex; gap: 16px; align-items: center; padding: 8px 14px; border-top: 1px solid var(--border); font-size: var(--fs-xs); color: var(--text-faint); background: var(--bg-subtle); }
+  .slash-foot b { font-weight: var(--fw-medium); color: var(--text-muted); }
+  .slash-foot .r { margin-left: auto; }
+
+  .bmenu { width: 260px; left: -54px; top: 34px; }
+  .bmenu .search { margin: 6px 6px 2px; height: 30px; font-size: var(--fs-sm); }
+  .bmenu .mi-row { height: 30px; font-size: var(--fs-md); }
+  .bmenu .mi-row svg { width: 16px; height: 16px; color: var(--text-muted); }
+  .bmenu .mi-row .sub { font-family: var(--font-sans); }
+  .bmenu .mi-row .arr { margin-left: auto; color: var(--text-faint); font-size: 12px; }
+  .bmenu .mi-row.ai svg, .bmenu .mi-row.ai { color: #B4532A; }
+  .bmenu .mi-row.danger, .bmenu .mi-row.danger svg { color: var(--red); }
+  .bmenu .foot { padding: 6px 14px 8px; font-size: var(--fs-xs); color: var(--text-faint); line-height: 1.5; border-top: 1px solid var(--border); margin-top: 4px; }
+  .sub-pop { left: 210px; top: 74px; width: 210px; }
+  .sub-pop .mi-row .tc { width: 18px; text-align: center; font-weight: var(--fw-semibold); }
+  .sub-pop .mi-row svg { width: 16px; height: 16px; color: var(--text-muted); flex: none; }
+  .sub-pop .mi-row { height: 30px; }
+  .swatch { width: 18px; height: 18px; border-radius: 4px; border: 1px solid var(--border); display: grid; place-items: center; font-size: 11px; font-weight: 600; }
+  .blk.held { background: var(--blue-select); border-radius: var(--r-md); box-shadow: 0 0 0 3px var(--blue-select); }
+  .gutter.on span:last-child { background: var(--bg-hover); color: var(--text-muted); }
+  .slash-line { position: relative; height: 28px; margin-top: 6px; }
+  .slash-line .p { margin: 0; }
+  .slash-line .ph { color: var(--text-faint); }
+
+  /* Register v2 */
+  .slash { border-radius: 8px; }
+  .slash-search { height: 44px; font-size: 14px; }
+  .sh { text-transform: uppercase; letter-spacing: .07em; font-size: 11px; font-weight: 600; color: var(--text-muted); padding: 12px 8px 6px; }
+  .si { height: 30px; border-radius: 4px; font-size: 14px; color: var(--text); }
+  .si .t { border-color: var(--border); border-radius: 4px; color: var(--text-muted); }
+  .si.on { background: var(--accent); color: #fff; }
+  .si.on .t { background: transparent; border-color: rgba(255,255,255,.4); color: #fff; }
+  .si.on .h { color: rgba(255,255,255,.8); }
+  .si .new { color: var(--accent); }
+  .slash-foot { background: var(--bg-subtle); }
+  .blk.held { background: var(--blue-wash); box-shadow: 0 0 0 3px var(--blue-wash); }
+  .bmenu .foot { color: var(--text-faint); }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar" data-active="prd"></aside>
+  <div class="main">
+    <header class="topbar">
+      <nav class="crumbs">
+        <span class="crumb"><svg class="ico c-purple" style="width:18px;height:18px"><use href="#i-flag-f"/></svg>Q1 launch</span><span class="sep">/</span>
+        <span class="crumb">Smart Reorder PRD</span>
+      </nav>
+      <div class="tools">
+        <span class="edited">Edited just now</span>
+        <div class="facepile">
+          <span class="av av-b">B</span><span class="av av-m">M</span>
+        </div>
+        <span class="agent-pill"><span class="dot"></span><svg class="ico-sm"><use href="#i-agent"/></svg>Claude Code</span>
+        <span style="width:8px"></span>
+        <span class="mode"><svg class="ico"><use href="#i-pencil"/></svg>Editing<svg class="ico-sm" style="color:var(--text-faint)"><use href="#i-chev"/></svg></span>
+        <span class="btn icon"><svg class="ico"><use href="#i-comment"/></svg></span>
+        <span class="btn bordered">Share</span>
+        <span class="btn bordered"><svg class="ico-sm" style="color:var(--text-strong)"><use href="#i-plus-f"/></svg>New doc</span>
+                <span class="btn icon"><svg class="ico"><use href="#i-more"/></svg></span>
+      </div>
+    </header>
+    <div class="canvas">
+      <article class="column">
+        <div class="page-icon">🚀</div>
+        <h1 class="title">Smart Reorder <svg class="ico" style="display:inline-block;width:24px;height:24px;color:var(--text-strong);vertical-align:2px"><use href="#i-star-f"/></svg></h1>
+        <div class="byline">
+          <span>You updated 2 minutes ago</span><span class="dotsep">·</span><span>Viewed by 6 people</span><span class="dotsep">·</span>
+          <span class="pill orange"><span class="d"></span>In review</span>
+        </div>
+
+        <!-- block held by the handle, with its menu open -->
+        <div class="blk held">
+          <div class="gutter on"><span><svg><use href="#i-plus"/></svg></span><span><svg><use href="#i-grip"/></svg></span></div>
+          <div class="callout" style="margin:0">
+            <span class="e">💡</span>
+            <p class="p"><strong>Summary.</strong> Store managers re-order stock by gut feel and run out of best sellers every weekend. Smart Reorder predicts each SKU's reorder point and drafts the purchase order, so a manager approves in one tap instead of counting shelves.</p>
+          </div>
+          <div class="pop bmenu menu-list">
+            <div class="field search"><svg class="ico" style="width:15px;height:15px"><use href="#i-search"/></svg>Search actions…</div>
+            <div class="menu-h">Callout</div>
+            <div class="mi-row on"><svg><use href="#i-toggle"/></svg>Turn into<span class="arr">›</span></div>
+            <div class="mi-row"><svg><use href="#i-color"/></svg>Colour<span class="arr">›</span></div>
+            <div class="menu-sep"></div>
+            <div class="mi-row"><svg><use href="#i-copy"/></svg>Duplicate<span class="sub">⌘D</span></div>
+            <div class="mi-row"><svg><use href="#i-link"/></svg>Copy link to block<span class="sub">⌥⇧L</span></div>
+            <div class="mi-row"><svg><use href="#i-folder"/></svg>Move to…<span class="sub">⌘⇧P</span></div>
+            <div class="menu-sep"></div>
+            <div class="mi-row"><svg><use href="#i-comment"/></svg>Comment<span class="sub">⌘⇧M</span></div>
+            <div class="mi-row ai"><svg><use href="#i-sparkle"/></svg>Ask AI<span class="sub">⌘J</span></div>
+            <div class="menu-sep"></div>
+            <div class="mi-row danger"><svg><use href="#i-trash"/></svg>Delete<span class="sub">Del</span></div>
+            <div class="foot">Last edited by Claude Code<br>Today at 10:42</div>
+          </div>
+          <div class="pop sub-pop menu-list">
+            <div class="menu-h">Turn into</div>
+            <div class="mi-row"><span class="tc">Aa</span>Text</div>
+            <div class="mi-row"><span class="tc" style="font-family:Georgia,serif">H<sub style="font-size:8px">1</sub></span>Heading 1</div>
+            <div class="mi-row"><span class="tc" style="font-family:Georgia,serif">H<sub style="font-size:8px">2</sub></span>Heading 2</div>
+            <div class="mi-row"><svg><use href="#i-list"/></svg>Bulleted list</div>
+            <div class="mi-row"><svg><use href="#i-todo"/></svg>To-do list</div>
+            <div class="mi-row"><svg><use href="#i-toggle"/></svg>Toggle list</div>
+            <div class="mi-row"><svg><use href="#i-quote"/></svg>Quote</div>
+            <div class="mi-row on"><svg><use href="#i-callout"/></svg>Callout<svg style="margin-left:auto;color:var(--text-strong)"><use href="#i-check"/></svg></div>
+            <div class="mi-row"><svg><use href="#i-code"/></svg>Code</div>
+          </div>
+        </div>
+
+        <h2 class="h2" style="margin-top:380px">Problem</h2>
+        <p class="p">In <span class="doclink"><span class="e">📄</span>Customer interviews</span>, 9 of 12 managers said they re-order on Sunday night from memory. Stock-outs on the top 50 SKUs cost an estimated <strong>4.1% of weekend revenue</strong>.</p>
+
+        <div class="slash-line">
+          <div class="gutter"><span><svg><use href="#i-plus"/></svg></span><span><svg><use href="#i-grip"/></svg></span></div>
+          <p class="p">/<span class="ph"> Filter…</span></p>
+          <div class="pop slash">
+            <div class="slash-search"><svg class="ico"><use href="#i-search"/></svg><span>Type to filter blocks</span><span class="ai-hint"><svg><use href="#i-sparkle"/></svg>Space to ask AI</span></div>
+            <div class="slash-body">
+              <div class="slash-col">
+                <div class="sh">Suggested</div>
+                <div class="si on"><span class="t"><svg><use href="#i-table"/></svg></span>Table</div>
+                <div class="si"><span class="t"><svg><use href="#i-callout"/></svg></span>Callout</div>
+                <div class="si"><span class="t"><svg><use href="#i-diagram"/></svg></span>Mermaid diagram</div>
+                <div class="sh">Basic blocks</div>
+                <div class="si"><span class="t">Aa</span>Text</div>
+                <div class="si"><span class="t serif">H1</span>Heading 1<span class="h">#</span></div>
+                <div class="si"><span class="t serif">H2</span>Heading 2<span class="h">##</span></div>
+                <div class="si"><span class="t serif">H3</span>Heading 3<span class="h">###</span></div>
+                <div class="si"><span class="t"><svg><use href="#i-toggle"/></svg></span>Toggle heading<span class="h">&gt;#</span></div>
+                <div class="si"><span class="t"><svg><use href="#i-quote"/></svg></span>Quote<span class="h">"</span></div>
+                <div class="si"><span class="t"><svg><use href="#i-divider"/></svg></span>Divider<span class="h">---</span></div>
+                <div class="sh">Lists</div>
+                <div class="si"><span class="t"><svg><use href="#i-list"/></svg></span>Bulleted list<span class="h">-</span></div>
+                <div class="si"><span class="t"><svg><use href="#i-numlist"/></svg></span>Numbered list<span class="h">1.</span></div>
+                <div class="si"><span class="t"><svg><use href="#i-todo"/></svg></span>To-do list<span class="h">[]</span></div>
+                <div class="si"><span class="t"><svg><use href="#i-toggle"/></svg></span>Toggle list<span class="h">&gt;</span></div>
+                <div class="sh">Media</div>
+                <div class="si"><span class="t"><svg><use href="#i-image"/></svg></span>Image</div>
+                <div class="si"><span class="t"><svg><use href="#i-video"/></svg></span>Video</div>
+                <div class="si"><span class="t"><svg><use href="#i-audio"/></svg></span>Audio</div>
+                <div class="si"><span class="t"><svg><use href="#i-file"/></svg></span>File</div>
+                <div class="si"><span class="t"><svg><use href="#i-pdf"/></svg></span>PDF</div>
+              </div>
+              <div class="slash-col">
+                <div class="sh">Embeds</div>
+                <div class="si"><span class="t"><svg><use href="#i-bookmark"/></svg></span>Web bookmark</div>
+                <div class="si"><span class="t"><svg><use href="#i-video"/></svg></span>YouTube, Vimeo, Loom</div>
+                <div class="si"><span class="t"><svg><use href="#i-embed"/></svg></span>Figma, Miro, Maps…</div>
+                <div class="si"><span class="t"><svg><use href="#i-sheet"/></svg></span>Google Sheets, Slides</div>
+                <div class="sh">Advanced</div>
+                <div class="si"><span class="t"><svg><use href="#i-code"/></svg></span>Code<span class="h">```</span></div>
+                <div class="si"><span class="t"><svg><use href="#i-math"/></svg></span>Math equation<span class="h">$$</span></div>
+                <div class="si"><span class="t"><svg><use href="#i-diagram"/></svg></span>Mermaid diagram</div>
+                <div class="si"><span class="t"><svg><use href="#i-toc"/></svg></span>Table of contents</div>
+                <div class="si"><span class="t"><svg><use href="#i-columns"/></svg></span>Columns</div>
+                <div class="si"><span class="t"><svg><use href="#i-caret"/></svg></span>Breadcrumb</div>
+                <div class="sh">Open Artifact</div>
+                <div class="si"><span class="t"><svg><use href="#i-doc"/></svg></span>Link to doc<span class="h">[[</span></div>
+                <div class="si"><span class="t"><svg><use href="#i-sub"/></svg></span>Sub-page</div>
+                <div class="si"><span class="t type-html"><svg><use href="#i-html"/></svg></span>Embed artifact<span class="new">NEW</span></div>
+                <div class="si"><span class="t"><svg><use href="#i-link"/></svg></span>Backlinks</div>
+                <div class="sh">Inline</div>
+                <div class="si"><span class="t"><svg><use href="#i-at"/></svg></span>Mention a person<span class="h">@</span></div>
+                <div class="si"><span class="t"><svg><use href="#i-calendar"/></svg></span>Date or reminder<span class="h">@today</span></div>
+                <div class="si"><span class="t"><svg><use href="#i-emoji"/></svg></span>Emoji<span class="h">:</span></div>
+                <div class="si"><span class="t"><svg><use href="#i-math"/></svg></span>Inline equation<span class="h">$</span></div>
+              </div>
+            </div>
+            <div class="slash-foot"><span><b>↑↓</b> navigate</span><span><b>↵</b> insert</span><span><b>esc</b> close</span><span class="r">Type “/table” to jump</span></div>
+          </div>
+        </div>
+      </article>
+    </div>
+  </div>
+</div>
+<script src="shell.js"></script>
+</body>
+</html>

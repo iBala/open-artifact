@@ -216,16 +216,16 @@ test('replying, resolving and reopening a thread', async ({ page, context }) => 
   await page.getByRole('button', { name: 'Send' }).click();
   await expect(panel.getByText('Checked, it is correct.')).toBeVisible();
 
-  // Resolving collapses it rather than hiding it: somebody scrolling back
-  // wants to see that a question was asked and answered.
+  // Resolving tucks it behind "Show resolved" rather than deleting it: somebody
+  // looking back can still see that a question was asked and answered.
   await panel.getByRole('button', { name: 'Resolve' }).click();
-  await expect(panel.getByText('1 resolved')).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Show resolved (1)' })).toBeVisible();
   await expect(panel.getByText('Is this right?')).toBeHidden();
 
-  await panel.getByRole('button', { name: '1 resolved' }).click();
+  await panel.getByRole('button', { name: 'Show resolved (1)' }).click();
   await expect(panel.getByText('Is this right?')).toBeVisible();
   await panel.getByRole('button', { name: 'Reopen' }).click();
-  await expect(panel.getByText('1 resolved')).toBeHidden();
+  await expect(panel.getByRole('button', { name: /resolved/ })).toBeHidden();
 });
 
 test('editing marks the comment as edited, and deleting removes it', async ({ page, context }) => {

@@ -37,7 +37,7 @@ test('sign in with an emailed code and land on the dashboard', async ({ page }) 
 
   await enterCode(page, server.signInCodeFor('newcomer@example.com'));
 
-  await expect(page.getByRole('heading', { name: 'Artifacts' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /^Good (morning|afternoon|evening)/ })).toBeVisible();
   // Both the sidebar and the dashboard say it; the dashboard is the one on screen.
   await expect(page.getByText('Nothing published yet').last()).toBeVisible();
 });
@@ -55,7 +55,7 @@ test('a pasted code fills every box and signs the person in', async ({ page }) =
   }, code).catch(() => undefined);
   await page.getByLabel('Digit 1').fill(code);
 
-  await expect(page.getByRole('heading', { name: 'Artifacts' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /^Good (morning|afternoon|evening)/ })).toBeVisible();
 });
 
 test('a wrong code says so without saying which part was wrong', async ({ page }) => {
@@ -241,7 +241,7 @@ test('deleting names the artifact, and cancelling keeps it', async ({ page, cont
   await page.getByRole('button', { name: 'Delete this artifact' }).click();
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
 
-  await expect(page.getByRole('heading', { name: 'Artifacts' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /^Good (morning|afternoon|evening)/ })).toBeVisible();
   expect((await fetch(`${server.baseUrl}/api/artifacts/by-slug/${artifact.slug}`)).status).toBe(404);
 });
 

@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Smart Reorder PRD — protected</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+<style>
+  body { height: 100vh; overflow: hidden; background: var(--bg); }
+  .rbar { position: relative; z-index: 3; height: 64px; display: flex; align-items: center; justify-content: space-between; padding: 0 24px 0 28px; border-bottom: 1px solid var(--border); background: var(--bg); }
+  .rbar .doc { display: flex; align-items: center; gap: 10px; font-size: 15px; color: var(--text-strong); font-weight: 500; }
+  .rbar .ws-mark { width: 26px; height: 26px; font-size: 14px; border-radius: 6px; }
+  .rbar .org { color: var(--text-muted); }
+  .rbar .sep { color: var(--border-strong); font-size: 18px; }
+  .prot { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 4px; background: var(--bg-subtle); border: 1px solid var(--border); color: var(--text-muted); font-size: 12px; font-weight: 500; margin-left: 4px; }
+  .prot svg { width: 12px; height: 12px; }
+  .rbar .right { font-size: 13px; color: var(--text-faint); }
+
+  /* Fake skeleton: generic shapes only. No real content reaches the page before verification. */
+  .skeleton { position: absolute; inset: 64px 0 0 0; z-index: 1; filter: blur(6px); pointer-events: none; user-select: none; }
+  .sk-col { width: 900px; margin: 0 auto; padding-top: 56px; }
+  .sk { background: #CDD5DF; border-radius: 5px; height: 12px; margin: 0 0 12px; }
+  .sk.t { height: 34px; width: 52%; margin-bottom: 14px; background: #C9D1DB; }
+  .sk.m { height: 10px; width: 34%; margin-bottom: 34px; }
+  .sk.h { height: 20px; width: 28%; margin: 34px 0 16px; background: #CFD6DF; }
+  .sk.box { height: 92px; background: #E8EDF2; border-left: 4px solid #C7CCFC; border-radius: 6px; margin-bottom: 24px; }
+  .sk.tbl { height: 150px; background: repeating-linear-gradient(#E8EDF2 0 1px, transparent 1px 37px); border: 1px solid #DDE3EA; border-radius: 6px; }
+  .veil { position: absolute; inset: 64px 0 0 0; z-index: 2; background: linear-gradient(180deg, rgba(255,255,255,.10), rgba(238,242,246,.55)); }
+
+  .stage { position: absolute; inset: 64px 0 0 0; z-index: 4; display: flex; align-items: flex-start; padding-top: 92px; justify-content: center; gap: 28px; }
+  .step { display: flex; flex-direction: column; gap: 10px; }
+  .step-lbl { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text-muted); padding-left: 4px; }
+  .card { width: 420px; background: var(--bg); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 1px 2px rgba(18,20,25,.04), 0 12px 32px rgba(18,20,25,.10); padding: 32px 32px 28px; }
+  .card.sm { width: 380px; }
+  .lockmark { width: 44px; height: 44px; border-radius: 10px; background: var(--blue-wash); display: grid; place-items: center; margin-bottom: 20px; }
+  .lockmark svg { width: 22px; height: 22px; color: var(--accent); }
+  .lockmark.mail svg { width: 22px; height: 22px; }
+  h2.gt { margin: 0; font-size: 21px; font-weight: 600; letter-spacing: -0.01em; color: var(--text-strong); line-height: 1.3; }
+  .gs { margin: 8px 0 22px; font-size: 14.5px; line-height: 1.55; color: var(--text-muted); }
+  .gs b { color: var(--text-strong); font-weight: 600; }
+  .flabel { font-size: 13px; font-weight: 500; color: var(--text-strong); margin-bottom: 6px; }
+  .input { height: 42px; display: flex; align-items: center; gap: 10px; padding: 0 12px; border: 1px solid var(--accent); border-radius: 8px; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); font-size: 15px; color: var(--text-strong); }
+  .input svg { width: 16px; height: 16px; color: var(--text-faint); }
+  .input .caret-i { width: 1.5px; height: 18px; background: var(--text-strong); margin-left: -8px; }
+  .go { margin-top: 14px; height: 42px; border-radius: 8px; background: var(--accent); color: #fff; font-size: 15px; font-weight: 500; display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .go svg { width: 16px; height: 16px; }
+  .restrict { display: flex; gap: 8px; align-items: flex-start; margin-top: 16px; padding: 10px 12px; border-radius: 8px; background: var(--bg-subtle); font-size: 13px; color: var(--text-muted); line-height: 1.5; }
+  .restrict svg { width: 15px; height: 15px; flex: none; margin-top: 2px; color: var(--text-faint); }
+  .restrict b { color: var(--text-strong); font-weight: 500; }
+  .owner { display: flex; align-items: center; gap: 10px; margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--border); font-size: 13px; color: var(--text-muted); }
+  .owner .av { box-shadow: none; width: 26px; height: 26px; font-size: 11px; }
+  .owner b { color: var(--text-strong); font-weight: 500; }
+
+  .otp { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+  .otp span { height: 52px; border: 1px solid var(--border-strong); border-radius: 8px; display: grid; place-items: center; font-size: 22px; font-weight: 600; color: var(--text-strong); font-variant-numeric: tabular-nums; }
+  .otp span.filled { border-color: var(--border-strong); background: var(--bg); }
+  .otp span.cur { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
+  .otp span.cur::after { content: ""; width: 1.5px; height: 24px; background: var(--text-strong); }
+  .otp .dash { display: none; }
+  .go.dim { background: color-mix(in srgb, var(--accent) 45%, var(--bg)); }
+  .meta-row { display: flex; justify-content: space-between; margin-top: 14px; font-size: 13px; color: var(--text-muted); }
+  .meta-row a { color: var(--text-faint); }
+  .meta-row .change { color: var(--accent); font-weight: 500; }
+  .audit { display: flex; gap: 8px; align-items: flex-start; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); font-size: 13px; color: var(--text-muted); line-height: 1.5; }
+  .audit svg { width: 15px; height: 15px; flex: none; margin-top: 2px; color: var(--text-faint); }
+
+  .mark { position: fixed; right: 18px; bottom: 18px; z-index: 6; display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px 0 8px; border-radius: 6px; background: var(--bg); border: 1px solid var(--border); font-size: 12px; color: var(--text-muted); box-shadow: 0 1px 2px rgba(18,20,25,.04); }
+  .mark .m { width: 18px; height: 18px; border-radius: 4px; background: var(--accent); color: #fff; font-size: 9px; font-weight: 700; display: grid; place-items: center; }
+</style>
+</head>
+<body>
+<header class="rbar">
+  <div class="doc"><span class="ws-mark">A</span><span class="org">Acme, Inc</span><span class="sep">/</span>Smart Reorder PRD<span class="prot"><svg><use href="#i-lock"/></svg>Protected</span></div>
+  <span class="right">Shared by Bala</span>
+</header>
+
+<div class="skeleton" aria-hidden="true">
+  <div class="sk-col">
+    <div class="sk t"></div><div class="sk m"></div>
+    <div class="sk box"></div>
+    <div class="sk h"></div>
+    <div class="sk" style="width:96%"></div><div class="sk" style="width:88%"></div><div class="sk" style="width:62%"></div>
+    <div class="sk h"></div>
+    <div class="sk" style="width:58%"></div><div class="sk" style="width:64%"></div><div class="sk" style="width:46%"></div>
+    <div class="sk h"></div>
+    <div class="sk tbl"></div>
+    <div class="sk h"></div>
+    <div class="sk" style="width:92%"></div><div class="sk" style="width:80%"></div><div class="sk" style="width:70%"></div><div class="sk box"></div>
+  </div>
+</div>
+<div class="veil"></div>
+
+<div class="stage">
+  <div class="step">
+    <div class="step-lbl">Step 1 · Confirm your email</div>
+    <div class="card">
+      <div class="lockmark"><svg><use href="#i-lock"/></svg></div>
+      <h2 class="gt">Smart Reorder PRD is protected</h2>
+      <p class="gs"><b>Bala</b> shared this with verification. Enter your work email to read it.</p>
+      <div class="flabel">Work email</div>
+      <div class="input"><svg><use href="#i-mail"/></svg>jo@supplier.io<span class="caret-i"></span></div>
+      <div class="go">Send code<svg><use href="#i-send"/></svg></div>
+      <div class="restrict"><svg><use href="#i-globe"/></svg><span>Only <b>acme.com</b> and <b>supplier.io</b> emails can open this.</span></div>
+      <div class="owner"><span class="av av-b">B</span><span>Owned by <b>Bala</b> · Acme, Inc</span></div>
+    </div>
+  </div>
+
+  <div class="step">
+    <div class="step-lbl">Step 2 · Enter the code</div>
+    <div class="card sm">
+      <div class="lockmark mail"><svg><use href="#i-mail"/></svg></div>
+      <h2 class="gt">Check your inbox</h2>
+      <p class="gs">We sent a 6-digit code to <b>jo@supplier.io</b>. It expires in 10 minutes.</p>
+      <div class="otp"><span class="filled">4</span><span class="filled">8</span><span class="filled">2</span><span class="filled">9</span><span class="cur"></span><span></span></div>
+      <div class="go dim">Verify and open</div>
+      <div class="meta-row"><span class="change">Use a different email</span><a>Resend in 0:24</a></div>
+      <div class="audit"><svg><use href="#i-eye"/></svg><span>The owner can see who opened this doc and when.</span></div>
+    </div>
+  </div>
+</div>
+
+<a class="mark"><span class="m">OA</span>Published with Open Artifact</a>
+<script src="shell.js"></script>
+</body>
+</html>

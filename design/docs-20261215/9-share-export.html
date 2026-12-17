@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Docs — share and export</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+<style>
+  body { height: 100vh; overflow: hidden; }
+  .canvas { opacity: .55; }
+  .tools .btn.pressed { background: var(--bg-hover); }
+  .anno { position: absolute; font-size: var(--fs-xs); color: var(--text-faint); display: flex; gap: 6px; align-items: center; z-index: 11; }
+  .anno::before { content: ""; width: 18px; height: 1px; background: var(--border-strong); }
+
+  .share-pop { right: 92px; top: 46px; width: 480px; font-size: var(--fs-md); }
+  .sp-tabs { display: flex; gap: 2px; padding: 8px 10px 0; border-bottom: 1px solid var(--border); }
+  .sp-tab { padding: 6px 8px 9px; font-size: var(--fs-sm); color: var(--text-muted); position: relative; }
+  .sp-tab.on { color: var(--text-strong); font-weight: 600; }
+  .sp-tab.on::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; background: var(--text-strong); border-radius: 1px; }
+  .sp-sec { padding: 12px 14px; }
+  .sp-sec + .sp-sec { border-top: 1px solid var(--border); }
+  .invite { display: flex; gap: 8px; }
+  .invite .field { flex: 1; padding-right: 4px; }
+  .invite .field .role { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; color: var(--text-muted); font-size: var(--fs-sm); padding: 0 6px; height: 26px; border-radius: var(--r-sm); }
+  .invite .field .role svg { width: 12px; height: 12px; }
+  .person { display: flex; align-items: center; gap: 10px; height: 44px; }
+  .person .av { box-shadow: none; width: 28px; height: 28px; font-size: 12px; }
+  .person .nm { color: var(--text-strong); font-size: var(--fs-md); line-height: 1.25; }
+  .person .em { color: var(--text-muted); font-size: var(--fs-xs); }
+  .person .rl { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; color: var(--text-muted); font-size: var(--fs-sm); height: 26px; padding: 0 6px; border-radius: var(--r-sm); }
+  .person .rl svg { width: 12px; height: 12px; }
+  .person .rl.fixed { color: var(--text-faint); }
+  .gicon { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--gray-wash); }
+  .gicon svg { width: 16px; height: 16px; color: var(--text-muted); }
+  .gicon.blue { background: var(--blue-wash); } .gicon.blue svg { color: var(--blue); }
+  .sw { width: 30px; height: 18px; border-radius: 9px; background: var(--border-strong); position: relative; flex: none; margin-left: auto; }
+  .sw::after { content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
+  .sw.on { background: var(--blue); }
+  .sw.on::after { left: 14px; }
+  .pub-link { display: flex; align-items: center; gap: 8px; margin: 4px 0 2px 38px; padding: 6px 8px 6px 10px; background: var(--bg-subtle); border-radius: var(--r-md); font-size: var(--fs-sm); color: var(--text-muted); }
+  .pub-link .url { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pub-link .btn { height: 24px; font-size: var(--fs-xs); background: var(--bg); border: 1px solid var(--border); }
+  .setting { display: flex; align-items: center; gap: 10px; min-height: 40px; }
+  .setting .st { color: var(--text-strong); }
+  .setting .sd { color: var(--text-muted); font-size: var(--fs-xs); }
+  .setting .val { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; color: var(--text-muted); font-size: var(--fs-sm); }
+  .setting .val svg { width: 12px; height: 12px; }
+  .ai-seg { margin-left: auto; }
+  .ai-seg span { white-space: nowrap; }
+  .sp-foot { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-top: 1px solid var(--border); background: var(--bg-subtle); border-radius: 0 0 var(--r-lg) var(--r-lg); }
+  .sp-foot .hint { font-size: var(--fs-xs); color: var(--text-muted); display: flex; align-items: center; gap: 6px; }
+  .sp-foot .hint svg { width: 14px; height: 14px; color: var(--text-faint); }
+  .btn.outline { background: var(--bg); }
+
+  .page-menu { left: 40px; top: 46px; width: 268px; }
+  .page-menu .menu-list { padding: 6px; }
+  .page-menu .mi-row { height: 30px; font-size: var(--fs-md); }
+  .page-menu .mi-row svg { width: 16px; height: 16px; color: var(--text-muted); }
+  .page-menu .mi-row .sub svg { width: 12px; height: 12px; }
+  .page-menu .mi-row.danger, .page-menu .mi-row.danger svg { color: var(--red); }
+  .page-menu .font-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 2px 8px 6px; }
+  .page-menu .font { border-radius: var(--r-md); padding: 6px 0 4px; text-align: center; color: var(--text-muted); font-size: var(--fs-xs); }
+  .page-menu .font b { display: block; font-size: 20px; color: var(--text-strong); font-weight: 500; line-height: 1.2; }
+  .page-menu .font.on { background: var(--blue-select); }
+  .page-menu .font.on b { color: var(--blue); }
+  .page-menu .meta { font-size: var(--fs-2xs); color: var(--text-faint); padding: 6px 8px 2px; line-height: 1.5; }
+  .export-sub { left: 316px; top: 122px; width: 252px; }
+  .export-sub .mi-row { height: 40px; }
+  .export-sub .mi-row svg.fi { width: 22px; height: 22px; }
+  .export-sub .mi-row .txt { line-height: 1.2; }
+  .export-sub .mi-row .txt small { display: block; color: var(--text-faint); font-size: var(--fs-2xs); }
+  .export-sub .opts { padding: 8px 10px 10px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; font-size: var(--fs-sm); }
+  .export-sub .opt { display: flex; align-items: center; justify-content: space-between; color: var(--text); }
+  .export-sub .seg-ctl span { padding: 2px 8px; font-size: var(--fs-xs); }
+  .overlay-zone { position: absolute; inset: 0; pointer-events: none; }
+  .mi-row.on small { color: rgba(255,255,255,.78) !important; }
+  .page-menu .font.on { background: var(--blue-wash); box-shadow: inset 0 0 0 1px var(--blue-wash-border); }
+  .page-menu .font.on b { color: var(--accent); }
+  .sp-tab.on::after { background: var(--accent); }
+  .sp-foot { background: var(--bg); }
+  .gicon.blue svg { color: var(--accent); }
+  .pub-link { border: 1px solid var(--border); background: var(--bg-subtle); }
+  .verify { margin: 6px 0 4px 38px; border: 1px solid var(--border); border-radius: var(--r-md); }
+  .verify .setting.sub { padding: 8px 12px; min-height: 0; gap: 12px; align-items: flex-start; }
+  .verify .setting.sub .sw { margin-top: 2px; }
+  .verify .st { font-size: 14px; }
+  .verify .sd { line-height: 1.45; margin-top: 1px; }
+  .v-opts { border-top: 1px solid var(--border); padding: 8px 12px 10px; display: flex; flex-direction: column; gap: 9px; font-size: var(--fs-sm); }
+  .v-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--text); }
+  .v-lbl { white-space: nowrap; }
+  .v-row.col { flex-direction: column; align-items: flex-start; gap: 6px; }
+  .chip { white-space: nowrap; }
+  .chips { display: flex; gap: 4px; flex-wrap: nowrap; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 6px 0 8px; border-radius: 4px; background: var(--bg-subtle); border: 1px solid var(--border); font-size: 12px; color: var(--text-strong); }
+  .chip svg { width: 10px; height: 10px; color: var(--text-faint); }
+  .chip.add { color: var(--text-faint); border-style: dashed; background: transparent; padding: 0 8px; }
+  .readers { display: inline-flex; align-items: center; gap: 8px; color: var(--accent); font-weight: 500; font-size: var(--fs-sm); }
+  .readers .faces { display: flex; }
+  .readers .faces .av { box-shadow: 0 0 0 2px var(--bg); }
+  .readers .faces .av + .av { margin-left: -5px; }
+  .readers svg { width: 12px; height: 12px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar" data-active="prd"></aside>
+  <div class="main" style="position:relative">
+    <header class="topbar">
+      <nav class="crumbs">
+        <span class="crumb"><svg class="ico c-purple" style="width:18px;height:18px"><use href="#i-flag-f"/></svg>Q1 launch</span><span class="sep">/</span>
+        <span class="crumb">Smart Reorder PRD</span>
+      </nav>
+      <div class="tools">
+        <span class="edited">Edited just now</span>
+        <div class="facepile">
+          <span class="av av-b">B</span><span class="av av-m">M</span>
+        </div>
+        <span class="agent-pill"><span class="dot"></span><svg class="ico-sm"><use href="#i-agent"/></svg>Claude Code</span>
+        <span style="width:8px"></span>
+        <span class="mode"><svg class="ico"><use href="#i-pencil"/></svg>Editing<svg class="ico-sm" style="color:var(--text-faint)"><use href="#i-chev"/></svg></span>
+        <span class="btn icon"><svg class="ico"><use href="#i-comment"/></svg></span>
+        <span class="btn bordered">Share</span>
+        <span class="btn bordered"><svg class="ico-sm" style="color:var(--text-strong)"><use href="#i-plus-f"/></svg>New doc</span>
+                <span class="btn icon"><svg class="ico"><use href="#i-more"/></svg></span>
+      </div>
+    </header>
+
+    <div class="canvas with-contents">
+      <nav class="contents">
+        <h6>Contents</h6>
+        <a>Problem</a><a class="on">Goals and non-goals</a><a>Requirements</a><a>How it works</a>
+        <a class="l2">Reorder point</a><a class="l2">Supplier API</a><a>Design</a>
+      </nav>
+      <article class="column">
+        <div class="page-icon">🚀</div>
+        <h1 class="title">Smart Reorder <svg class="ico" style="display:inline-block;width:24px;height:24px;color:var(--text-strong);vertical-align:2px"><use href="#i-star-f"/></svg></h1>
+        <div class="byline">
+          <span>You updated 2 minutes ago</span><span class="dotsep">·</span><span>Viewed by 6 people</span><span class="dotsep">·</span>
+          <span class="pill orange"><span class="d"></span>In review</span>
+        </div>
+
+        <div class="callout">
+          <span class="e">💡</span>
+          <p class="p"><strong>Summary.</strong> Store managers re-order stock by gut feel and run out of best sellers every weekend. Smart Reorder predicts each SKU's reorder point and drafts the purchase order, so a manager approves in one tap instead of counting shelves.</p>
+        </div>
+
+        <h2 class="h2">Problem</h2>
+        <div class="blk">
+          <span class="comment-dot" style="top:6px"><svg><use href="#i-comment"/></svg>2</span>
+          <p class="p">In <span class="doclink"><span class="e">📄</span>Customer interviews</span>, 9 of 12 managers said they re-order <span class="commented">on Sunday night from memory</span>. Stock-outs on the top 50 SKUs cost an estimated <strong>4.1% of weekend revenue</strong>. <span class="mention"><span class="at">@</span>Maya Chen</span> is pulling the exact number<span class="remote-caret" data-name="Maya"></span> from the POS data.</p>
+        </div>
+        <div class="quote">"I know we'll run out of oat milk by Saturday. I just never have time to place the order on Thursday."</div>
+
+        <h2 class="h2">Goals and non-goals</h2>
+      </article>
+    </div>
+
+    <div class="overlay-zone">
+            <div class="pop page-menu">
+        <div class="menu-list">
+          <div class="mi-row"><svg><use href="#i-link"/></svg>Copy link<span class="sub">⌘L</span></div>
+          <div class="mi-row"><svg><use href="#i-copy"/></svg>Copy as Markdown</div>
+          <div class="mi-row on"><svg><use href="#i-download"/></svg>Export<span class="sub"><svg><use href="#i-caret"/></svg></span></div>
+          <div class="menu-sep"></div>
+          <div class="mi-row"><svg><use href="#i-history"/></svg>Version history</div>
+          <div class="mi-row"><svg><use href="#i-template"/></svg>Save as template</div>
+          <div class="mi-row"><svg><use href="#i-folder"/></svg>Move to…<span class="sub">⌘⇧P</span></div>
+          <div class="menu-sep"></div>
+          <div class="menu-h">Page settings</div>
+          <div class="font-row">
+            <div class="font on"><b>Ag</b>Default</div>
+            <div class="font"><b style="font-family:Georgia,serif">Ag</b>Serif</div>
+            <div class="font"><b style="font-family:ui-monospace,Menlo,monospace;font-size:18px">Ag</b>Mono</div>
+          </div>
+          <div class="mi-row">Full width<span class="sw" style="margin-left:auto"></span></div>
+          <div class="mi-row">Small text<span class="sw"></span></div>
+          <div class="mi-row"><svg><use href="#i-lock"/></svg>Lock page<span class="sw"></span></div>
+          <div class="menu-sep"></div>
+          <div class="mi-row danger"><svg><use href="#i-trash"/></svg>Move to trash</div>
+          <div class="meta">1,482 words · Last edited by Maya, 2 min ago</div>
+        </div>
+      </div>
+      <div class="pop export-sub">
+        <div class="menu-list">
+          <div class="mi-row on"><svg class="fi"><use href="#i-pdf"/></svg><span class="txt">PDF<small>Print-ready, keeps layout</small></span></div>
+          <div class="mi-row"><svg class="fi"><use href="#i-word"/></svg><span class="txt">Word (.docx)<small>Editable in Word and Google Docs</small></span></div>
+          <div class="mi-row"><svg class="fi" style="color:var(--text-strong)"><use href="#i-md"/></svg><span class="txt">Markdown<small>.md with images in a folder</small></span></div>
+          <div class="mi-row"><svg class="fi" style="color:var(--orange)"><use href="#i-html"/></svg><span class="txt">HTML<small>A single self-contained file</small></span></div>
+        </div>
+        <div class="opts">
+          <div class="opt">Page size<span class="seg-ctl"><span class="on">A4</span><span>Letter</span></span></div>
+          <div class="opt">Page numbers<span class="sw on" style="margin-left:0"></span></div>
+          <div class="opt">Include sub-pages<span class="sw" style="margin-left:0"></span></div>
+          <div class="opt">Include comments<span class="sw" style="margin-left:0"></span></div>
+        </div>
+      </div>
+
+      <div class="pop share-pop">
+        <div class="sp-tabs"><span class="sp-tab on">Share</span><span class="sp-tab">Publish</span></div>
+        <div class="sp-sec">
+          <div class="invite">
+            <div class="field"><span>Add people, emails or groups</span><span class="role">Can comment<svg><use href="#i-chev"/></svg></span></div>
+            <span class="btn primary">Invite</span>
+          </div>
+          <div style="margin-top:8px">
+            <div class="person"><span class="av av-b">B</span><div><div class="nm">Bala <span style="color:var(--text-faint)">(you)</span></div><div class="em">bala@acme.com</div></div><span class="rl fixed">Owner</span></div>
+            <div class="person"><span class="av av-m">M</span><div><div class="nm">Maya Chen</div><div class="em">maya@acme.com</div></div><span class="rl">Can edit<svg><use href="#i-chev"/></svg></span></div>
+            <div class="person"><span class="av av-r">R</span><div><div class="nm">Ravi Kumar</div><div class="em">ravi@acme.com</div></div><span class="rl">Can comment<svg><use href="#i-chev"/></svg></span></div>
+            <div class="person"><span class="av" style="background:#6940A5">J</span><div><div class="nm">Jo Park</div><div class="em">jo@supplier.io · invited</div></div><span class="rl">Can view<svg><use href="#i-chev"/></svg></span></div>
+            <div class="person"><span class="gicon"><svg><use href="#i-mail"/></svg></span><div><div class="nm">Anyone at acme.com</div><div class="em">Signed in with an acme.com email</div></div><span class="rl">Can comment<svg><use href="#i-chev"/></svg></span></div>
+          </div>
+        </div>
+        <div class="sp-sec">
+          <div class="setting"><span class="gicon blue"><svg><use href="#i-globe"/></svg></span><div><div class="st">Publish to web</div><div class="sd">Anyone with the link can read</div></div><span class="sw on"></span></div>
+          <div class="pub-link"><svg class="ico-sm"><use href="#i-link"/></svg><span class="url">open-artifact.com/p/smart-reorder-prd</span><span class="btn">Copy</span></div>
+          <div class="verify">
+            <div class="setting sub"><div><div class="st">Require email verification</div><div class="sd">Readers confirm their email with a one-time code before the doc opens.</div></div><span class="sw on"></span></div>
+            <div class="v-opts">
+              <div class="v-row col"><span class="v-lbl">Only these domains <span style="color:var(--text-faint)">· optional</span></span><div class="chips"><span class="chip">acme.com<svg><use href="#i-x"/></svg></span><span class="chip">supplier.io<svg><use href="#i-x"/></svg></span><span class="chip add">+ Add domain</span></div></div>
+              <div class="v-row"><span class="v-lbl">Readers can’t copy or download</span><span class="sw on"></span></div>
+              <a class="readers"><span class="faces"><span class="av xs av-m">M</span><span class="av xs av-r">R</span><span class="av xs" style="background:#6940A5">J</span></span>14 verified readers<svg><use href="#i-caret"/></svg></a>
+            </div>
+          </div>
+          <div class="setting"><span class="gicon"><svg><use href="#i-clock"/></svg></span><div><div class="st">Link expires</div><div class="sd">Everyone but you loses access</div></div><span class="val">Never<svg><use href="#i-chev"/></svg></span></div>
+          <div class="setting"><span class="gicon" style="background:#FBEDE3"><svg style="color:#C15F3C"><use href="#i-sparkle"/></svg></span><div><div class="st">AI on this doc</div><div class="sd">How connected agents change it</div></div><span class="seg-ctl ai-seg"><span class="on">Suggest</span><span>Edit directly</span></span></div>
+        </div>
+        <div class="sp-foot">
+          <span class="hint"><svg><use href="#i-sub"/></svg>2 sub-pages share these settings</span>
+          <span class="btn bordered"><svg class="ico-sm"><use href="#i-link"/></svg>Copy link</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="shell.js"></script>
+<script>
+  // Show the Share button as pressed.
+  document.querySelectorAll('.tools .btn').forEach(b => { if (b.textContent.trim() === 'Share') b.classList.add('pressed'); });
+</script>
+</body>
+</html>

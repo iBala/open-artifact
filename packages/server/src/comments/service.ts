@@ -19,11 +19,13 @@
  *             who can reasonably say it is settled.
  */
 
+import { contentFormatOf, isArtifactType, type ContentFormat } from '@open-artifact/shared';
 import { eq, and, desc, asc, gt, inArray } from 'drizzle-orm';
 import type { Db } from '../db/index.js';
 import {
   commentThreads,
   comments,
+  commentReactions,
   users,
   type CommentThreadRow,
   type CommentRow,
@@ -39,6 +41,7 @@ import {
   DOCUMENT_ANCHOR,
   type Anchor,
   type TextAnchor,
+  type BlockAnchor,
 } from './anchors.js';
 import {
   anchorForElement,
@@ -57,7 +60,20 @@ export type CommentPosition =
   /** Markdown: the passage the reader selected. */
   | { headingId?: string | null; snippet: string; occurrence: number }
   /** HTML: the element they selected, and what they had highlighted inside it. */
-  | { elementId?: string | null; path?: string | null; snippet?: string | null };
+  | { elementId?: string | null; path?: string | null; snippet?: string | null }
+  /** A doc: the block, by id, and optionally a character range of its text. */
+  | { blockId: string; from?: number | null; to?: number | null };
+
+/** Where AI is in a thread. */
+export type AiState = 'none' | 'asked' | 'waiting_agent' | 'answered';
+
+/** Who wrote a comment: a person, the server's AI, or a person's connected agent. */
+export type AuthorKind = 'user' | 'ai' | 'agent';
+
+export interface ReactionView {
+  emoji: string;
+  users: { id: string; name: string }[];
+}
 
 /** The longest a single comment can be. Long enough for a paragraph of thought. */
 export const MAX_COMMENT_LENGTH = 10_000;
@@ -79,6 +95,11 @@ export interface CommentView {
   editedAt: string | null;
   /** True when the body is a placeholder rather than what was written. */
   deleted: boolean;
+  /** 'ai' comments have no person as author; 'agent' ones are credited to the person. */
+  authorKind: AuthorKind;
+  /** What an agent calls itself, such as "Claude Code". */
+  authorLabel: string | null;
+  reactions: ReactionView[];
 }
 
 export interface ThreadView {
@@ -95,6 +116,14 @@ export interface ThreadView {
   anchorDrifted: boolean;
   createdAt: string;
   resolvedAt: string | null;
+  /** Who started it, for the "Mine" filter. Null once their account is gone. */
+  startedBy: string | null;
+  ai: {
+    state: AiState;
+    /** For 'waiting_agent': whose agent, by name, for "Waiting for Bala's agent". */
+    waitingFor: string | null;
+    waitingForUserId: string | null;
+  };
   comments: CommentView[];
 }
 
@@ -133,9 +162,18 @@ export class CommentService {
      * whole document. Pass null for one that sits before the first heading.
      */
     position?: CommentPosition | undefined;
+    /**
+     * A doc's blocks as they stand now (id to plain text), read from its live
+     * state by the caller. Needed for a block position; the anchor is still
+     * worked out here against them, never taken on trust.
+     */
+    blocks?: Map<string, string> | undefined;
   }): ThreadView {
     const body = requireBody(input.body);
-    const anchor = this.resolveAnchor(input.artifact, input.position);
+    const anchor =
+      input.position && 'blockId' in input.position
+        ? resolveBlockAnchor(input.artifact.type, input.blocks, input.position)
+        : this.resolveAnchor(input.artifact, input.position);
     const timestamp = nowIso();
 
     const thread: CommentThreadRow = {
@@ -145,6 +183,8 @@ export class CommentService {
       ...columnsFor(anchor),
       anchorLost: 0,
       anchorDrifted: 0,
+      aiState: 'none',
+      aiForUserId: null,
       createdAt: timestamp,
       createdByUserId: input.author.id,
       resolvedAt: null,
@@ -159,6 +199,8 @@ export class CommentService {
           threadId: thread.id,
           authorId: input.author.id,
           body,
+          authorKind: 'user',
+          authorLabel: null,
           createdAt: timestamp,
           editedAt: null,
           deletedAt: null,
@@ -167,6 +209,92 @@ export class CommentService {
     });
 
     return this.threadView(thread.id);
+  }
+
+  /**
+   * A comment written by the server's AI (no person as author) or by a
+   * person's connected agent (credited to that person, labelled as their agent).
+   */
+  postAs(
+    threadId: string,
+    author: { kind: 'ai'; label?: string | null } | { kind: 'agent'; userId: string; label: string },
+    rawBody: string,
+  ): CommentView {
+    const thread = this.requireThread(threadId);
+    const body = requireBody(rawBody);
+    const comment: CommentRow = {
+      id: newId('cmt'),
+      threadId: thread.id,
+      authorId: author.kind === 'agent' ? author.userId : null,
+      body,
+      authorKind: author.kind,
+      authorLabel: author.label ?? null,
+      createdAt: nowIso(),
+      editedAt: null,
+      deletedAt: null,
+    };
+    this.db.insert(comments).values(comment).run();
+    const person = comment.authorId ? this.authorsOf([comment]).get(comment.authorId) : undefined;
+    return this.commentView(comment, person, []);
+  }
+
+  /** Moves a thread along: asked of the AI, queued for an agent, or answered. */
+  setAiState(threadId: string, state: AiState, forUserId: string | null = null): void {
+    this.requireThread(threadId);
+    this.db
+      .update(commentThreads)
+      .set({ aiState: state, aiForUserId: state === 'waiting_agent' ? forUserId : null })
+      .where(eq(commentThreads.id, threadId))
+      .run();
+  }
+
+  /** Threads on an artifact queued for this person's agent, oldest first. */
+  waitingForAgent(artifactId: string, userId: string): ThreadView[] {
+    return this.db
+      .select()
+      .from(commentThreads)
+      .where(
+        and(
+          eq(commentThreads.artifactId, artifactId),
+          eq(commentThreads.aiState, 'waiting_agent'),
+          eq(commentThreads.aiForUserId, userId),
+        ),
+      )
+      .orderBy(asc(commentThreads.createdAt))
+      .all()
+      .map((row) => this.threadViewFrom(row));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Reactions
+  // ---------------------------------------------------------------------------
+
+  /** Adds or takes back one emoji reaction. Idempotent both ways. */
+  react(commentId: string, user: UserRow, rawEmoji: string, on: boolean): ReactionView[] {
+    const comment = this.requireComment(commentId);
+    if (comment.deletedAt !== null) {
+      throw new ApiError('validation_failed', 'That comment was deleted.');
+    }
+    const emoji = requireEmoji(rawEmoji);
+    if (on) {
+      this.db
+        .insert(commentReactions)
+        .values({ id: newId('rct'), commentId, userId: user.id, emoji, createdAt: nowIso() })
+        .onConflictDoNothing()
+        .run();
+    } else {
+      this.db
+        .delete(commentReactions)
+        .where(
+          and(
+            eq(commentReactions.commentId, commentId),
+            eq(commentReactions.userId, user.id),
+            eq(commentReactions.emoji, emoji),
+          ),
+        )
+        .run();
+    }
+    return this.reactionsFor([commentId]).get(commentId) ?? [];
   }
 
   private resolveAnchor(
@@ -178,7 +306,7 @@ export class CommentService {
     // Which half of the position applies is decided by the document, not by what
     // arrived. An HTML artifact resolves an element against its source; a
     // Markdown one matches the passage the reader selected.
-    if (artifact.type !== 'markdown') {
+    if (formatOf(artifact.type) === 'html') {
       return this.resolveElementAnchor(artifact.content, position);
     }
 
@@ -235,6 +363,8 @@ export class CommentService {
       threadId: thread.id,
       authorId: author.id,
       body,
+      authorKind: 'user',
+      authorLabel: null,
       createdAt: nowIso(),
       editedAt: null,
       deletedAt: null,
@@ -460,6 +590,31 @@ export class CommentService {
   }
 
   /**
+   * Re-checks a doc's block-anchored threads against the blocks it has now.
+   * Ids are stable, so a thread is lost only when its block was deleted, and
+   * found again if an undo brings the block back. Returns how many are lost.
+   */
+  relocateBlocks(artifactId: string, presentIds: Set<string>): number {
+    const anchored = this.db
+      .select()
+      .from(commentThreads)
+      .where(and(eq(commentThreads.artifactId, artifactId), eq(commentThreads.anchorKind, 'block')))
+      .all();
+    let lost = 0;
+    for (const thread of anchored) {
+      const nowLost = !presentIds.has(thread.anchorBlockId ?? '');
+      if (nowLost) lost += 1;
+      if ((thread.anchorLost === 1) === nowLost) continue;
+      this.db
+        .update(commentThreads)
+        .set({ anchorLost: nowLost ? 1 : 0 })
+        .where(eq(commentThreads.id, thread.id))
+        .run();
+    }
+    return lost;
+  }
+
+  /**
    * One thread against one new version of the document.
    *
    * A thread whose kind does not match the document is lost outright: an agent
@@ -473,7 +628,7 @@ export class CommentService {
     artifactType: string,
   ): { found: boolean; drifted: boolean; refreshed?: Partial<CommentThreadRow> } {
     if (thread.anchorKind === 'text') {
-      if (artifactType !== 'markdown') return { found: false, drifted: false };
+      if (formatOf(artifactType) !== 'markdown') return { found: false, drifted: false };
 
       const anchor: TextAnchor = {
         kind: 'text',
@@ -484,7 +639,7 @@ export class CommentService {
       return { found: relocate(newContent, anchor).found, drifted: false };
     }
 
-    if (artifactType === 'markdown') return { found: false, drifted: false };
+    if (formatOf(artifactType) === 'markdown') return { found: false, drifted: false };
 
     const anchor: ElementAnchor = {
       kind: 'element',
@@ -544,6 +699,10 @@ export class CommentService {
   private threadViewFrom(row: CommentThreadRow): ThreadView {
     const onThread = this.commentsOn(row.id);
     const authors = this.authorsOf(onThread);
+    const reactions = this.reactionsFor(onThread.map((comment) => comment.id));
+    const waiting = row.aiForUserId
+      ? this.db.select().from(users).where(eq(users.id, row.aiForUserId)).get()
+      : undefined;
 
     return {
       id: row.id,
@@ -554,10 +713,50 @@ export class CommentService {
       anchorDrifted: row.anchorDrifted === 1,
       createdAt: row.createdAt,
       resolvedAt: row.resolvedAt,
+      startedBy: row.createdByUserId,
+      ai: {
+        state: (row.aiState as AiState) ?? 'none',
+        waitingFor: waiting ? (waiting.displayName ?? waiting.email) : null,
+        waitingForUserId: row.aiForUserId,
+      },
       comments: onThread.map((comment) =>
-        this.commentView(comment, comment.authorId ? authors.get(comment.authorId) : undefined),
+        this.commentView(
+          comment,
+          comment.authorId ? authors.get(comment.authorId) : undefined,
+          reactions.get(comment.id) ?? [],
+        ),
       ),
     };
+  }
+
+  /** Reactions on these comments, grouped by emoji, in the order first used. */
+  private reactionsFor(commentIds: string[]): Map<string, ReactionView[]> {
+    const result = new Map<string, ReactionView[]>();
+    if (commentIds.length === 0) return result;
+    const rows = this.db
+      .select({
+        commentId: commentReactions.commentId,
+        emoji: commentReactions.emoji,
+        userId: commentReactions.userId,
+        email: users.email,
+        displayName: users.displayName,
+      })
+      .from(commentReactions)
+      .innerJoin(users, eq(users.id, commentReactions.userId))
+      .where(inArray(commentReactions.commentId, commentIds))
+      .orderBy(asc(commentReactions.createdAt))
+      .all();
+    for (const row of rows) {
+      const list = result.get(row.commentId) ?? [];
+      let group = list.find((entry) => entry.emoji === row.emoji);
+      if (!group) {
+        group = { emoji: row.emoji, users: [] };
+        list.push(group);
+      }
+      group.users.push({ id: row.userId, name: row.displayName ?? row.email });
+      result.set(row.commentId, list);
+    }
+    return result;
   }
 
   /** One lookup for every author on a thread, rather than one per comment. */
@@ -575,7 +774,11 @@ export class CommentService {
     );
   }
 
-  private commentView(comment: CommentRow, author: UserRow | undefined): CommentView {
+  private commentView(
+    comment: CommentRow,
+    author: UserRow | undefined,
+    reactions: ReactionView[] = [],
+  ): CommentView {
     const deleted = comment.deletedAt !== null;
 
     return {
@@ -592,8 +795,51 @@ export class CommentService {
       createdAt: comment.createdAt,
       editedAt: comment.editedAt,
       deleted,
+      authorKind: (comment.authorKind as AuthorKind) ?? 'user',
+      authorLabel: comment.authorLabel,
+      reactions: deleted ? [] : reactions,
     };
   }
+}
+
+/** Builds a block anchor against the doc's blocks as they stand now. */
+function resolveBlockAnchor(
+  artifactType: string,
+  blocks: Map<string, string> | undefined,
+  position: { blockId: string; from?: number | null; to?: number | null },
+): BlockAnchor {
+  if (artifactType !== 'doc') {
+    throw new ApiError('validation_failed', 'Only a doc has blocks to comment on. Use a passage or an element.');
+  }
+  const text = blocks?.get(position.blockId);
+  if (text === undefined) {
+    throw new ApiError(
+      'validation_failed',
+      'That block is not in the doc as it stands now. It may have been deleted; select it again.',
+    );
+  }
+  const from = position.from ?? null;
+  const to = position.to ?? null;
+  if ((from === null) !== (to === null)) {
+    throw new ApiError('validation_failed', 'Give both from and to for a range, or neither for the whole block.');
+  }
+  if (from !== null && to !== null) {
+    if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to <= from || to > text.length) {
+      throw new ApiError('validation_failed', `The range must sit inside the block's ${text.length} characters.`);
+    }
+  }
+  const snippet = (from !== null && to !== null ? text.slice(from, to) : text).replace(/\s+/g, ' ').trim().slice(0, 280);
+  return { kind: 'block', blockId: position.blockId, from, to, snippet };
+}
+
+const EMOJI = /^(?:\p{Extended_Pictographic}|\p{Emoji_Presentation})/u;
+
+function requireEmoji(value: string): string {
+  const emoji = value.trim();
+  if (!emoji || emoji.length > 16 || !EMOJI.test(emoji)) {
+    throw new ApiError('validation_failed', 'A reaction is a single emoji, such as 👍.');
+  }
+  return emoji;
 }
 
 function requireBody(body: unknown): string {
@@ -655,6 +901,9 @@ function columnsFor(anchor: Anchor): Pick<
   | 'anchorElementPath'
   | 'anchorElementTag'
   | 'anchorElementText'
+  | 'anchorBlockId'
+  | 'anchorFrom'
+  | 'anchorTo'
 > {
   const empty = {
     anchorHeadingId: null,
@@ -664,7 +913,21 @@ function columnsFor(anchor: Anchor): Pick<
     anchorElementPath: null,
     anchorElementTag: null,
     anchorElementText: null,
+    anchorBlockId: null,
+    anchorFrom: null,
+    anchorTo: null,
   };
+
+  if (anchor.kind === 'block') {
+    return {
+      ...empty,
+      anchorKind: 'block',
+      anchorSnippet: anchor.snippet,
+      anchorBlockId: anchor.blockId,
+      anchorFrom: anchor.from,
+      anchorTo: anchor.to,
+    };
+  }
 
   if (anchor.kind === 'text') {
     return {
@@ -696,6 +959,16 @@ function columnsFor(anchor: Anchor): Pick<
 
 /** The anchor a stored row describes. */
 function anchorFrom(row: CommentThreadRow): Anchor {
+  if (row.anchorKind === 'block') {
+    return {
+      kind: 'block',
+      blockId: row.anchorBlockId ?? '',
+      from: row.anchorFrom,
+      to: row.anchorTo,
+      snippet: row.anchorSnippet ?? '',
+    };
+  }
+
   if (row.anchorKind === 'text') {
     return {
       kind: 'text',
@@ -725,3 +998,12 @@ function isString(value: string | null): value is string {
 
 /** Re-exported so callers do not need to reach into the anchor module. */
 export { gt };
+
+/**
+ * The format of an artifact's text, from its stored type. A doc's text is its
+ * Markdown snapshot, so its comments anchor like Markdown. Unknown types are
+ * treated as HTML, the stricter path, as they always were.
+ */
+function formatOf(type: string): ContentFormat {
+  return isArtifactType(type) ? contentFormatOf(type) : 'html';
+}

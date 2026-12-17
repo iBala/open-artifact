@@ -1,0 +1,640 @@
+/**
+ * The MCP tools for docs: the authoring guide, reading and editing by block,
+ * templates and folders.
+ *
+ * These act with the person's own access, not just what this connection
+ * published: a doc somebody shared with them is one they can read, and suggest
+ * changes to if they may comment. What keeps that safe:
+ *
+ * - Every change is a suggestion by default, credited to the agent, for a person
+ *   to accept or reject. Applying changes directly needs edit access *and* the
+ *   doc's owner to have allowed agents to edit directly.
+ * - Every batch is recorded as a version, so it can be undone.
+ * - There is still no tool that deletes a doc, shares it, or makes it public.
+ */
+
+import * as Y from 'yjs';
+import { and, asc, eq } from 'drizzle-orm';
+import {
+  docToMarkdown,
+  revisionOf,
+  validateOpShape,
+  yDocToDoc,
+  type DocOp,
+  type JSONContent,
+  type OpError,
+} from '@open-artifact/doc';
+import { canAccess } from '../artifacts/access.js';
+import type { ArtifactDetail } from '../artifacts/service.js';
+import { artifactYdocs, artifacts as artifactsTable, commentThreads } from '../db/schema.js';
+import { ApiError, notFound } from '../errors.js';
+import type { AppContext } from '../http/app.js';
+import { TemplateService } from '../templates/service.js';
+import { nowIso } from '../time.js';
+import { DOC_GUIDE } from './doc-guide.js';
+import {
+  checkLimit,
+  errorResult,
+  optionalArgInteger,
+  optionalArgString,
+  requireArgString,
+  requireWithinContentCap,
+  textResult,
+  urlFor,
+  type McpTool,
+  type McpToolContext,
+} from './kit.js';
+
+/** How many blocks read_doc returns at once unless asked for more. */
+export const DEFAULT_BLOCK_PAGE = 200;
+const MAX_BLOCK_PAGE = 1000;
+
+// ---------------------------------------------------------------------------
+// Access
+// ---------------------------------------------------------------------------
+
+/** What this person may do to a doc through an agent. */
+export type AgentDocAccess = 'read' | 'suggest' | 'edit';
+
+function app(ctx: McpToolContext): AppContext {
+  if (!ctx.app) throw new ApiError('internal_error', 'Docs are not available on this connection.');
+  return ctx.app;
+}
+
+/** The artifact named by an id or a link to it. */
+function resolveArtifact(ctx: McpToolContext, reference: string): ArtifactDetail {
+  const fromLink = /\/a\/([A-Za-z0-9_-]+)/.exec(reference)?.[1];
+  const artifact = fromLink ? ctx.artifacts.findBySlug(fromLink) : null;
+  if (artifact) return artifact;
+  try {
+    return ctx.artifacts.get(reference);
+  } catch {
+    throw new ApiError('not_found', 'No doc you can open has that id or link.');
+  }
+}
+
+/** Loads a doc this person can at least read, refusing anything else the same way. */
+function requireDoc(ctx: McpToolContext, reference: string): { artifact: ArtifactDetail; access: AgentDocAccess } {
+  const artifact = resolveArtifact(ctx, reference);
+  const facts = ctx.sharing.accessFactsFor(artifact);
+  if (!canAccess(ctx.user, facts, 'view')) {
+    throw new ApiError('not_found', 'No doc you can open has that id or link.');
+  }
+  if (artifact.type !== 'doc') {
+    throw new ApiError(
+      'unsupported_type',
+      `That artifact is ${artifact.type}, not a doc. Use get_artifact and update_artifact for it.`,
+    );
+  }
+  const access: AgentDocAccess = canAccess(ctx.user, facts, 'edit')
+    ? 'edit'
+    : canAccess(ctx.user, facts, 'comment')
+      ? 'suggest'
+      : 'read';
+  return { artifact, access };
+}
+
+function aiEditModeOf(ctx: McpToolContext, artifactId: string): 'suggest' | 'direct' {
+  const row = app(ctx)
+    .database.db.select({ mode: artifactsTable.aiEditMode })
+    .from(artifactsTable)
+    .where(eq(artifactsTable.id, artifactId))
+    .get();
+  return row?.mode === 'direct' ? 'direct' : 'suggest';
+}
+
+/**
+ * The doc's live state, with its block ids pinned: a doc nobody has opened yet
+ * is loaded (and so given ids) and stored, so the ids read here are the ones
+ * an edit will find.
+ */
+async function liveDoc(ctx: McpToolContext, artifactId: string): Promise<JSONContent> {
+  const context = app(ctx);
+  const { json, state } = await context.realtime.transact(artifactId, (document) => ({
+    json: docJson(document),
+    state: Buffer.from(Y.encodeStateAsUpdate(document)),
+  }));
+  const db = context.database.db;
+  // Two first reads can race here; whichever stores first wins, and its ids
+  // are the ones the live server loads.
+  db.insert(artifactYdocs).values({ artifactId, state, updatedAt: nowIso() }).onConflictDoNothing().run();
+  return json;
+}
+
+const docJson = (document: Y.Doc): JSONContent => yDocToDoc(document);
+
+function requireOwnFolder(ctx: McpToolContext, folderId: string): void {
+  if (!app(ctx).folders.list(ctx.user.id).folders.some((folder) => folder.id === folderId)) {
+    throw notFound('folder');
+  }
+}
+
+function agentName(ctx: McpToolContext): string {
+  return ctx.connection.label || 'Agent';
+}
+
+function describeAccess(access: AgentDocAccess, mode: 'suggest' | 'direct'): string {
+  if (access === 'read') return 'read only (you cannot change this doc)';
+  if (access === 'suggest') return 'suggest (your changes arrive as suggestions)';
+  return mode === 'direct'
+    ? 'edit (suggestions by default; mode "direct" applies changes outright)'
+    : 'edit (changes arrive as suggestions; the owner has not allowed direct edits)';
+}
+
+// ---------------------------------------------------------------------------
+// The tools
+// ---------------------------------------------------------------------------
+
+const docGuide: McpTool = {
+  name: 'doc_guide',
+  annotations: {
+    title: 'Read the guide to writing docs',
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  description:
+    'Read the authoring guide for Open Artifact docs: every block and its extended Markdown, ' +
+    'which structure suits which kind of doc, and how to edit by block id. Call it once per ' +
+    'session before you create or edit a doc.',
+  inputSchema: { type: 'object', properties: {} },
+  run() {
+    return textResult(DOC_GUIDE);
+  },
+};
+
+const createDoc: McpTool = {
+  name: 'create_doc',
+  annotations: {
+    title: 'Create a doc',
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: false,
+  },
+  description:
+    'Create a new doc, private to you until you share it, from extended Markdown or from a ' +
+    'template (see list_templates), and optionally file it in one of your folders. Read doc_guide ' +
+    'first so the doc uses the right blocks. Returns its link and id.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      markdown: { type: 'string', description: 'The doc, in extended Markdown. Start with a # title.' },
+      template_id: { type: 'string', description: 'Start from this template instead of markdown.' },
+      fields: {
+        type: 'object',
+        description: "Values for the template's fields, by key.",
+        additionalProperties: { type: 'string' },
+      },
+      folder_id: { type: 'string', description: 'One of your folders, from list_folders.' },
+    },
+  },
+  run(args, ctx) {
+    const markdown = optionalArgString(args, 'markdown');
+    const templateId = optionalArgString(args, 'template_id');
+    const folderId = optionalArgString(args, 'folder_id');
+    if ((markdown === undefined) === (templateId === undefined)) {
+      throw new ApiError('validation_failed', 'Give either markdown or template_id, not both and not neither.');
+    }
+    // Checked before anything is made, so a wrong folder id leaves no stray doc behind.
+    if (folderId !== undefined) requireOwnFolder(ctx, folderId);
+    const limited = checkLimit(ctx, 'publish', ctx.config.limits.publishesPerHour);
+    if (limited) return limited;
+
+    let created: ArtifactDetail;
+    if (templateId !== undefined) {
+      created = templatesOf(ctx).use(ctx.user.id, templateId, readFields(args), { connectionId: ctx.connection.id });
+    } else {
+      requireWithinContentCap(markdown!);
+      created = ctx.artifacts.create({ ownerId: ctx.user.id, connectionId: ctx.connection.id, type: 'doc', content: markdown! });
+    }
+    if (folderId !== undefined) app(ctx).folders.file(ctx.user.id, created.id, folderId);
+
+    return textResult(
+      `Created the doc "${created.title}".\n` +
+        `Link: ${urlFor(ctx, created.slug)}\n` +
+        `doc_id: ${created.id}\n` +
+        (folderId ? `Filed in folder ${folderId}.\n` : '') +
+        'Call read_doc for its block ids before editing it.',
+    );
+  },
+};
+
+const readDoc: McpTool = {
+  name: 'read_doc',
+  annotations: {
+    title: 'Read a doc',
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  description:
+    'Read a doc you can open, by id or link, as extended Markdown with each block\'s id shown as ' +
+    '<!-- b:id --> (or as JSON). Read before you edit: edit_doc addresses blocks by these ids. ' +
+    'Long docs come in pages of blocks; pass section to read just one heading\'s part.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      doc: { type: 'string', description: 'The doc id, or its link.' },
+      format: { type: 'string', enum: ['markdown', 'json'], description: 'Defaults to markdown.' },
+      section: { type: 'string', description: 'A heading\'s text: only that heading and what sits under it.' },
+      offset: { type: 'integer', description: 'The first block to return, counted from 0.' },
+      limit: { type: 'integer', description: `How many blocks. Defaults to ${DEFAULT_BLOCK_PAGE}.` },
+      suggestions: {
+        type: 'string',
+        enum: ['hide', 'show_accepted'],
+        description: 'Pending suggestions: hide them (default) or read as if all were accepted.',
+      },
+    },
+    required: ['doc'],
+  },
+  async run(args, ctx) {
+    const { artifact, access } = requireDoc(ctx, requireArgString(args, 'doc'));
+    const format = optionalArgString(args, 'format') ?? 'markdown';
+    if (format !== 'markdown' && format !== 'json') {
+      throw new ApiError('validation_failed', 'format must be "markdown" or "json".');
+    }
+    const json = await liveDoc(ctx, artifact.id);
+    const revision = revisionOf(json);
+    const all = json.content ?? [];
+
+    let blocks = all;
+    let from = 0;
+    const section = optionalArgString(args, 'section');
+    if (section !== undefined) {
+      const range = sectionRange(all, section);
+      if (!range) {
+        const headings = all.filter((block) => block.type === 'heading').map(textOf).filter(Boolean);
+        throw new ApiError(
+          'not_found',
+          `No heading "${section}" in this doc.${headings.length ? ` Its headings: ${headings.slice(0, 30).join(' | ')}` : ' It has no headings.'}`,
+        );
+      }
+      from = range[0];
+      blocks = all.slice(range[0], range[1]);
+    }
+    const offset = Math.max(0, optionalArgInteger(args, 'offset') ?? 0);
+    const limit = Math.max(1, Math.min(MAX_BLOCK_PAGE, optionalArgInteger(args, 'limit') ?? DEFAULT_BLOCK_PAGE));
+    const page = blocks.slice(offset, offset + limit);
+    const first = from + offset;
+    const last = first + page.length - 1;
+
+    const head = [
+      `title: ${artifact.title}`,
+      `doc_id: ${artifact.id}`,
+      `link: ${urlFor(ctx, artifact.slug)}`,
+      `revision: ${revision} (pass as if_revision to edit_doc)`,
+      `your access: ${describeAccess(access, aiEditModeOf(ctx, artifact.id))}`,
+      page.length === all.length
+        ? `blocks: all ${all.length}`
+        : `blocks: ${page.length === 0 ? 'none' : `${first}–${last}`} of ${all.length}` +
+          (offset + limit < blocks.length ? ` (more: offset ${offset + limit})` : ''),
+    ];
+    const waiting = app(ctx).comments.waitingForAgent(artifact.id, ctx.user.id).length;
+    if (waiting > 0) head.push(`waiting for you: ${waiting} comment thread(s) asked for your agent; call list_comments`);
+
+    const body =
+      format === 'json'
+        ? JSON.stringify({ type: 'doc', content: page })
+        : docToMarkdown(
+            { type: 'doc', content: page },
+            { withIds: true, suggestions: optionalArgString(args, 'suggestions') === 'show_accepted' ? 'accept' : 'reject' },
+          );
+    return textResult(`${head.join('\n')}\n\n${body}`);
+  },
+};
+
+const editDoc: McpTool = {
+  name: 'edit_doc',
+  annotations: {
+    title: 'Edit a doc by block',
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: false,
+    openWorldHint: false,
+  },
+  description:
+    'Change a doc with a batch of ops by block id (insert, replace, setText, update, move, delete; ' +
+    'see doc_guide). The batch lands whole or not at all. Changes arrive as suggestions a person ' +
+    'accepts or rejects, unless you pass mode "direct" and the owner allows it. Pass the thread_id ' +
+    'of the comment you are acting on, and if_revision from read_doc.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      doc: { type: 'string', description: 'The doc id, or its link.' },
+      ops: { type: 'array', items: { type: 'object' }, description: 'The ops, in order.' },
+      mode: { type: 'string', enum: ['suggest', 'direct'], description: 'Defaults to suggest.' },
+      if_revision: { type: 'string', description: 'Refuse the batch if the doc changed since this revision.' },
+      thread_id: { type: 'string', description: 'The comment thread these changes answer.' },
+    },
+    required: ['doc', 'ops'],
+  },
+  async run(args, ctx) {
+    const { artifact, access } = requireDoc(ctx, requireArgString(args, 'doc'));
+    if (access === 'read') {
+      throw new ApiError('forbidden', 'You can read this doc but not change it. Ask its owner for comment or edit access.');
+    }
+    app(ctx).pages.requireUnlocked(artifact.id);
+    const mode = optionalArgString(args, 'mode') ?? 'suggest';
+    if (mode !== 'suggest' && mode !== 'direct') throw new ApiError('validation_failed', 'mode must be "suggest" or "direct".');
+    if (mode === 'direct') {
+      if (access !== 'edit') {
+        throw new ApiError('forbidden', 'You can suggest changes to this doc but not edit it directly. Send the same ops in suggest mode.');
+      }
+      if (aiEditModeOf(ctx, artifact.id) !== 'direct') {
+        throw new ApiError(
+          'forbidden',
+          "This doc's owner lets agents suggest changes only. Send the same ops in suggest mode; a person will accept them.",
+        );
+      }
+    }
+    const raw = args.ops;
+    if (!Array.isArray(raw)) throw new ApiError('validation_failed', 'ops must be a list of ops (see doc_guide).');
+    const shapeErrors = raw.map((op, index) => validateOpShape(op, index)).filter((e): e is OpError => e !== null);
+    if (shapeErrors.length) return errorResult(describeErrors(shapeErrors));
+
+    const threadId = optionalArgString(args, 'thread_id');
+    if (threadId !== undefined && app(ctx).comments.artifactIdFor(threadId) !== artifact.id) {
+      throw new ApiError('validation_failed', 'That thread is on a different doc.');
+    }
+
+    const limited = checkLimit(ctx, 'publish', ctx.config.limits.publishesPerHour);
+    if (limited) return limited;
+
+    await liveDoc(ctx, artifact.id); // Pins ids on a doc nobody has opened yet.
+    const result = await app(ctx).realtime.applyOps(artifact.id, raw as DocOp[], {
+      mode,
+      author: { id: ctx.connection.id, kind: 'agent', name: agentName(ctx) },
+      ...(threadId ? { threadId } : {}),
+      ...(typeof args.if_revision === 'string' ? { ifRevision: args.if_revision } : {}),
+    });
+    if (!result.ok) return errorResult(describeErrors(result.errors));
+
+    const what =
+      mode === 'suggest'
+        ? `Proposed ${result.applied} change(s) as suggestions for a person to accept (${result.suggestionIds.length} suggestion(s)).`
+        : `Applied ${result.applied} change(s) directly.`;
+    return textResult(
+      `${what}\nrevision: ${result.revision}\nLink: ${urlFor(ctx, artifact.slug)}` +
+        (threadId ? '\nNow reply_to_comment on the thread to say what you changed.' : ''),
+    );
+  },
+};
+
+const listTemplates: McpTool = {
+  name: 'list_templates',
+  annotations: {
+    title: 'Browse doc templates',
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  description:
+    'List the doc templates (built-in and your own) with their fields, optionally by category or ' +
+    'search. Start letters, invoices, PRDs and similar from a template rather than from scratch.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      category: { type: 'string' },
+      query: { type: 'string', description: 'Words to look for in the title or description.' },
+    },
+  },
+  run(args, ctx) {
+    const category = optionalArgString(args, 'category');
+    const query = optionalArgString(args, 'query')?.toLowerCase();
+    const list = templatesOf(ctx)
+      .list(ctx.user.id)
+      .filter((template) => !category || template.category === category)
+      .filter((template) => !query || `${template.title} ${template.description}`.toLowerCase().includes(query));
+    if (list.length === 0) return textResult('No templates match. Leave out category and query to see them all.');
+    return textResult(
+      list
+        .map(
+          (template) =>
+            `${template.id} — ${template.title} (${template.category}${template.source === 'personal' ? ', yours' : ''})\n` +
+            `  ${template.description}` +
+            (template.fields.length ? `\n  fields: ${template.fields.map((field) => field.key).join(', ')}` : ''),
+        )
+        .join('\n'),
+    );
+  },
+};
+
+const createFromTemplate: McpTool = {
+  name: 'create_from_template',
+  annotations: {
+    title: 'Create a doc from a template',
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: false,
+  },
+  description:
+    "Create a new doc from a template, filling its fields (see list_templates for each template's " +
+    'fields). Fields you leave out stay as marked gaps for a person to fill. Returns its link and id.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      template_id: { type: 'string' },
+      fields: { type: 'object', additionalProperties: { type: 'string' } },
+      folder_id: { type: 'string', description: 'One of your folders, from list_folders.' },
+    },
+    required: ['template_id'],
+  },
+  run(args, ctx) {
+    return createDoc.run({ template_id: args.template_id, fields: args.fields, folder_id: args.folder_id }, ctx);
+  },
+};
+
+const listFolders: McpTool = {
+  name: 'list_folders',
+  annotations: {
+    title: 'List your folders',
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  description: 'List your folders, nested, with their ids and how many artifacts each holds. Folders are private to you.',
+  inputSchema: { type: 'object', properties: {} },
+  run(_args, ctx) {
+    const { folders, items } = app(ctx).folders.list(ctx.user.id);
+    if (folders.length === 0) return textResult('You have no folders yet. Make them in the sidebar.');
+    const counts = new Map<string, number>();
+    for (const item of items) counts.set(item.folderId, (counts.get(item.folderId) ?? 0) + 1);
+    const lines: string[] = [];
+    const walk = (parentId: string | null, depth: number) => {
+      for (const folder of folders.filter((f) => f.parentId === parentId).sort((a, b) => a.position - b.position)) {
+        lines.push(`${'  '.repeat(depth)}${folder.name} — folder_id: ${folder.id} (${counts.get(folder.id) ?? 0} items)`);
+        walk(folder.id, depth + 1);
+      }
+    };
+    walk(null, 0);
+    return textResult(lines.join('\n'));
+  },
+};
+
+const fileArtifact: McpTool = {
+  name: 'file_artifact',
+  annotations: {
+    title: 'File an artifact in a folder',
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  description:
+    'Put an artifact you can open into one of your folders, or take it out with folder_id null. ' +
+    'Folders are your own way of keeping things; filing changes nobody\'s access.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      artifact_id: { type: 'string', description: 'The artifact id, or its link.' },
+      folder_id: { type: ['string', 'null'], description: 'A folder from list_folders, or null to unfile.' },
+    },
+    required: ['artifact_id', 'folder_id'],
+  },
+  run(args, ctx) {
+    const artifact = resolveArtifact(ctx, requireArgString(args, 'artifact_id'));
+    if (!canAccess(ctx.user, ctx.sharing.accessFactsFor(artifact), 'view')) {
+      throw new ApiError('not_found', 'No artifact you can open has that id or link.');
+    }
+    const folderId = args.folder_id;
+    if (folderId !== null && typeof folderId !== 'string') {
+      throw new ApiError('validation_failed', 'folder_id must be a folder id from list_folders, or null.');
+    }
+    app(ctx).folders.file(ctx.user.id, artifact.id, folderId);
+    return textResult(folderId === null ? `Took "${artifact.title}" out of its folder.` : `Filed "${artifact.title}".`);
+  },
+};
+
+export const DOC_TOOLS: readonly McpTool[] = [
+  docGuide,
+  createDoc,
+  readDoc,
+  editDoc,
+  listTemplates,
+  createFromTemplate,
+  listFolders,
+  fileArtifact,
+];
+
+// ---------------------------------------------------------------------------
+// Comments on docs, for the comment tools
+// ---------------------------------------------------------------------------
+
+/**
+ * For the comment tools: a thread on a doc this person can reach, by their own
+ * access rather than by connection. Null when the thread is not on a doc, so
+ * the caller falls back to the connection rule for HTML and Markdown.
+ */
+export function docForThread(
+  ctx: McpToolContext,
+  threadId: string,
+  action: 'view' | 'comment',
+): ArtifactDetail | null {
+  const artifactId = ctx.comments.artifactIdFor(threadId);
+  const artifact = ctx.artifacts.get(artifactId);
+  if (artifact.type !== 'doc') return null;
+  if (!canAccess(ctx.user, ctx.sharing.accessFactsFor(artifact), action)) {
+    throw new ApiError('not_found', 'No comment thread you can reach has that id.');
+  }
+  return artifact;
+}
+
+/** Same, by artifact reference, for list_comments. Null when it is not a doc. */
+export function docForComments(ctx: McpToolContext, reference: string): ArtifactDetail | null {
+  const artifact = resolveArtifact(ctx, reference);
+  if (artifact.type !== 'doc') return null;
+  if (!canAccess(ctx.user, ctx.sharing.accessFactsFor(artifact), 'view')) {
+    throw new ApiError('not_found', 'No doc you can open has that id or link.');
+  }
+  return artifact;
+}
+
+/** Threads anywhere that people asked this person's agent to handle, oldest first. */
+export function threadsWaitingForAgent(ctx: McpToolContext): { artifact: ArtifactDetail; threadIds: string[] }[] {
+  const rows = app(ctx)
+    .database.db.select({ id: commentThreads.id, artifactId: commentThreads.artifactId })
+    .from(commentThreads)
+    .where(and(eq(commentThreads.aiState, 'waiting_agent'), eq(commentThreads.aiForUserId, ctx.user.id)))
+    .orderBy(asc(commentThreads.createdAt))
+    .all();
+  const byArtifact = new Map<string, string[]>();
+  for (const row of rows) byArtifact.set(row.artifactId, [...(byArtifact.get(row.artifactId) ?? []), row.id]);
+  const out: { artifact: ArtifactDetail; threadIds: string[] }[] = [];
+  for (const [artifactId, threadIds] of byArtifact) {
+    const artifact = ctx.artifacts.get(artifactId);
+    // Access can have been taken away since the request was made.
+    if (canAccess(ctx.user, ctx.sharing.accessFactsFor(artifact), 'view')) out.push({ artifact, threadIds });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/** Built-in templates need no AI; one service per app when the context does not carry one. */
+const fallbackTemplates = new WeakMap<AppContext, TemplateService>();
+
+function templatesOf(ctx: McpToolContext): TemplateService {
+  const context = app(ctx);
+  const own = (context as AppContext & { templates?: TemplateService }).templates;
+  if (own) return own;
+  let service = fallbackTemplates.get(context);
+  if (!service) {
+    service = new TemplateService({ db: context.database.db, artifacts: context.artifacts });
+    fallbackTemplates.set(context, service);
+  }
+  return service;
+}
+
+function readFields(args: Record<string, unknown>): Record<string, string> {
+  const raw = args.fields;
+  if (raw === undefined || raw === null) return {};
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new ApiError('validation_failed', 'fields must be an object of text values, by field key.');
+  }
+  const fields: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof value !== 'string') throw new ApiError('validation_failed', `Field "${key}" must be text.`);
+    fields[key] = value;
+  }
+  return fields;
+}
+
+function describeErrors(errors: OpError[]): string {
+  return (
+    'Nothing was changed: the batch lands whole or not at all.\n' +
+    errors
+      .map((error) => {
+        const where = error.index >= 0 ? `op ${error.index}` : 'batch';
+        return `- ${where}${error.blockId ? ` (block ${error.blockId})` : ''}: ${error.rule}: ${error.message}`;
+      })
+      .join('\n')
+  );
+}
+
+function textOf(node: JSONContent): string {
+  if (node.type === 'text') return node.text ?? '';
+  return (node.content ?? []).map(textOf).join('');
+}
+
+/** [start, end) of a heading's section: the heading and everything until a heading at its level or above. */
+function sectionRange(blocks: JSONContent[], heading: string): [number, number] | null {
+  const wanted = heading.trim().toLowerCase().replace(/^#+\s*/, '');
+  const start = blocks.findIndex((block) => block.type === 'heading' && textOf(block).trim().toLowerCase() === wanted);
+  if (start < 0) return null;
+  const level = Number(blocks[start]!.attrs?.level ?? 1);
+  let end = start + 1;
+  while (end < blocks.length) {
+    const block = blocks[end]!;
+    if (block.type === 'heading' && Number(block.attrs?.level ?? 1) <= level) break;
+    end += 1;
+  }
+  return [start, end];
+}

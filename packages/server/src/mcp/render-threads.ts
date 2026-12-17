@@ -23,6 +23,7 @@
  * Kept pure so it can be read in a test without a database or a server.
  */
 
+import { contentFormatOf, isArtifactType } from '@open-artifact/shared';
 import type { ThreadView } from '../comments/service.js';
 import { sourceExcerpt } from '../comments/html-source.js';
 
@@ -89,8 +90,12 @@ export function renderThreads(
 
     lines.push(...sourceLines(thread, document));
 
+    if (thread.ai?.state === 'waiting_agent') {
+      lines.push(`  waiting for: ${thread.ai.waitingFor ?? 'a person'}'s agent — answer with reply_to_comment`);
+    }
+
     for (const comment of thread.comments) {
-      lines.push(`  - [${comment.author?.email ?? 'a deleted user'}] ${comment.body}`);
+      lines.push(`  - [${authorOf(comment)}] ${comment.body}`);
     }
 
     return lines.join('\n');
@@ -133,6 +138,11 @@ function describeAnchor(thread: ThreadView): string {
     return `"${excerpt(thread.anchor.snippet, SNIPPET_CAP)}" (in ${where})`;
   }
 
+  if (thread.anchor.kind === 'block') {
+    // The id is the one read_doc prints as <!-- b:id -->, so an agent can edit that block.
+    return `"${excerpt(thread.anchor.snippet, SNIPPET_CAP)}" (in block ${safeId(thread.anchor.blockId)})`;
+  }
+
   return 'the whole document';
 }
 
@@ -146,7 +156,7 @@ function sourceLines(
   thread: ThreadView,
   document?: { type: string; content: string; version: number },
 ): string[] {
-  if (thread.anchor.kind !== 'element' || !document || document.type === 'markdown') return [];
+  if (thread.anchor.kind !== 'element' || !document || isMarkdownText(document.type)) return [];
 
   if (thread.anchorLost) {
     return ['  source: that element is no longer in the page, so there is nothing to quote.'];
@@ -178,4 +188,17 @@ function sourceLines(
  */
 function safeId(id: string): string {
   return id.replace(/["\r\n]/g, '').slice(0, 100);
+}
+
+/** A doc's text is its Markdown snapshot, so it has no element source to quote. */
+function isMarkdownText(type: string): boolean {
+  return isArtifactType(type) && contentFormatOf(type) === 'markdown';
+}
+
+/** Who wrote a comment, as the agent should read it: people by email, AI and agents labelled. */
+function authorOf(comment: ThreadView['comments'][number]): string {
+  if (comment.authorKind === 'ai') return comment.authorLabel ? `AI (${comment.authorLabel})` : 'AI';
+  const person = comment.author?.email ?? 'a deleted user';
+  if (comment.authorKind === 'agent') return `${comment.authorLabel ?? 'agent'} for ${person}`;
+  return person;
 }

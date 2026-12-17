@@ -19,6 +19,10 @@ export default defineConfig({
       '/api': API,
       '/auth': API,
       '/healthz': API,
+      // The page a doc's embeds are framed through.
+      '/embed': API,
+      // Live editing of docs: a websocket, so it needs proxying as one.
+      '/realtime': { target: API, ws: true },
 
       /*
        * Only the artifact's own bytes go to the server. The page at /a/:slug is a

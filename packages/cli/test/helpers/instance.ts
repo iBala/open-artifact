@@ -7,13 +7,14 @@
  */
 
 import { serve } from '@hono/node-server';
+import type { Server as HttpServer } from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { loadConfig } from '@open-artifact/server/config';
 import { openDatabase } from '@open-artifact/server/db';
-import { createApp } from '@open-artifact/server/http/app';
+import { createApp, realtimeOf } from '@open-artifact/server/http/app';
 import { silentLogger } from '@open-artifact/server/logging';
 import { createMemoryMailer, type MemoryMailer } from '@open-artifact/server/mail';
 
@@ -69,6 +70,7 @@ export async function startInstance(
       resolve(started),
     );
   });
+  realtimeOf(app).attach(server as HttpServer);
 
   return {
     baseUrl,

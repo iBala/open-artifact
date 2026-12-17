@@ -9,7 +9,16 @@
  * - Booleans are INTEGER 0/1, which is what SQLite actually stores.
  */
 
-import { sqliteTable, text, integer, index, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import {
+  sqliteTable,
+  text,
+  integer,
+  blob,
+  index,
+  uniqueIndex,
+  primaryKey,
+  type AnySQLiteColumn,
+} from 'drizzle-orm/sqlite-core';
 
 /**
  * People. Email is the identity key: signing in by email link and by Google with
@@ -257,6 +266,13 @@ export const signInCodes = sqliteTable(
     attempts: integer('attempts').notNull().default(0),
     /** Where to send the person after signing in, so a shared link survives login. */
     redirectTo: text('redirect_to'),
+    /**
+     * What the code may be spent on: 'sign_in', or 'reader:<artifact id>' for a
+     * reader proving their address to one link that requires verification. A
+     * code is only ever accepted for its own purpose, so a code sent to read a
+     * doc can never sign anybody in, and asking for one never cancels the other.
+     */
+    purpose: text('purpose').notNull().default('sign_in'),
     createdAt: text('created_at').notNull(),
     expiresAt: text('expires_at').notNull(),
     usedAt: text('used_at'),
@@ -290,7 +306,11 @@ export const artifacts = sqliteTable(
     connectionId: text('connection_id').references(() => mcpConnections.id, {
       onDelete: 'set null',
     }),
-    /** 'markdown' or 'html'. */
+    /**
+     * 'markdown', 'html' or 'doc'. A doc's live state is its Y.Doc in
+     * artifact_ydoc; `content` then holds a Markdown snapshot derived from it, so
+     * titles, previews, quota, the CLI and MCP reads keep working unchanged.
+     */
     type: text('type').notNull(),
     title: text('title').notNull(),
     /**
@@ -323,8 +343,30 @@ export const artifacts = sqliteTable(
     expiresAt: text('expires_at'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
+
+    // --- Docs (migration 0014) ---------------------------------------------
+    /**
+     * 1 when a public link must verify the reader's email (a one-time code)
+     * before the content is sent. For sensitive docs.
+     */
+    requireVerification: integer('require_verification').notNull().default(0),
+    /** JSON array of email domains a verified reader must belong to. Null: any. */
+    verifyDomains: text('verify_domains'),
+    /** 1 to discourage copying and downloading. A deterrent, not a control. */
+    blockCopy: integer('block_copy').notNull().default(0),
+    /** The doc this one is a sub-page of. Sub-pages inherit their parent's sharing. */
+    parentId: text('parent_id').references((): AnySQLiteColumn => artifacts.id, { onDelete: 'set null' }),
+    /** An emoji shown above the title and in the sidebar. */
+    icon: text('icon'),
+    /** JSON: { fullWidth, smallText, font: 'sans'|'serif'|'mono', locked }. */
+    pageSettings: text('page_settings'),
+    /** What agents may do to this doc: 'suggest' (default) or 'direct'. */
+    aiEditMode: text('ai_edit_mode').notNull().default('suggest'),
   },
-  (table) => [index('artifacts_updated_at_idx').on(table.updatedAt)],
+  (table) => [
+    index('artifacts_updated_at_idx').on(table.updatedAt),
+    index('artifacts_parent_idx').on(table.parentId),
+  ],
 );
 
 /**
@@ -382,6 +424,13 @@ export const artifactShares = sqliteTable(
     }),
     /** When the "shared with you" email went out. Null means it has not, so it can. */
     notifiedAt: text('notified_at'),
+    /**
+     * What this share lets them do: 'viewer' reads, 'commenter' also comments,
+     * 'editor' also edits. Sharing, deleting and the AI setting stay with the
+     * owner whatever the role. Shares made before roles existed are commenters,
+     * which is exactly what a share meant then.
+     */
+    role: text('role').notNull().default('commenter'),
   },
   (table) => [
     index('artifact_shares_artifact_idx').on(table.artifactId),
@@ -399,6 +448,13 @@ export const artifactDomainShares = sqliteTable(
       .references(() => artifacts.id, { onDelete: 'cascade' }),
     /** Always lowercased, never a public provider like gmail.com. */
     domain: text('domain').notNull(),
+    /**
+     * What this share lets them do: 'viewer' reads, 'commenter' also comments,
+     * 'editor' also edits. Sharing, deleting and the AI setting stay with the
+     * owner whatever the role. Shares made before roles existed are commenters,
+     * which is exactly what a share meant then.
+     */
+    role: text('role').notNull().default('commenter'),
     createdAt: text('created_at').notNull(),
     createdByUserId: text('created_by_user_id').references(() => users.id, {
       onDelete: 'set null',
@@ -424,6 +480,12 @@ export const artifactVersions = sqliteTable(
     title: text('title').notNull(),
     content: text('content').notNull(),
     createdAt: text('created_at').notNull(),
+    /** Why it was recorded: 'publish', 'idle', 'saved', 'restore', 'agent', 'ai'. */
+    reason: text('reason'),
+    /** Who it is credited to, when a person: a named "Save version" or a restore. */
+    createdByUserId: text('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    /** A name given with "Save version". */
+    label: text('label'),
   },
   (table) => [index('artifact_versions_artifact_idx').on(table.artifactId, table.version)],
 );
@@ -572,6 +634,22 @@ export const commentThreads = sqliteTable(
      */
     anchorLost: integer('anchor_lost').notNull().default(0),
 
+    /**
+     * For a doc: the block the comment is on, by its stable id, and the
+     * character range inside that block's text (null for the whole block).
+     * anchorKind is 'block' for these.
+     */
+    anchorBlockId: text('anchor_block_id'),
+    anchorFrom: integer('anchor_from'),
+    anchorTo: integer('anchor_to'),
+    /**
+     * Where AI is in this thread: 'none', 'asked' (server AI is answering),
+     * 'waiting_agent' (queued for a person's connected agent), 'answered'.
+     */
+    aiState: text('ai_state').notNull().default('none'),
+    /** Whose agent a 'waiting_agent' thread is queued for. */
+    aiForUserId: text('ai_for_user_id').references(() => users.id, { onDelete: 'set null' }),
+
     createdAt: text('created_at').notNull(),
     createdByUserId: text('created_by_user_id').references(() => users.id, {
       onDelete: 'set null',
@@ -604,6 +682,14 @@ export const comments = sqliteTable(
     authorId: text('author_id').references(() => users.id, { onDelete: 'set null' }),
 
     body: text('body').notNull(),
+
+    /**
+     * 'user', 'ai' (the server's model) or 'agent' (a person's connected agent,
+     * credited to that person in authorId). Drives the distinct @AI styling.
+     */
+    authorKind: text('author_kind').notNull().default('user'),
+    /** For an agent: what it calls itself, such as "Claude Code". */
+    authorLabel: text('author_label'),
 
     createdAt: text('created_at').notNull(),
     /** Set when the author changes it. The UI marks an edited comment as edited. */
@@ -714,6 +800,102 @@ export const notifications = sqliteTable(
   ],
 );
 
+/**
+ * A person's own folder. Folders are private filing, like stars: they never
+ * grant or reveal anything, and nobody else sees them. Nested through parentId.
+ * Deleting a folder takes its subfolders with it but never an artifact; the
+ * artifacts in it simply become unfiled.
+ */
+export const folders = sqliteTable(
+  'folders',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    parentId: text('parent_id').references((): AnySQLiteColumn => folders.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    /** One of a fixed set of glyph names, or null for the plain folder. */
+    icon: text('icon'),
+    /** A colour key from a fixed palette, or null. */
+    color: text('color'),
+    /** Sort order among siblings. Gaps are fine; reordering rewrites a sibling set. */
+    position: integer('position').notNull().default(0),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [index('folders_user_idx').on(table.userId, table.parentId)],
+);
+
+/**
+ * Which folder a person filed an artifact in. One folder per person per
+ * artifact, so the unique index is on (user, artifact). Filing needs only view
+ * access and grants nothing.
+ */
+export const folderItems = sqliteTable(
+  'folder_items',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    folderId: text('folder_id')
+      .notNull()
+      .references(() => folders.id, { onDelete: 'cascade' }),
+    artifactId: text('artifact_id')
+      .notNull()
+      .references(() => artifacts.id, { onDelete: 'cascade' }),
+    position: integer('position').notNull().default(0),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('folder_items_user_artifact_idx').on(table.userId, table.artifactId),
+    index('folder_items_folder_idx').on(table.folderId),
+  ],
+);
+
+/**
+ * A stored file: an image, video or attachment used by an artifact. The bytes
+ * live on disk, content-addressed by sha256, so the same file uploaded twice is
+ * stored once. A row belongs to one artifact and is served under that
+ * artifact's access rules. It counts toward the owner's storage quota.
+ */
+export const assets = sqliteTable(
+  'assets',
+  {
+    id: text('id').primaryKey(),
+    artifactId: text('artifact_id')
+      .notNull()
+      .references(() => artifacts.id, { onDelete: 'cascade' }),
+    /** Whoever uploaded it. Set null if they close their account; the artifact keeps the file. */
+    uploadedByUserId: text('uploaded_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    contentType: text('content_type').notNull(),
+    bytes: integer('bytes').notNull(),
+    sha256: text('sha256').notNull(),
+    /** The name it was uploaded with, for downloads. Never used as a path. */
+    filename: text('filename'),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    index('assets_artifact_idx').on(table.artifactId),
+    index('assets_sha256_idx').on(table.sha256),
+  ],
+);
+
+/**
+ * The live collaborative state of a doc: a compacted Yjs update. This is the
+ * doc's source of truth; artifacts.content is derived from it.
+ */
+export const artifactYdocs = sqliteTable('artifact_ydoc', {
+  artifactId: text('artifact_id')
+    .primaryKey()
+    .references(() => artifacts.id, { onDelete: 'cascade' }),
+  state: blob('state', { mode: 'buffer' }).notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
 export type UserRow = typeof users.$inferSelect;
 export type NotificationRow = typeof notifications.$inferSelect;
 export type CommentMentionRow = typeof commentMentions.$inferSelect;
@@ -733,3 +915,136 @@ export type OAuthRefreshTokenRow = typeof oauthRefreshTokens.$inferSelect;
 export type SignInCodeRow = typeof signInCodes.$inferSelect;
 export type ArtifactRow = typeof artifacts.$inferSelect;
 export type ArtifactVersionRow = typeof artifactVersions.$inferSelect;
+export type FolderRow = typeof folders.$inferSelect;
+export type FolderItemRow = typeof folderItems.$inferSelect;
+export type AssetRow = typeof assets.$inferSelect;
+export type ArtifactYdocRow = typeof artifactYdocs.$inferSelect;
+
+// ---------------------------------------------------------------------------
+// Docs, part two (migration 0014)
+// ---------------------------------------------------------------------------
+
+/** An emoji reaction on a comment, one per person per emoji. */
+export const commentReactions = sqliteTable(
+  'comment_reactions',
+  {
+    id: text('id').primaryKey(),
+    commentId: text('comment_id')
+      .notNull()
+      .references(() => comments.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    emoji: text('emoji').notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [uniqueIndex('comment_reactions_unique').on(table.commentId, table.userId, table.emoji)],
+);
+
+/**
+ * Templates a person saved from their own docs. Built-in templates ship as
+ * files with the server and are never rows here.
+ */
+export const templates = sqliteTable(
+  'templates',
+  {
+    id: text('id').primaryKey(),
+    ownerId: text('owner_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    category: text('category').notNull(),
+    title: text('title').notNull(),
+    description: text('description'),
+    /** Extended Markdown, with {{field}} placeholders. */
+    body: text('body').notNull(),
+    /** JSON array of { key, label, hint? }. */
+    fields: text('fields').notNull().default('[]'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [index('templates_owner_idx').on(table.ownerId)],
+);
+
+/** Which docs link to which, kept from each doc's content. Feeds backlinks. */
+export const docLinks = sqliteTable(
+  'doc_links',
+  {
+    sourceId: text('source_id')
+      .notNull()
+      .references(() => artifacts.id, { onDelete: 'cascade' }),
+    targetId: text('target_id')
+      .notNull()
+      .references(() => artifacts.id, { onDelete: 'cascade' }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.sourceId, table.targetId] }),
+    index('doc_links_target_idx').on(table.targetId),
+  ],
+);
+
+/** Readers who proved their email to open a link that requires it. */
+export const verifiedReads = sqliteTable(
+  'verified_reads',
+  {
+    id: text('id').primaryKey(),
+    artifactId: text('artifact_id')
+      .notNull()
+      .references(() => artifacts.id, { onDelete: 'cascade' }),
+    email: text('email').notNull(),
+    verifiedAt: text('verified_at').notNull(),
+    lastOpenedAt: text('last_opened_at').notNull(),
+    openCount: integer('open_count').notNull().default(1),
+  },
+  (table) => [uniqueIndex('verified_reads_unique').on(table.artifactId, table.email)],
+);
+
+/**
+ * A verified reader's pass for one artifact: a cookie, stored hashed, so they
+ * are not asked for a code on every visit.
+ */
+export const readerPasses = sqliteTable(
+  'reader_passes',
+  {
+    tokenHash: text('token_hash').primaryKey(),
+    artifactId: text('artifact_id')
+      .notNull()
+      .references(() => artifacts.id, { onDelete: 'cascade' }),
+    email: text('email').notNull(),
+    createdAt: text('created_at').notNull(),
+    expiresAt: text('expires_at').notNull(),
+  },
+  (table) => [index('reader_passes_artifact_idx').on(table.artifactId)],
+);
+
+/** Instance-wide settings an admin changes at runtime, such as the AI key. */
+export const instanceSettings = sqliteTable('instance_settings', {
+  key: text('key').primaryKey(),
+  /** JSON. Secrets are stored encrypted with the session secret. */
+  value: text('value').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+/** One row per server AI call, for limits and for showing people their use. */
+export const aiUsage = sqliteTable(
+  'ai_usage',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').references(() => users.id, { onDelete: 'set null' }),
+    artifactId: text('artifact_id').references(() => artifacts.id, { onDelete: 'set null' }),
+    /** 'ask', 'comment', 'template_fill', 'draft'. */
+    feature: text('feature').notNull(),
+    model: text('model').notNull(),
+    inputTokens: integer('input_tokens').notNull().default(0),
+    outputTokens: integer('output_tokens').notNull().default(0),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [index('ai_usage_user_idx').on(table.userId, table.createdAt)],
+);
+
+export type CommentReactionRow = typeof commentReactions.$inferSelect;
+export type TemplateRow = typeof templates.$inferSelect;
+export type DocLinkRow = typeof docLinks.$inferSelect;
+export type VerifiedReadRow = typeof verifiedReads.$inferSelect;
+export type ReaderPassRow = typeof readerPasses.$inferSelect;
+export type InstanceSettingRow = typeof instanceSettings.$inferSelect;
+export type AiUsageRow = typeof aiUsage.$inferSelect;
