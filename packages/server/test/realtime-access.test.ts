@@ -5,7 +5,7 @@
  * And a doc's owner out of storage cannot have it grown from a socket.
  */
 
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import type { Server as HttpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { serve } from '@hono/node-server';
@@ -14,8 +14,8 @@ import * as Y from 'yjs';
 import { eq } from 'drizzle-orm';
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider';
 import { applyMarkdownToYDoc, docToMarkdown, yDocToDoc } from '@open-artifact/doc';
-import { realtimeOf } from '../src/http/app.js';
-import { artifacts } from '../src/db/schema.js';
+import { contextOf, realtimeOf } from '../src/http/app.js';
+import { artifacts, artifactYdocs } from '../src/db/schema.js';
 import { createTestServer, signIn, jsonBody, type TestServer, type SignedInUser } from './helpers/server.js';
 
 let server: TestServer;
@@ -185,6 +185,29 @@ describe('an open connection loses what its person loses', () => {
 
     await owner.as(`/api/artifacts/${parent.id}?confirm=true`, { method: 'DELETE' });
     await until(() => tab.closes() > 0);
+  });
+
+  it('stores nothing, and throws nothing, for a doc deleted with unsaved edits open', async () => {
+    await start();
+    const owner = await signIn(server, 'owner@example.com');
+    const doc = await owner.publish({ type: 'doc', content: '# Plan\n\nShip it.' });
+    const tab = connect(owner, doc.id);
+    await tab.synced;
+    applyMarkdownToYDoc(tab.document, '# Plan\n\nShip it today.');
+    await until(() => docToMarkdown(realtimeOf(server.app).readDoc(doc.id)).includes('today'));
+
+    // Hocuspocus catches a failed store, logs it, and keeps the doc in memory.
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await owner.as(`/api/artifacts/${doc.id}?confirm=true`, { method: 'DELETE' });
+      await until(() => tab.closes() > 0);
+      await realtimeOf(server.app).close();
+      expect(logged.mock.calls.flat().map(String).join('\n')).not.toMatch(/FOREIGN KEY|storeDocumentHooks/);
+    } finally {
+      logged.mockRestore();
+    }
+    const rows = contextOf(server.app).database.db.select().from(artifactYdocs).where(eq(artifactYdocs.artifactId, doc.id)).all();
+    expect(rows).toEqual([]);
   });
 });
 

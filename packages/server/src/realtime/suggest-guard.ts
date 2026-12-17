@@ -46,14 +46,18 @@ export function checkSuggestOnlyUpdate(document: Y.Doc, update: Uint8Array, pers
   const trial = new Y.Doc();
   Y.applyUpdate(trial, Y.encodeStateAsUpdate(document));
   let touchedElsewhere = false;
-  trial.on('afterTransaction', (transaction: Y.Transaction) => {
-    for (const type of transaction.changed.keys()) {
-      if (rootNameOf(trial, type) !== DOC_FRAGMENT) touchedElsewhere = true;
-    }
-  });
-  Y.applyUpdate(trial, update);
-  const after = yDocToDoc(trial);
-  trial.destroy();
+  let after: JSONContent;
+  try {
+    trial.on('afterTransaction', (transaction: Y.Transaction) => {
+      for (const type of transaction.changed.keys()) {
+        if (rootNameOf(trial, type) !== DOC_FRAGMENT) touchedElsewhere = true;
+      }
+    });
+    Y.applyUpdate(trial, update);
+    after = yDocToDoc(trial);
+  } finally {
+    trial.destroy();
+  }
 
   if (touchedElsewhere) return 'You can suggest changes to this doc, not make them. Turn on Suggesting.';
 
@@ -78,7 +82,9 @@ export function checkSuggestOnlyUpdate(document: Y.Doc, update: Uint8Array, pers
     }
     if (previous.authorId === person.id) {
       // Their own: the text may change as they type, the author may not.
-      if (mark.mixed || mark.authorId !== person.id || mark.authorKind !== 'user') return 'A suggestion must be in your own name.';
+      if (mark.mixed || mark.authorId !== person.id || mark.authorKind !== 'user' || mark.authorName !== person.name) {
+        return 'A suggestion must be in your own name.';
+      }
       continue;
     }
     if (mark.attrs !== previous.attrs || mark.text !== previous.text) {
@@ -103,21 +109,34 @@ function rootNameOf(document: Y.Doc, type: Y.AbstractType<any>): string | null {
   return null;
 }
 
-/** Every top-level block that had a usable, unique id still has the same one. */
+/**
+ * Every block, at any depth, that had a usable, unique id still has the same
+ * one. The two trees have the same shape (checked before this), so their nodes
+ * line up in document order.
+ */
 function keepsBlockIds(before: JSONContent, after: JSONContent): boolean {
-  const was = before.content ?? [];
-  const now = after.content ?? [];
+  const was = nodesInOrder(before);
+  const now = nodesInOrder(after);
   if (was.length !== now.length) return false;
   const counts = new Map<string, number>();
-  for (const block of was) {
-    const id = block.attrs?.blockId;
+  for (const node of was) {
+    const id = node.attrs?.blockId;
     if (typeof id === 'string') counts.set(id, (counts.get(id) ?? 0) + 1);
   }
-  return was.every((block, index) => {
-    const id = block.attrs?.blockId;
+  return was.every((node, index) => {
+    const id = node.attrs?.blockId;
     const settled = typeof id === 'string' && BLOCK_ID_PATTERN.test(id) && counts.get(id) === 1;
     return !settled || now[index]?.attrs?.blockId === id;
   });
+}
+
+function nodesInOrder(node: JSONContent, into: JSONContent[] = []): JSONContent[] {
+  for (const child of node.content ?? []) {
+    if (child.type === 'text') continue;
+    into.push(child);
+    nodesInOrder(child, into);
+  }
+  return into;
 }
 
 function stripIds(node: JSONContent): JSONContent {

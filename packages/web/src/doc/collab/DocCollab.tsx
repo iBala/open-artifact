@@ -64,12 +64,22 @@ export interface DocCollabOptions {
  * else follows the options as they change.
  */
 export function useDocAddons(options: DocCollabOptions): DocAddons {
-  const [mode, setMode] = useState<DocMode>(options.canEdit ? 'editing' : 'reading');
+  const [chosen, setMode] = useState<DocMode>(options.canEdit ? 'editing' : 'reading');
   const extensions = useMemo(() => [SuggestMode, CommentAnchors], []);
   const latest = useRef(options);
   latest.current = options;
 
   const canSuggest = options.canEdit || options.canComment;
+  // What the person may do can shrink while the doc is open (their role
+  // changed). The mode follows down at once rather than waiting for a click.
+  const mode: DocMode =
+    chosen === 'editing' && !options.canEdit
+      ? canSuggest
+        ? 'suggesting'
+        : 'reading'
+      : chosen === 'suggesting' && !canSuggest
+        ? 'reading'
+        : chosen;
   const ai = useAiStatus();
 
   return {

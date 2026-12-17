@@ -11,7 +11,7 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { endpoints, type PageInfo, type PageRef, type PageSettings } from '../api';
 import { Link } from '../router';
 import { EmojiPicker } from './EmojiPicker';
-import { flash } from './views';
+import { flash } from './flash';
 import { safeDecode } from './safe-urls';
 
 // ---------------------------------------------------------------------------

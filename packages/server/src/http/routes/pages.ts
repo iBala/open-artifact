@@ -30,7 +30,7 @@ export function registerPageRoutes(app: Hono<AppEnv>, context: AppContext): void
     if (artifact.type !== 'doc') throw new ApiError('unsupported_type', 'Only a doc has page settings.');
     const body = await readJsonObject(c.req.raw, BODY_CAP);
     const wasLocked = pages.isLocked(artifact.id);
-    const info = pages.update(artifact.id, body);
+    const info = pages.update(artifact.id, body, currentUser(c));
     // Locking or unlocking changes who may write, so open editors reconnect under it.
     if (info.settings.locked !== wasLocked) context.realtime.reauthorize(artifact.id);
     return c.json(info);

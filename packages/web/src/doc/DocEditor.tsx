@@ -195,7 +195,9 @@ function LiveEditor({
         },
         handleKeyDown: (view, event) => {
           const mod = event.metaKey || event.ctrlKey;
-          if (!mod || !view.editable) return false;
+          // Links, highlights and new blocks are Editing only: Suggesting
+          // proposes words, and these shortcuts would change the doc directly.
+          if (!mod || !view.editable || !formattingRef.current) return false;
           const key = event.key.toLowerCase();
           if (key === 'k' && !event.shiftKey && !view.state.selection.empty) {
             setLinkRequest((n) => n + 1);

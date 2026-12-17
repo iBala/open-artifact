@@ -333,6 +333,8 @@ const shareArtifact: McpTool = {
     const deadline = expiry
       ? ctx.sharing.shortenTo(artifact.id, expiry)
       : ctx.artifacts.get(artifact.id).expiresAt;
+    // Open editors pick up the new link deadline now, not at the next sweep.
+    ctx.app?.realtime.reauthorize(artifact.id);
 
     // Only a genuinely new share sends mail, the same as the web route: re-sharing
     // with someone already on the list must not email them again.

@@ -188,11 +188,21 @@ function SignedOut({ path, redirectTo }: { path: string; redirectTo: string | nu
 
   useEffect(() => {
     if (slug === null) return;
+    // A different link starts from nothing: what the last one said about
+    // itself (expired, protected, its content) is not true of this one.
+    let current = true;
+    setArtifact(null);
+    setExpired(null);
+    setGate(null);
+    setChecked(false);
 
     endpoints
       .artifactBySlug(slug)
-      .then(setArtifact)
+      .then((found) => {
+        if (current) setArtifact(found);
+      })
       .catch((error: unknown) => {
+        if (!current) return;
         // A public link that has run out. Sending them to the sign-in wall
         // instead would be telling them to get an account to fix something an
         // account cannot fix.
@@ -202,7 +212,12 @@ function SignedOut({ path, redirectTo }: { path: string; redirectTo: string | nu
           setGate(error.readerGate);
         }
       })
-      .finally(() => setChecked(true));
+      .finally(() => {
+        if (current) setChecked(true);
+      });
+    return () => {
+      current = false;
+    };
   }, [slug, attempt]);
 
   // Same reasoning as the shell above: nothing is drawn until we know, because a

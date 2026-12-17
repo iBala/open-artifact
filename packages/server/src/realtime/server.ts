@@ -40,7 +40,7 @@ import {
 } from '@open-artifact/doc';
 import { checkSuggestOnlyUpdate } from './suggest-guard.js';
 import type { Db } from '../db/index.js';
-import { artifactYdocs, type UserRow } from '../db/schema.js';
+import { artifactYdocs, artifacts as artifactRows, type UserRow } from '../db/schema.js';
 import type { ArtifactService } from '../artifacts/service.js';
 import type { SharingService } from '../artifacts/sharing.js';
 import type { AuthService } from '../auth/service.js';
@@ -255,6 +255,15 @@ export function createRealtime(options: {
   }
 
   function store(artifactId: string, document: Y.Doc): void {
+    // Deleted while open: closing its connections stores it one last time, and
+    // there is no longer a row for the state to belong to.
+    if (!db.select({ id: artifactRows.id }).from(artifactRows).where(eq(artifactRows.id, artifactId)).get()) {
+      clearTimeout(idleTimers.get(artifactId));
+      idleTimers.delete(artifactId);
+      docSizes.delete(artifactId);
+      overQuota.delete(artifactId);
+      return;
+    }
     // Whatever a client sent, only safe links and images are kept. A client
     // could write any attribute straight into the Yjs state, bypassing the
     // editor that would normally refuse it.

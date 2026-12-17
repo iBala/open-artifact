@@ -8,6 +8,7 @@
  * reads and writes the same document. These only draw them in the browser.
  */
 
+import { flash } from './flash';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   NodeViewContent,
@@ -166,13 +167,6 @@ export function scrollToPos(editor: NodeViewProps['editor'], pos: number) {
   }
 }
 
-export function flash(element: HTMLElement) {
-  element.classList.remove('oa-flash');
-  // Restart the animation on a second click.
-  void element.offsetWidth;
-  element.classList.add('oa-flash');
-  window.setTimeout(() => element.classList.remove('oa-flash'), 1600);
-}
 
 // ---------------------------------------------------------------------------
 // Embeds and bookmarks

@@ -7,8 +7,13 @@
  * entries adding up to too much, is refused before the Word reader sees it.
  * Archives that need ZIP64 are refused too: no Word file this instance accepts
  * is large enough to need it.
+ *
+ * The sizes in the directory are the archive's own claim, so each entry is
+ * also unpacked here under a hard cap: an archive that lies about its sizes is
+ * caught by what actually comes out, not by what it says will.
  */
 
+import { inflateRawSync } from 'node:zlib';
 import { ApiError } from '../errors.js';
 
 export const DOCX_MAX_ENTRIES = 5_000;
@@ -16,6 +21,9 @@ export const DOCX_MAX_UNPACKED_BYTES = 200 * 1024 * 1024;
 
 const EOCD = 0x06054b50;
 const CENTRAL = 0x02014b50;
+const LOCAL = 0x04034b50;
+const STORED = 0;
+const DEFLATED = 8;
 
 export function checkDocxArchive(
   bytes: Uint8Array,
@@ -43,12 +51,37 @@ export function checkDocxArchive(
   if (directoryOffset + directorySize > end) throw damaged();
 
   let at = directoryOffset;
+  let claimed = 0;
   let unpacked = 0;
   for (let i = 0; i < entries; i += 1) {
     if (at + 46 > end || view.getUint32(at, true) !== CENTRAL) throw damaged();
+    const method = view.getUint16(at + 10, true);
+    const packedSize = view.getUint32(at + 20, true);
     const size = view.getUint32(at + 24, true);
-    if (size === 0xffffffff) throw tooLarge();
-    unpacked += size;
+    const localOffset = view.getUint32(at + 42, true);
+    if (size === 0xffffffff || packedSize === 0xffffffff) throw tooLarge();
+    claimed += size;
+    if (claimed > limits.maxUnpackedBytes) throw tooLarge();
+
+    // What the entry really unpacks to, never more than what is left.
+    if (localOffset + 30 > bytes.length || view.getUint32(localOffset, true) !== LOCAL) throw damaged();
+    const dataStart = localOffset + 30 + view.getUint16(localOffset + 26, true) + view.getUint16(localOffset + 28, true);
+    if (dataStart + packedSize > bytes.length) throw damaged();
+    const remaining = limits.maxUnpackedBytes - unpacked;
+    if (method === STORED) {
+      unpacked += packedSize;
+    } else if (method === DEFLATED) {
+      try {
+        unpacked += inflateRawSync(bytes.subarray(dataStart, dataStart + packedSize), {
+          maxOutputLength: Math.max(1, remaining + 1),
+        }).byteLength;
+      } catch (error) {
+        if (error instanceof RangeError || (error as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE') throw tooLarge();
+        throw damaged();
+      }
+    } else {
+      throw damaged();
+    }
     if (unpacked > limits.maxUnpackedBytes) throw tooLarge();
     at += 46 + view.getUint16(at + 28, true) + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
   }

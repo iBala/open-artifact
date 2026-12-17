@@ -302,6 +302,21 @@ describe('Word files that unpack too large', () => {
     expect(() => checkDocxArchive(bytes)).toThrow(/unpacks to more/);
   });
 
+  it('refuses one that claims to be tiny but really unpacks to more than the limit', async () => {
+    const bytes = new Uint8Array(await wordFixture());
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    // Every directory entry now claims to unpack to one byte.
+    let end = bytes.length - 22;
+    while (view.getUint32(end, true) !== 0x06054b50) end -= 1;
+    let at = view.getUint32(end + 16, true);
+    for (let i = 0; i < view.getUint16(end + 10, true); i += 1) {
+      view.setUint32(at + 24, 1, true);
+      at += 46 + view.getUint16(at + 28, true) + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+    }
+    const limits = { maxEntries: 5000, maxUnpackedBytes: 2048 };
+    expect(() => checkDocxArchive(bytes, limits)).toThrow(/unpacks to more/);
+  });
+
   it('refuses one with too many entries, and one that is not a ZIP at all', async () => {
     const bytes = await wordFixture();
     expect(() => checkDocxArchive(bytes, { maxEntries: 2, maxUnpackedBytes: 1e9 })).toThrow(/unpacks to more/);

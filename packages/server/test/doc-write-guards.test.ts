@@ -109,6 +109,11 @@ describe('a locked page', () => {
     expect((await owner.as(`/api/artifacts/${doc.id}/ops`, jsonBody({ ops: [op], mode: 'direct' }))).status).toBe(403);
     expect((await owner.as(`/api/artifacts/${doc.id}/suggestions`, jsonBody({ ops: [op] }))).status).toBe(403);
     expect((await owner.as(`/api/artifacts/${doc.id}/versions/1/restore`, jsonBody({}))).status).toBe(403);
+    const replaced = await owner.as(`/api/artifacts/${doc.id}`, {
+      ...jsonBody({ content: '# Plan\n\nship soon', baseVersion: doc.version }),
+      method: 'PUT',
+    });
+    expect(replaced.status).toBe(403);
 
     const token = await connectAgent();
     const edited = await mcp(token, 'edit_doc', { doc: doc.id, ops: [op] });
@@ -269,6 +274,13 @@ describe('page tree and search', () => {
     const info = ctx().pages.update(child.id, { icon: '🚀' }, me);
     expect(info.parent?.id).toBe(doc.id);
     expect(info.children.map((page) => page.title)).toEqual(['Grandchild']);
+
+    // And over HTTP, where the route has to pass the person along.
+    const response = await owner.as(`/api/artifacts/${child.id}/page`, { ...jsonBody({ icon: '📌' }), method: 'PATCH' });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { parent: { id: string } | null; children: { title: string }[] };
+    expect(body.parent?.id).toBe(doc.id);
+    expect(body.children.map((page) => page.title)).toEqual(['Grandchild']);
   });
 
   it(`refuses a sub-page more than ${MAX_PAGE_DEPTH} deep`, async () => {

@@ -141,6 +141,8 @@ export function registerArtifactRoutes(app: Hono<AppEnv>, context: AppContext): 
   app.put('/api/artifacts/:id', requireUser, publishLimit, async (c) => {
     const artifact = artifacts.get(c.req.param('id'));
     requireAccess(currentUser(c), sharing.accessFactsFor(artifact), 'manage');
+    // A locked page is read-only for everyone, owner included, on every path.
+    if (artifact.type === 'doc') context.pages.requireUnlocked(artifact.id);
 
     const body = await readJsonObject(c.req.raw, bodyCap);
     const updated = artifacts.update(artifact.id, {

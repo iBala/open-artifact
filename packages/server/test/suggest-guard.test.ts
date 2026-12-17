@@ -140,6 +140,28 @@ describe('checkSuggestOnlyUpdate, against a hostile client', () => {
     expect(checkSuggestOnlyUpdate(doc, update, me)).toMatch(/suggest/);
   });
 
+  it('refuses renaming their own suggestion to somebody else afterwards', () => {
+    const doc = base();
+    paragraphText(doc).insert(4, ' now', suggestion('u_c', 's_mine', 'C'));
+    const renamed = updateFrom(doc, (copy) => paragraphText(copy).format(4, 4, suggestion('u_c', 's_mine', 'Admin')));
+    expect(checkSuggestOnlyUpdate(doc, renamed, me)).toMatch(/own name/);
+  });
+
+  it('refuses changing the id of a block nested inside another', () => {
+    const doc = docToYDoc(markdownToDoc('# Plan\n\n> Quoted point.\n\nShip it.'));
+    const nested = (copy: Y.Doc): Y.XmlElement | undefined => {
+      for (const node of copy.getXmlFragment('default').createTreeWalker(() => true)) {
+        if (node instanceof Y.XmlElement && node.parent instanceof Y.XmlElement && node.nodeName === 'paragraph') return node;
+      }
+      return undefined;
+    };
+    // Only top-level blocks are given ids, but a nested one can carry one
+    // (pasted in from elsewhere), and comments may be anchored to it.
+    nested(doc)!.setAttribute('blockId', 'abcd1234');
+    const update = updateFrom(doc, (copy) => nested(copy)!.setAttribute('blockId', 'zzzz9999'));
+    expect(checkSuggestOnlyUpdate(doc, update, me)).toMatch(/suggest/);
+  });
+
   it('still lets them extend and take back their own', () => {
     const doc = base();
     paragraphText(doc).insert(4, ' now', suggestion('u_c', 's_mine'));
