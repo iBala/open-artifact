@@ -7,15 +7,20 @@
  * share emails, so it is worth getting right rather than showing a file name.
  */
 
-import type { ArtifactType } from '@open-artifact/shared';
+import { contentFormatOf, type ArtifactType } from '@open-artifact/shared';
 
 export const MAX_TITLE_LENGTH = 200;
 export const FALLBACK_TITLE = 'Untitled artifact';
 
 export function deriveTitle(type: ArtifactType, content: string): string {
-  const raw = type === 'html' ? titleFromHtml(content) : titleFromMarkdown(content);
-  return normaliseTitle(raw);
+  const raw =
+    contentFormatOf(type) === 'html' ? titleFromHtml(content) : titleFromMarkdown(content);
+  const title = normaliseTitle(raw);
+  // A doc is written in the app, where "Untitled" is what an empty page says.
+  return type === 'doc' && title === FALLBACK_TITLE ? DOC_FALLBACK_TITLE : title;
 }
+
+export const DOC_FALLBACK_TITLE = 'Untitled';
 
 function titleFromHtml(content: string): string | null {
   const titleTag = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(content);

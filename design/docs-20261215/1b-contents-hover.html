@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Docs — editor</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+<style>
+  .diagram { border: 1px solid var(--border); border-radius: var(--r-lg); padding: 22px 16px 14px; margin: 10px 0; background: var(--bg); }
+  .diagram svg text { font-family: var(--font-sans); }
+  .figma { background: #F3F3F1; display: grid; place-items: center; }
+  .phone { width: 168px; height: 300px; background: #fff; border-radius: 22px; box-shadow: 0 0 0 6px #1F1F1F, 0 18px 40px rgba(0,0,0,.18); padding: 26px 14px 14px; font-size: 10px; color: #121419; }
+  .phone .ph-h { font-weight: 700; font-size: 13px; margin-bottom: 8px; }
+  .phone .ph-card { border: 1px solid #E8E8E6; border-radius: 8px; padding: 8px; margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center; }
+  .phone .ph-btn { background: #3141F5; color: #fff; border-radius: 5px; padding: 3px 7px; font-weight: 600; font-size: 9px; }
+  .phone .ph-low { color: #C83A33; font-weight: 600; }
+  .figma-badge { position: absolute; left: 12px; top: 12px; display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--text-muted); background: #fff; border-radius: 6px; padding: 4px 8px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  .sg-chip { display: inline-flex; align-items: center; height: 26px; border: 1px solid var(--border); border-radius: var(--r-md); font-size: var(--fs-xs); overflow: hidden; margin: 4px 0 6px; background: var(--bg); }
+  .sg-chip > span { display: inline-flex; align-items: center; gap: 6px; height: 100%; padding: 0 9px; }
+  .sg-chip .who { background: var(--bg-subtle); color: var(--text-strong); font-weight: var(--fw-medium); }
+  .sg-chip .acc { color: var(--green-suggest); border-left: 1px solid var(--border); font-weight: var(--fw-medium); }
+  .sg-chip .rej { color: var(--text-muted); border-left: 1px solid var(--border); }
+  .sg-chip svg { width: 13px; height: 13px; }
+  .sg-chip .av { box-shadow: none; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar" data-active="prd"></aside>
+  <div class="main">
+    <header class="topbar">
+      <nav class="crumbs">
+        <span class="crumb"><svg class="ico c-purple" style="width:18px;height:18px"><use href="#i-flag-f"/></svg>Q1 launch</span><span class="sep">/</span>
+        <span class="crumb">Smart Reorder PRD</span>
+      </nav>
+      <div class="tools">
+        <span class="edited">Edited just now</span>
+        <div class="facepile">
+          <span class="av av-b">B</span><span class="av av-m">M</span>
+        </div>
+        <span class="agent-pill"><span class="dot"></span><svg class="ico-sm"><use href="#i-agent"/></svg>Claude Code</span>
+        <span style="width:8px"></span>
+        <span class="mode"><svg class="ico"><use href="#i-pencil"/></svg>Editing<svg class="ico-sm" style="color:var(--text-faint)"><use href="#i-chev"/></svg></span>
+        <span class="btn icon"><svg class="ico"><use href="#i-comment"/></svg></span>
+        <span class="btn bordered">Share</span>
+        <span class="btn bordered"><svg class="ico-sm" style="color:var(--text-strong)"><use href="#i-plus-f"/></svg>New doc</span>
+                <span class="btn icon"><svg class="ico"><use href="#i-more"/></svg></span>
+      </div>
+    </header>
+
+    <div class="canvas with-contents">
+      <nav class="contents">
+        <h6>Contents</h6>
+        <a>Problem</a><a class="on">Goals and non-goals</a><a>Requirements</a><a>How it works</a>
+        <a class="l2">Reorder point</a><a class="l2">Supplier API</a><a>Design</a>
+      </nav>
+      <article class="column">
+        <div class="page-icon">🚀</div>
+        <h1 class="title">Smart Reorder <svg class="ico" style="display:inline-block;width:24px;height:24px;color:var(--text-strong);vertical-align:2px"><use href="#i-star-f"/></svg></h1>
+        <div class="byline">
+          <span>You updated 2 minutes ago</span><span class="dotsep">·</span><span>Viewed by 6 people</span><span class="dotsep">·</span>
+          <span class="pill orange"><span class="d"></span>In review</span>
+        </div>
+
+        <div class="callout">
+          <span class="e">💡</span>
+          <p class="p"><strong>Summary.</strong> Store managers re-order stock by gut feel and run out of best sellers every weekend. Smart Reorder predicts each SKU's reorder point and drafts the purchase order, so a manager approves in one tap instead of counting shelves.</p>
+        </div>
+
+        <h2 class="h2">Problem</h2>
+        <div class="blk">
+          <span class="comment-dot" style="top:6px"><svg><use href="#i-comment"/></svg>2</span>
+          <p class="p">In <span class="doclink"><span class="e">📄</span>Customer interviews</span>, 9 of 12 managers said they re-order <span class="commented">on Sunday night from memory</span>. Stock-outs on the top 50 SKUs cost an estimated <strong>4.1% of weekend revenue</strong>. <span class="mention"><span class="at">@</span>Maya Chen</span> is pulling the exact number<span class="remote-caret" data-name="Maya"></span> from the POS data.</p>
+        </div>
+        <div class="quote">"I know we'll run out of oat milk by Saturday. I just never have time to place the order on Thursday."</div>
+
+        <h2 class="h2">Goals and non-goals</h2>
+        <ul class="list todo">
+          <li class="done"><span class="box on"><svg><use href="#i-check"/></svg></span><span class="t">Cut stock-outs on the top 50 SKUs by half</span></li>
+          <li class="done"><span class="box on"><svg><use href="#i-check"/></svg></span><span class="t">Draft a PO in under 10 seconds</span></li>
+          <li><span class="box"></span><span class="t">Manager approves or edits in one tap, from mobile</span></li>
+        </ul>
+        <div class="toggle"><span class="tri"><svg viewBox="0 0 12 12"><path d="M4 2.5 8.5 6 4 9.5z" fill="currentColor"/></svg></span><span>Non-goals <span class="muted">(3)</span></span></div>
+
+        <h2 class="h2">Requirements</h2>
+        <div class="blk" style="position:relative">
+          <p class="p">The first release ships to <span class="sel">Mid-Market stores with more than 400 SKUs</span>, where the pain is sharpest.</p>
+          <div class="pop toolbar" style="left:150px; top:-42px">
+            <span class="tb ai"><svg><use href="#i-sparkle"/></svg>Ask AI</span><span class="vs"></span>
+            <span class="tb">Text<svg class="ico-sm" style="width:11px;height:11px"><use href="#i-chev"/></svg></span><span class="vs"></span>
+            <span class="tb on"><svg><use href="#i-bold"/></svg></span>
+            <span class="tb"><svg><use href="#i-italic"/></svg></span>
+            <span class="tb"><svg><use href="#i-underline"/></svg></span>
+            <span class="tb"><svg><use href="#i-strike"/></svg></span>
+            <span class="tb"><svg><use href="#i-code"/></svg></span>
+            <span class="tb"><svg><use href="#i-link"/></svg></span>
+            <span class="tb"><svg><use href="#i-color"/></svg></span><span class="vs"></span>
+            <span class="tb"><svg><use href="#i-comment"/></svg>Comment</span>
+            <span class="tb"><svg><use href="#i-suggest"/></svg></span>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="tbl">
+            <thead><tr><th style="width:44px">#</th><th>Requirement</th><th style="width:88px">Priority</th><th style="width:96px">Owner</th><th style="width:120px">Status</th></tr></thead>
+            <tbody>
+              <tr><td class="muted">R1</td><td>Predict a reorder point per SKU per store, refreshed nightly</td><td><span class="pill red">P0</span></td><td><span class="mention"><span class="at">@</span>Ravi</span></td><td><span class="pill green"><span class="d"></span>Done</span></td></tr>
+              <tr><td class="muted">R2</td><td>Draft one PO per supplier, grouped by delivery day</td><td><span class="pill red">P0</span></td><td><span class="mention"><span class="at">@</span>Maya</span></td><td><span class="pill blue"><span class="d"></span>In progress</span></td></tr>
+              <tr><td class="muted">R3</td><td>Approve, edit quantities or snooze from a push notification</td><td><span class="pill orange">P1</span></td><td><span class="mention"><span class="at">@</span>Bala</span></td><td><span class="pill gray"><span class="d"></span>Not started</span></td></tr>
+              <tr><td class="muted">R4</td><td>Explain each suggested quantity in one sentence</td><td><span class="pill orange">P1</span></td><td><span class="mention"><span class="at">@</span>Ravi</span></td><td><span class="pill gray"><span class="d"></span>Not started</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2 class="h2">How it works</h2>
+        <div class="diagram">
+          <svg viewBox="0 0 688 120" width="100%">
+            <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#9DA6B1"/></marker></defs>
+            <g font-size="13" fill="#121419">
+              <rect x="4" y="38" width="128" height="44" rx="8" fill="#F4F7FA" stroke="#C5CDD7"/><text x="68" y="65" text-anchor="middle">POS sales</text>
+              <rect x="186" y="38" width="140" height="44" rx="8" fill="#EEF0FF" stroke="#C7CCFC"/><text x="256" y="65" text-anchor="middle">Demand forecast</text>
+              <rect x="380" y="38" width="128" height="44" rx="8" fill="#EEF0FF" stroke="#C7CCFC"/><text x="444" y="65" text-anchor="middle">Draft PO</text>
+              <rect x="556" y="38" width="132" height="44" rx="8" fill="#E8F4EC" stroke="#A8D5B8"/><text x="622" y="65" text-anchor="middle">Manager approves</text>
+              <path d="M132 60h50" stroke="#9DA6B1" stroke-width="1.4" marker-end="url(#ar)"/><path d="M326 60h50" stroke="#9DA6B1" stroke-width="1.4" marker-end="url(#ar)"/><path d="M508 60h50" stroke="#9DA6B1" stroke-width="1.4" marker-end="url(#ar)"/>
+              <path d="M623 82v22H444v-18" stroke="#9DA6B1" stroke-width="1.4" fill="none" stroke-dasharray="4 4" marker-end="url(#ar)"/>
+              <text x="534" y="116" text-anchor="middle" font-size="11" fill="#9DA6B1">edits feed back</text>
+              <text x="256" y="26" text-anchor="middle" font-size="11" fill="#9DA6B1">nightly</text>
+            </g>
+          </svg>
+        </div>
+        <div class="caption" style="margin-top:-2px">Mermaid diagram · edits to the source update the drawing live</div>
+
+        <h3 class="h3">Reorder point</h3>
+        <p class="p">For each SKU, with daily demand <em>d</em>, supplier lead time <em>L</em> in days and service level <em>z</em>:</p>
+        <div class="math"><i>ROP</i> = <i>d̄</i> · <i>L</i> + <i>z</i> · <i>σ<sub>d</sub></i> √<span style="text-decoration:overline"><i>L</i></span></div>
+        <div class="blk sg-block">
+          <p class="p">We target a <del class="sg">95%</del> <ins class="sg">97.5%</ins> service level on the top 50 SKUs <ins class="sg">and 90% on the long tail, which keeps working capital flat</ins>.</p>
+          <div class="sg-chip"><span class="who"><span class="av xs av-ai"><svg><use href="#i-sparkle"/></svg></span>Claude Code suggested</span><span class="acc"><svg><use href="#i-check"/></svg>Accept</span><span class="rej"><svg><use href="#i-x"/></svg>Reject</span></div>
+        </div>
+
+        <h3 class="h3">Supplier API</h3>
+        <div class="code">
+          <div class="code-bar"><span>JSON</span><span>Copy</span></div>
+<pre><span class="tk-p">{</span>
+  <span class="tk-f">"supplier_id"</span>: <span class="tk-s">"sup_oatly_eu"</span>,
+  <span class="tk-f">"deliver_on"</span>: <span class="tk-s">"2026-12-18"</span>,
+  <span class="tk-f">"lines"</span>: [
+    { <span class="tk-f">"sku"</span>: <span class="tk-s">"OAT-1L"</span>, <span class="tk-f">"qty"</span>: <span class="tk-n">48</span>, <span class="tk-f">"reason"</span>: <span class="tk-s">"weekend demand +38%"</span> }
+  ]
+<span class="tk-p">}</span></pre>
+        </div>
+
+        <h2 class="h2">Design</h2>
+        <div class="cols c2">
+          <div>
+            <h3 class="h3" style="margin-top:4px">Store manager</h3>
+            <ul class="list bul"><li>Morning push: "3 orders ready"</li><li>Approve all, or tap a line to edit</li><li>Snooze a supplier for a week</li></ul>
+          </div>
+          <div>
+            <h3 class="h3" style="margin-top:4px">Head office</h3>
+            <ul class="list bul"><li>Stock-out rate by store</li><li>Override service levels per category</li><li>Export POs to the ERP</li></ul>
+          </div>
+        </div>
+        <div class="embed">
+          <div class="embed-frame figma">
+            <span class="figma-badge"><svg width="12" height="16" viewBox="0 0 38 57"><path fill="#1ABCFE" d="M19 28.5a9.5 9.5 0 1 1 19 0 9.5 9.5 0 0 1-19 0z"/><path fill="#0ACF83" d="M0 47.5A9.5 9.5 0 0 1 9.5 38H19v9.5a9.5 9.5 0 1 1-19 0z"/><path fill="#FF7262" d="M19 0v19h9.5a9.5 9.5 0 1 0 0-19z"/><path fill="#F24E1E" d="M0 9.5A9.5 9.5 0 0 0 9.5 19H19V0H9.5A9.5 9.5 0 0 0 0 9.5z"/><path fill="#A259FF" d="M0 28.5A9.5 9.5 0 0 0 9.5 38H19V19H9.5A9.5 9.5 0 0 0 0 28.5z"/></svg>Figma · Approve flow</span>
+            <div class="phone">
+              <div class="ph-h">Orders ready</div>
+              <div class="ph-card"><span><b>Oatly</b><br><span class="ph-low">2 days left</span></span><span class="ph-btn">Approve</span></div>
+              <div class="ph-card"><span><b>Barista Co</b><br>48 lines</span><span class="ph-btn">Approve</span></div>
+              <div class="ph-card"><span><b>FreshDairy</b><br>Snoozed</span><span style="color:#9DA6B1">Undo</span></div>
+            </div>
+          </div>
+          <div class="embed-cap"><svg class="ico-sm"><use href="#i-embed"/></svg>figma.com/proto/smart-reorder-approve</div>
+        </div>
+        <div class="bookmark">
+          <div class="bm-text">
+            <div class="bm-title">Safety stock: what it is and how to calculate it</div>
+            <div class="bm-desc">Service-level based safety stock, with worked examples for variable demand and lead time.</div>
+            <div class="bm-url"><svg class="ico-sm"><use href="#i-globe"/></svg>supplychain.example.com</div>
+          </div>
+          <div class="bm-img" style="background: linear-gradient(135deg,#DCEBFA,#F4E6DA)"></div>
+        </div>
+        <div class="blk" style="margin-top:10px">
+          <div class="gutter"><span><svg><use href="#i-plus"/></svg></span><span><svg><use href="#i-grip"/></svg></span></div>
+          <p class="p" style="color:var(--text-faint)">Press ‘/’ for commands, or space for AI</p>
+        </div>
+      </article>
+    </div>
+  </div>
+</div>
+<script src="shell.js"></script>
+<script>if (true) { const c = document.querySelector(".contents"); c.classList.add("peek"); c.querySelectorAll("a")[3].classList.add("hov"); }</script>
+</body>
+</html>

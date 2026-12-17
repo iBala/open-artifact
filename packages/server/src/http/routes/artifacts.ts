@@ -11,7 +11,8 @@ import type { AppContext, AppEnv } from '../app.js';
 import { ApiError } from '../../errors.js';
 import { requireUser, currentUser } from '../session.js';
 import { readJsonObject, jsonBodyCap } from '../body.js';
-import { requireAccess, canAccess } from '../../artifacts/access.js';
+import { requireAccess, canAccess, accessReason } from '../../artifacts/access.js';
+import { readerFacts } from '../reader-pass.js';
 import type { ArtifactDetail, ArtifactSummary } from '../../artifacts/service.js';
 
 export function registerArtifactRoutes(app: Hono<AppEnv>, context: AppContext): void {
@@ -52,12 +53,21 @@ export function registerArtifactRoutes(app: Hono<AppEnv>, context: AppContext): 
   app.get('/api/artifacts/by-slug/:slug', (c) => {
     const artifact = artifacts.getBySlug(c.req.param('slug'));
     const owner = context.auth.findUserById(artifact.ownerId);
-    const facts = sharing.accessFactsFor(artifact);
+    const facts = readerFacts(c, context, artifact);
     const principal = c.get('user') ?? null;
 
     try {
       requireAccess(principal, facts, 'view');
     } catch (error) {
+      // A link that asks readers to verify: enough to draw the gate, and none of
+      // the content. The title and owner are what the link already announces.
+      if (error instanceof ApiError && error.code === 'forbidden' && error.details?.verification) {
+        throw new ApiError('forbidden', error.message, {
+          ...error.details,
+          title: artifact.title,
+          ownerName: owner?.displayName ?? null,
+        });
+      }
       // An expired link is refused with enough to render the page that says so:
       // what it was, who shared it, when it ended. Everything here was already
       // visible to this person while the link worked — they are only ever told
@@ -76,8 +86,22 @@ export function registerArtifactRoutes(app: Hono<AppEnv>, context: AppContext): 
       throw error;
     }
 
+    // A read of a verified-only link counts toward the owner's readers log.
+    const readsAsPublic = accessReason(principal, facts) === 'public';
+    const isReader = readsAsPublic && facts.requireVerification === true;
+    if (isReader) {
+      const email = facts.verifiedReaderEmail ?? principal?.email ?? null;
+      if (email) context.readers.recordOpen(artifact.id, email.toLowerCase());
+    }
+
     return c.json({
       ...withUrl(artifact, config.baseUrl),
+      // How this reader should be shown it. Copy discouragement applies to
+      // everybody but the owner and the people it is shared with.
+      reading: {
+        protected: facts.requireVerification === true && facts.isPublic,
+        blockCopy: readsAsPublic && sharedReading(artifact.id, context),
+      },
       ownerName: owner?.displayName ?? null,
       ownerEmail: owner?.email ?? null,
       // A signed-out reader of a public artifact has no account to hold a star,
@@ -88,6 +112,7 @@ export function registerArtifactRoutes(app: Hono<AppEnv>, context: AppContext): 
       // with is itself something only the owner may do.
       youMay: {
         comment: canAccess(principal, facts, 'comment'),
+        edit: canAccess(principal, facts, 'edit'),
         manage: canAccess(principal, facts, 'manage'),
       },
     });
@@ -96,7 +121,7 @@ export function registerArtifactRoutes(app: Hono<AppEnv>, context: AppContext): 
   /** Read one artifact, including its content. */
   app.get('/api/artifacts/:id', (c) => {
     const artifact = artifacts.get(c.req.param('id'));
-    requireAccess(c.get('user') ?? null, sharing.accessFactsFor(artifact), 'view');
+    requireAccess(c.get('user') ?? null, readerFacts(c, context, artifact), 'view');
     return c.json(withUrl(artifact, config.baseUrl));
   });
 
@@ -153,6 +178,7 @@ export function registerArtifactRoutes(app: Hono<AppEnv>, context: AppContext): 
       );
     }
     artifacts.delete(artifact.id);
+    context.realtime.reauthorize(artifact.id);
     return c.body(null, 204);
   });
 
@@ -208,4 +234,9 @@ function requireInteger(body: Record<string, unknown>, field: string): number {
     throw new ApiError('validation_failed', `${field} is required and must be a whole number.`);
   }
   return value;
+}
+
+/** Whether readers are discouraged from copying this artifact. */
+function sharedReading(artifactId: string, context: AppContext): boolean {
+  return context.sharing.state(artifactId).verification.blockCopy;
 }

@@ -70,6 +70,7 @@ describe('the handshake', () => {
     expect(result.protocolVersion).toBe('2025-06-18');
     expect(result.capabilities).toEqual({ tools: {} });
     expect((result.serverInfo as { name: string }).name).toBe('Open Artifact');
+    expect(result.instructions).toContain('call doc_guide once per session');
   });
 
   it('meets an older client on a version they both speak', async () => {
@@ -82,7 +83,7 @@ describe('the handshake', () => {
     expect((body?.result as { protocolVersion: string }).protocolVersion).toBe('2025-03-26');
   });
 
-  it('lists exactly the eight tools, and only those', async () => {
+  it('lists exactly these tools, and only those', async () => {
     const { body } = await rpc(token, { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} });
     const names = ((body?.result as { tools: { name: string }[] }).tools).map((tool) => tool.name);
 
@@ -95,6 +96,14 @@ describe('the handshake', () => {
       'list_comments',
       'reply_to_comment',
       'resolve_comment_thread',
+      'doc_guide',
+      'create_doc',
+      'read_doc',
+      'edit_doc',
+      'list_templates',
+      'create_from_template',
+      'list_folders',
+      'file_artifact',
     ]);
   });
 });

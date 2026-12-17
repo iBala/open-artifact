@@ -11,7 +11,8 @@
 import { serve } from '@hono/node-server';
 import { loadConfig, ConfigError } from './config.js';
 import { openDatabase } from './db/index.js';
-import { createApp } from './http/app.js';
+import { createApp, realtimeOf } from './http/app.js';
+import type { Server as HttpServer } from 'node:http';
 import { createLogger } from './logging.js';
 
 export function start(): { stop: () => Promise<void>; port: number } {
@@ -31,6 +32,8 @@ export function start(): { stop: () => Promise<void>; port: number } {
   const app = createApp({ config, database, logger });
 
   const server = serve({ fetch: app.fetch, port: config.port });
+  const realtime = realtimeOf(app);
+  realtime.attach(server as HttpServer);
   logger.info('server started', {
     port: config.port,
     baseUrl: config.baseUrl,
@@ -39,6 +42,8 @@ export function start(): { stop: () => Promise<void>; port: number } {
   });
 
   const stop = async (): Promise<void> => {
+    // Live edits still waiting to be written go to disk before anything closes.
+    await realtime.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     database.close();
     logger.info('server stopped');

@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Docs — letterhead styles</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+<style>
+  body { background: #E7ECF1; }
+  .pv-bar { height: 56px; display: flex; align-items: center; justify-content: space-between; padding: 0 24px; background: var(--bg); border-bottom: 1px solid var(--border); }
+  .pv-bar .t { display: flex; align-items: center; gap: 10px; font-size: var(--fs-md); color: var(--text-muted); }
+  .pv-bar .t b { color: var(--text-strong); font-weight: var(--fw-semibold); font-size: 15px; }
+  .pv-bar .r { display: flex; gap: 8px; align-items: center; }
+  .stage { display: flex; justify-content: center; gap: 36px; padding: 32px 24px 40px; }
+  .opt { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  .frame { width: 412px; height: 583px; position: relative; border-radius: 3px; box-shadow: 0 0 0 1px rgba(15,15,15,.05), 0 6px 24px rgba(15,15,15,.08), 0 24px 60px rgba(15,15,15,.06); overflow: hidden; background: #fff; }
+  .opt.on .frame { box-shadow: 0 0 0 2px var(--blue), 0 0 0 6px rgba(35,131,226,.15), 0 24px 60px rgba(15,15,15,.08); }
+  .pg { width: 595px; height: 842px; transform: scale(.6924); transform-origin: 0 0; position: absolute; left: 0; top: 0; color: #121419; font-size: 11px; line-height: 1.6; }
+  .lbl { display: flex; align-items: center; gap: 10px; width: 412px; }
+  .lbl .n { font-size: var(--fs-md); font-weight: var(--fw-semibold); color: var(--text-strong); }
+  .lbl .d { font-size: var(--fs-sm); color: var(--text-muted); }
+  .lbl .sp { margin-left: auto; }
+  .body p { margin: 0 0 10px; }
+  .sig { margin-top: 18px; }
+  .sig .scr { font-family: "Snell Roundhand", "Brush Script MT", cursive; font-size: 24px; color: #1D2B4F; line-height: 1.1; }
+
+  /* Classic */
+  .classic { padding: 54px 64px; font-family: Georgia, "Times New Roman", serif; }
+  .classic .hd { text-align: center; }
+  .classic .wm { font-size: 22px; letter-spacing: .32em; color: #1B1F23; font-weight: 400; padding-left: .32em; }
+  .classic .tl { font-style: italic; color: #515C6C; font-size: 11px; margin-top: 4px; }
+  .classic .rule { margin: 14px auto 6px; width: 100%; border-top: 1px solid #1B1F23; border-bottom: 1px solid #1B1F23; height: 3px; }
+  .classic .ad { font-size: 9px; letter-spacing: .14em; text-transform: uppercase; color: #515C6C; }
+  .classic .body { margin-top: 40px; font-size: 11.5px; line-height: 1.7; }
+  .classic .ft { position: absolute; bottom: 36px; left: 64px; right: 64px; text-align: center; font-size: 8.5px; color: #9DA6B1; letter-spacing: .06em; }
+
+  /* Modern */
+  .modern { font-family: var(--font-sans); padding: 50px 56px 50px 78px; }
+  .modern .band { position: absolute; left: 0; top: 0; bottom: 0; width: 18px; background: linear-gradient(180deg, #1D2B4F, #2F4C8A); }
+  .modern .band::after { content: ""; position: absolute; left: 18px; top: 0; height: 120px; width: 3px; background: #E9C84A; }
+  .modern .hd { display: flex; justify-content: space-between; align-items: flex-start; }
+  .modern .brand { display: flex; align-items: center; gap: 10px; }
+  .modern .mk { width: 32px; height: 32px; border-radius: 8px; background: #1D2B4F; display: grid; place-items: center; }
+  .modern .nm { font-size: 17px; font-weight: 700; color: #1D2B4F; letter-spacing: -0.01em; line-height: 1.1; }
+  .modern .tg { font-size: 9.5px; color: #8A8D93; }
+  .modern .ad { text-align: right; font-size: 9.5px; color: #515C6C; line-height: 1.55; }
+  .modern .dt { margin-top: 48px; color: #2F4C8A; font-weight: 600; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; }
+  .modern .body { margin-top: 18px; font-size: 11px; }
+  .modern .subj { font-weight: 700; font-size: 13px; color: #1B1F23; margin-bottom: 12px; }
+  .modern .ft { position: absolute; bottom: 34px; left: 78px; right: 56px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; padding-top: 12px; border-top: 1px solid #ECEBE8; font-size: 8.5px; color: #8A8D93; }
+  .modern .ft b { display: block; color: #1D2B4F; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; font-size: 7.5px; margin-bottom: 2px; }
+
+  /* Minimal */
+  .minimal { font-family: var(--font-sans); padding: 56px 64px; }
+  .minimal .mk { width: 22px; height: 22px; border-radius: 6px; background: #1B1F23; display: grid; place-items: center; }
+  .minimal .dt { margin-top: 64px; color: #9DA6B1; font-size: 10.5px; }
+  .minimal .body { margin-top: 18px; font-size: 11px; color: #37352F; }
+  .minimal .ft { position: absolute; bottom: 40px; left: 64px; right: 64px; display: flex; justify-content: space-between; font-size: 8.5px; color: #9DA6B1; }
+  .minimal .ft span:first-child { color: #1B1F23; font-weight: 600; }
+</style>
+</head>
+<body>
+<header class="pv-bar">
+  <div class="t"><span class="btn icon"><svg class="ico"><use href="#i-x"/></svg></span><span>Templates</span><span style="color:var(--text-faint)">/</span><b>Company letterhead</b><span class="pill gray">Business letters</span></div>
+  <div class="r"><span class="btn bordered"><svg class="ico"><use href="#i-sparkle"/></svg>Fill with AI</span><span class="btn primary">Use Modern</span></div>
+</header>
+<main class="stage">
+
+  <div class="opt">
+    <div class="frame"><div class="pg classic">
+      <div class="hd"><div class="wm">NORTHWIND LABS</div><div class="tl">Applied research for retail</div><div class="rule"></div><div class="ad">12 Harbour Street · Bristol BS1 4QA · northwind.example</div></div>
+      <div class="body">
+        <p>15 December 2026</p>
+        <p>Ms Ada Okafor<br>Harbour &amp; Co. Ltd<br>4 Wharf Road, Leeds LS1 2AB</p>
+        <p>Dear Ms Okafor,</p>
+        <p>Thank you for meeting our team last week. I am pleased to confirm the pilot we discussed for your twelve stores in the North East, beginning on 12 January.</p>
+        <p>Over eight weeks we will forecast demand for your top 500 lines each night and draft purchase orders for your store managers to approve. We will report progress every Friday and share a full review in the final week.</p>
+        <p>I look forward to working together.</p>
+        <div class="sig"><p>Yours sincerely,</p><div class="scr">Elena Marsh</div><p>Elena Marsh<br><i>Managing Director</i></p></div>
+      </div>
+      <div class="ft">Northwind Labs Ltd · Registered in England and Wales No. 09876543</div>
+    </div></div>
+    <div class="lbl"><span class="n">Classic</span><span class="d">Centred serif, double rule</span><span class="btn outline sp">Use</span></div>
+  </div>
+
+  <div class="opt on">
+    <div class="frame"><div class="pg modern">
+      <div class="band"></div>
+      <div class="hd">
+        <div class="brand"><span class="mk"><svg width="17" height="17" viewBox="0 0 20 20"><path d="M5 15V5l10 10V5" fill="none" stroke="#fff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg></span><div><div class="nm">Northwind Labs</div><div class="tg">Applied research for retail</div></div></div>
+        <div class="ad">12 Harbour Street<br>Bristol BS1 4QA<br>+44 117 496 0000</div>
+      </div>
+      <div class="dt">15 December 2026</div>
+      <div class="body">
+        <p>Ada Okafor<br>Harbour &amp; Co. Ltd, Leeds</p>
+        <div class="subj">Confirming your Smart Reorder pilot</div>
+        <p>Dear Ada,</p>
+        <p>Thank you for meeting our team last week. I'm pleased to confirm the pilot for your twelve stores in the North East, starting on 12 January.</p>
+        <p>For eight weeks we'll forecast demand for your top 500 lines each night and draft purchase orders for your managers to approve. You'll get a short progress note every Friday and a full review in the last week.</p>
+        <p>Looking forward to it.</p>
+        <div class="sig"><p>Best regards,</p><div class="scr">Elena Marsh</div><p><b>Elena Marsh</b><br>Managing Director</p></div>
+      </div>
+      <div class="ft"><div><b>Email</b>hello@northwind.example</div><div><b>Web</b>northwind.example</div><div><b>Registered</b>England No. 09876543</div></div>
+    </div></div>
+    <div class="lbl"><span class="n">Modern</span><span class="d">Colour band, sans</span><span class="pill blue sp">Selected</span></div>
+  </div>
+
+  <div class="opt">
+    <div class="frame"><div class="pg minimal">
+      <span class="mk"><svg width="12" height="12" viewBox="0 0 20 20"><path d="M5 15V5l10 10V5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+      <div class="dt">15 December 2026</div>
+      <div class="body">
+        <p>Ada Okafor<br>Harbour &amp; Co. Ltd</p>
+        <p>Dear Ada,</p>
+        <p>Thank you for meeting our team last week. I'm pleased to confirm the pilot for your twelve stores in the North East, starting on 12 January.</p>
+        <p>For eight weeks we'll forecast demand for your top 500 lines each night and draft purchase orders for your managers to approve. You'll get a short progress note every Friday and a full review in the last week.</p>
+        <p>Looking forward to it.</p>
+        <div class="sig"><div class="scr">Elena</div><p>Elena Marsh, Managing Director</p></div>
+      </div>
+      <div class="ft"><span>Northwind Labs</span><span>12 Harbour Street, Bristol</span><span>hello@northwind.example</span><span>northwind.example</span></div>
+    </div></div>
+    <div class="lbl"><span class="n">Minimal</span><span class="d">Small mark, details in footer</span><span class="btn outline sp">Use</span></div>
+  </div>
+
+</main>
+<script src="shell.js"></script>
+</body>
+</html>

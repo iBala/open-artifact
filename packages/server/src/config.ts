@@ -1,3 +1,5 @@
+import { dirname, join } from 'node:path';
+
 /**
  * Boot-time configuration.
  *
@@ -32,6 +34,19 @@ export interface Config {
   /** Public origin of this instance, no trailing slash. All links are built from it. */
   baseUrl: string;
   databasePath: string;
+  /**
+   * Where uploaded files live. Null keeps them in memory, which only an
+   * in-memory database (tests) uses: a file must not outlive the rows that
+   * point at it, nor vanish while they remain.
+   */
+  assetsPath: string | null;
+  /** The largest single upload this instance accepts. */
+  maxAssetBytes: number;
+  /**
+   * New Markdown publishes become docs. Turned on once existing Markdown has
+   * been converted (see plans/docs-m6-runbook.md). Off by default.
+   */
+  markdownPublishesAsDoc: boolean;
   sessionSecret: string;
   logLevel: LogLevel;
   maxArtifactBytes: number;
@@ -53,6 +68,20 @@ export interface Config {
    * submitted anywhere, and the address then does not exist at all.
    */
   openaiAppsChallenge: string | null;
+  /**
+   * Who may change instance settings, such as the AI key (ADMIN_EMAILS, comma
+   * separated, lower case). Empty: nobody, and the settings are read-only.
+   */
+  adminEmails: string[];
+  /** ANTHROPIC_API_KEY: the AI key used when an admin has not set one. */
+  anthropicApiKey: string | null;
+  /**
+   * LibreOffice, for importing .doc, .odt and .rtf by converting them to .docx
+   * first. Null: those formats are refused with a message saying why.
+   */
+  sofficePath: string | null;
+  /** Chromium, for printing docs to PDF. Null: the web app prints in the browser. */
+  chromiumPath: string | null;
 
   /**
    * How much one person may keep and how fast they may do things.
@@ -153,6 +182,15 @@ function readChoice<T extends string>(
     return fallback;
   }
   return raw as T;
+}
+
+function readBoolean(env: Env, key: string, fallback: boolean, problems: Problems): boolean {
+  const raw = read(env, key);
+  if (raw === undefined) return fallback;
+  if (raw === 'true' || raw === '1') return true;
+  if (raw === 'false' || raw === '0') return false;
+  problems.add(`${key} must be true or false. Got "${raw}".`);
+  return fallback;
 }
 
 function readBaseUrl(env: Env, problems: Problems): string {
@@ -267,6 +305,12 @@ export function loadConfig(env: Env): Config {
     port: readInteger(env, 'PORT', 3000, problems, { min: 1, max: 65535 }),
     baseUrl: readBaseUrl(env, problems),
     databasePath: read(env, 'DATABASE_PATH') ?? './data/open-artifact.db',
+    assetsPath: readAssetsPath(env),
+    markdownPublishesAsDoc: readBoolean(env, 'MARKDOWN_PUBLISHES_AS_DOC', false, problems),
+    maxAssetBytes: readInteger(env, 'MAX_ASSET_BYTES', 25 * 1024 * 1024, problems, {
+      min: 1024,
+      max: 2 * 1024 * 1024 * 1024,
+    }),
     sessionSecret: readSessionSecret(env, problems),
     logLevel: readChoice(env, 'LOG_LEVEL', LOG_LEVELS, 'info', problems),
     maxArtifactBytes: readInteger(env, 'MAX_ARTIFACT_BYTES', 5 * 1024 * 1024, problems, {
@@ -279,6 +323,13 @@ export function loadConfig(env: Env): Config {
     smtp: readSmtp(env, isProduction, problems),
     privacyContactEmail: read(env, 'PRIVACY_CONTACT_EMAIL') ?? null,
     openaiAppsChallenge: read(env, 'OPENAI_APPS_CHALLENGE') ?? null,
+    adminEmails: (read(env, 'ADMIN_EMAILS') ?? '')
+      .split(',')
+      .map((email) => email.trim().toLowerCase())
+      .filter((email) => email.includes('@')),
+    anthropicApiKey: read(env, 'ANTHROPIC_API_KEY') ?? null,
+    sofficePath: read(env, 'SOFFICE_PATH') ?? null,
+    chromiumPath: read(env, 'CHROMIUM_PATH') ?? null,
     limits: {
       artifactsPerUser: readInteger(env, 'MAX_ARTIFACTS_PER_USER', 500, problems, {
         min: 1,
@@ -312,4 +363,13 @@ export function loadConfig(env: Env): Config {
 
   problems.throwIfAny();
   return config;
+}
+
+/** Next to the database unless set, so one volume and one backup hold everything. */
+function readAssetsPath(env: Record<string, string | undefined>): string | null {
+  const explicit = read(env, 'ASSETS_PATH');
+  if (explicit) return explicit;
+  const database = read(env, 'DATABASE_PATH') ?? './data/open-artifact.db';
+  if (database === ':memory:') return null;
+  return join(dirname(database), 'assets');
 }

@@ -10,15 +10,25 @@
  * person, so somebody who prefers it open keeps it open.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { Link, useRouter } from '../router.jsx';
 import { useAccount } from '../App.jsx';
 import { type ArtifactSummary, type SharedArtifact } from '../api.js';
+import { TYPE_LETTER } from '../type-letter.js';
+import type { ArtifactType } from '@open-artifact/shared';
 import { Spinner } from './primitives.js';
 import { NotificationsButton, NotificationsPanel } from './Notifications.js';
 import { endpoints } from '../api.js';
 import { useStars } from '../stars.js';
 import { ThemeControl } from './ThemeControl.js';
+import { useFolders } from './folders/FoldersProvider.js';
+import { FoldersSection, startArtifactDrag, isArtifactDrag, ARTIFACT_DRAG } from './folders/FolderTree.js';
+import { MoveToPopover } from './folders/MoveTo.js';
+import { Popover, MenuItem } from './folders/Menu.js';
+import { Glyph } from './folders/icons.js';
+import { useNewDoc, requestNewDoc } from './folders/new-doc.js';
+import { SearchPalette, openSearch } from './SearchPalette.js';
+import { usePageTree, nestedIds, summaryOf } from '../doc/page-tree.js';
 
 const COLLAPSE_PREFERENCE = 'oa.sidebar.collapsed';
 
@@ -26,6 +36,8 @@ export interface SidebarData {
   mine: ArtifactSummary[];
   shared: SharedArtifact[];
   loading: boolean;
+  /** Reloads both lists, after something was made here. */
+  refresh?: () => void;
 }
 
 export function AppFrame({
@@ -63,6 +75,7 @@ export function AppFrame({
     <div className="flex min-h-dvh">
       <Sidebar data={data} collapsed={collapsed} onToggle={toggle} />
       <div className="min-w-0 flex-1">{children}</div>
+      <SearchPalette />
     </div>
   );
 }
@@ -92,32 +105,69 @@ function Sidebar({
   const { path } = useRouter();
   const { user } = useAccount();
   const stars = useStars();
+  const folders = useFolders();
+  const newDoc = useNewDoc(data.refresh ?? noop);
   // Only somebody who has not connected an assistant yet gets the nudge.
   const notConnected = user.connectedApps.length === 0;
 
+  // Everything this person can see, by id, so a filed row can be drawn from it.
+  // An artifact filed and since unshared simply has no row to draw.
+  const known = new Map<string, { artifact: ArtifactSummary; subtitle?: string }>();
+  for (const artifact of data.mine) known.set(artifact.id, { artifact });
+  for (const artifact of data.shared) {
+    known.set(artifact.id, { artifact, subtitle: artifact.ownerName ?? artifact.ownerEmail ?? undefined });
+  }
+
   // The starred section draws from both lists: you can star what you own and
-  // what was shared with you. Shown only when something is starred, so somebody
-  // who never stars is not given an empty header to wonder about. A shared
-  // artifact keeps its owner subtitle here too, so it reads the same as below.
-  const starred = [
-    ...data.mine.map((artifact) => ({ artifact, subtitle: undefined as string | undefined })),
-    ...data.shared.map((artifact) => ({
-      artifact,
-      subtitle: artifact.ownerName ?? artifact.ownerEmail ?? undefined,
-    })),
-  ].filter((entry) => stars.isStarred(entry.artifact.id));
+  // what was shared with you. Shown only when something is starred.
+  const starred = [...known.values()].filter((entry) => stars.isStarred(entry.artifact.id));
+
+  // Sub-pages sit under their doc, wherever that is.
+  const tree = usePageTree(`${path}:${data.mine.length}:${data.shared.length}`);
+  const nested = nestedIds(tree);
+
+  // A filed artifact lives in its folder; the lists below hold the rest.
+  const unfiled = (artifact: ArtifactSummary) => folders.folderOf(artifact.id) === null && !nested.has(artifact.id);
+  const mine = data.mine.filter(unfiled);
+  const shared = data.shared.filter(unfiled);
+
+  const row = (artifact: ArtifactSummary, options: { subtitle?: string; depth?: number } = {}): React.ReactNode => (
+    <Fragment key={artifact.id}>
+      <ArtifactLink
+        artifact={artifact}
+        subtitle={options.subtitle}
+        depth={options.depth ?? 0}
+        active={path === `/a/${artifact.slug}`}
+        starred={stars.isStarred(artifact.id)}
+        onToggleStar={() => stars.toggle(artifact.id)}
+      />
+      {(options.depth ?? 0) < 6 &&
+        (tree[artifact.id] ?? []).map((child) =>
+          row(known.get(child.id)?.artifact ?? summaryOf(child), { depth: (options.depth ?? 0) + 1 }),
+        )}
+    </Fragment>
+  );
 
   if (collapsed) {
     return (
-      <aside className="sticky top-0 z-10 flex h-dvh w-11 shrink-0 flex-col items-center gap-1 border-r border-line bg-canvas py-2.5">
+      <aside className="sticky top-0 z-10 flex h-dvh w-11 shrink-0 flex-col items-center gap-1 bg-sidebar py-3">
         <button
           type="button"
           onClick={onToggle}
           aria-label="Show sidebar"
           aria-expanded={false}
-          className="grid size-7 place-items-center rounded-[--radius-sm] text-ink-3 transition-colors hover:bg-sunken hover:text-ink"
+          className="grid size-7 place-items-center rounded-[--radius-sm] text-ink-3 transition-colors hover:bg-sidebar-hover hover:text-ink"
         >
           <PanelIcon />
+        </button>
+        <button
+          type="button"
+          onClick={() => void newDoc.create()}
+          aria-label="New doc"
+          title="New doc"
+          className="grid size-7 place-items-center rounded-[--radius-sm] text-ink-3 transition-colors hover:bg-sidebar-hover hover:text-ink"
+        >
+          <Glyph name="plus" size={14} />
         </button>
       </aside>
     );
@@ -126,79 +176,103 @@ function Sidebar({
   return (
     // z-10: the notifications panel pops out of this sidebar over the content
     // area. Without an explicit order on the aside, a content row that happens
-    // to sit under the panel can win the paint order and swallow its clicks —
-    // found when a taller setup guide pushed a row under "Mark all read".
-    <aside className="oa-fade sticky top-0 z-10 flex h-dvh w-[228px] shrink-0 flex-col border-r border-line bg-canvas">
-      <div className="flex h-11 shrink-0 items-center justify-between gap-1 px-2.5">
+    // to sit under the panel can win the paint order and swallow its clicks.
+    <aside className="oa-fade sticky top-0 z-10 flex h-dvh w-[248px] shrink-0 flex-col bg-sidebar">
+      <div className="flex shrink-0 items-center gap-1 px-3 pb-2 pt-3">
         <Link
           to="/"
-          className="rounded-[--radius-sm] px-1.5 py-1 text-[13px] font-semibold tracking-[-0.02em] text-ink transition-colors hover:bg-sunken"
+          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-[--radius-sm] px-1 py-1 transition-colors hover:bg-sidebar-hover"
         >
-          Open Artifact
+          <span
+            aria-hidden="true"
+            className="grid size-8 shrink-0 place-items-center rounded-[7px] bg-workspace text-[14px] font-semibold text-white"
+          >
+            O
+          </span>
+          <span className="min-w-0">
+            <span className="block truncate text-[14.5px] font-semibold leading-tight tracking-[-0.01em] text-ink">
+              Open Artifact
+            </span>
+            <span className="block truncate text-[10.5px] font-medium uppercase leading-tight tracking-[0.08em] text-ink-2">
+              {user.displayName ?? user.email.split('@')[0]}
+            </span>
+          </span>
         </Link>
         <button
           type="button"
           onClick={onToggle}
           aria-label="Hide sidebar"
           aria-expanded
-          className="grid size-7 place-items-center rounded-[--radius-sm] text-ink-3 transition-colors hover:bg-sunken hover:text-ink"
+          className="grid size-7 shrink-0 place-items-center rounded-[--radius-sm] text-ink-3 transition-colors hover:bg-sidebar-hover hover:text-ink"
         >
           <PanelIcon />
         </button>
       </div>
 
-      <nav className="oa-scroll flex-1 overflow-y-auto px-2 pb-3">
+      <nav aria-label="Workspace" className="oa-scroll flex-1 overflow-y-auto px-2.5 pb-3">
+        <div className="flex flex-col gap-px">
+          <NavRow to="/" icon="home" label="Home" active={path === '/' || path === '/login'} />
+          <button
+            type="button"
+            onClick={openSearch}
+            className="flex items-center gap-2.5 rounded-[--radius-sm] px-2.5 py-[6px] text-left text-[14px] text-ink-2 transition-colors hover:bg-sidebar-hover hover:text-ink"
+          >
+            <span aria-hidden="true" className="w-[15px] text-center text-[14px] text-ink-3">⌕</span>
+            <span className="flex-1">Search</span>
+            <kbd className="rounded border border-line px-1 text-[10.5px] text-ink-3">⌘K</kbd>
+          </button>
+          <button
+            type="button"
+            onClick={() => void newDoc.create()}
+            disabled={newDoc.busy}
+            className="flex items-center gap-2.5 rounded-[--radius-sm] px-2.5 py-[6px] text-left text-[14px] text-ink-2 transition-colors hover:bg-sidebar-hover hover:text-ink disabled:opacity-60"
+          >
+            <Glyph name="doc" size={15} className="text-ink-3" />
+            {newDoc.busy ? 'Making a doc…' : 'New doc'}
+          </button>
+          <button
+            type="button"
+            onClick={() => requestNewDoc({ folderId: null, onCreated: data.refresh ?? noop, mode: 'import' })}
+            className="flex items-center gap-2.5 rounded-[--radius-sm] px-2.5 py-[6px] text-left text-[14px] text-ink-2 transition-colors hover:bg-sidebar-hover hover:text-ink"
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="text-ink-3">
+              <path d="M8 2.5v8M4.75 7.25 8 10.5l3.25-3.25M2.5 10.5v1.75c0 .69.56 1.25 1.25 1.25h8.5c.69 0 1.25-.56 1.25-1.25V10.5" />
+            </svg>
+            Import
+          </button>
+        </div>
+        {newDoc.error && (
+          <p role="alert" className="mx-1 mt-1 rounded-[--radius-sm] bg-danger-wash px-2 py-1.5 text-[12px] text-danger">
+            {newDoc.error}
+          </p>
+        )}
+
         {/* An obvious way in for somebody who has not connected an assistant yet
-            — usually a person a document was shared with. Styled to catch the eye
-            the way a "new feature" highlight does, and it goes to the setup guide.
-            Gone the moment they connect one. */}
+            — usually a person a document was shared with. Gone the moment they
+            connect one. */}
         {notConnected && <PublishHighlight />}
 
         {starred.length > 0 && (
           <Section title="Starred" count={starred.length} loading={false}>
-            {starred.map(({ artifact, subtitle }) => (
-              <ArtifactLink
-                key={artifact.id}
-                to={`/a/${artifact.slug}`}
-                title={artifact.title}
-                subtitle={subtitle}
-                active={path === `/a/${artifact.slug}`}
-                type={artifact.type}
-                starred
-                onToggleStar={() => stars.toggle(artifact.id)}
-              />
-            ))}
+            {starred.map(({ artifact, subtitle }) => row(artifact, { subtitle }))}
           </Section>
         )}
 
-        <Section title="Yours" count={data.mine.length} loading={data.loading}>
-          {data.mine.map((artifact) => (
-            <ArtifactLink
-              key={artifact.id}
-              to={`/a/${artifact.slug}`}
-              title={artifact.title}
-              active={path === `/a/${artifact.slug}`}
-              type={artifact.type}
-              starred={stars.isStarred(artifact.id)}
-              onToggleStar={() => stars.toggle(artifact.id)}
-            />
-          ))}
+        <FoldersSection
+          onNewDoc={(folderId) => void newDoc.create(folderId)}
+          renderArtifact={(artifactId, depth) => {
+            const entry = known.get(artifactId);
+            return entry ? row(entry.artifact, { subtitle: entry.subtitle, depth }) : null;
+          }}
+        />
+
+        <Section title="Yours" count={mine.length} loading={data.loading} unfileOnDrop>
+          {mine.map((artifact) => row(artifact))}
           {!data.loading && data.mine.length === 0 && <Nothing>Nothing published yet</Nothing>}
         </Section>
 
-        <Section title="Shared with you" count={data.shared.length} loading={data.loading}>
-          {data.shared.map((artifact) => (
-            <ArtifactLink
-              key={artifact.id}
-              to={`/a/${artifact.slug}`}
-              title={artifact.title}
-              subtitle={artifact.ownerName ?? artifact.ownerEmail ?? undefined}
-              active={path === `/a/${artifact.slug}`}
-              type={artifact.type}
-              starred={stars.isStarred(artifact.id)}
-              onToggleStar={() => stars.toggle(artifact.id)}
-            />
-          ))}
+        <Section title="Shared with you" count={shared.length} loading={data.loading} unfileOnDrop>
+          {shared.map((artifact) => row(artifact, { subtitle: artifact.ownerName ?? artifact.ownerEmail ?? undefined }))}
           {!data.loading && data.shared.length === 0 && <Nothing>Nothing yet</Nothing>}
         </Section>
       </nav>
@@ -208,75 +282,189 @@ function Sidebar({
   );
 }
 
+function noop(): void {}
+
+function NavRow({
+  to,
+  icon,
+  label,
+  active,
+}: {
+  to: string;
+  icon: React.ComponentProps<typeof Glyph>['name'];
+  label: string;
+  active: boolean;
+}) {
+  return (
+    <Link
+      to={to}
+      className={[
+        'flex items-center gap-2.5 rounded-[--radius-sm] px-2.5 py-[6px] text-[14px] transition-colors',
+        active ? 'bg-sidebar-active font-medium text-ink' : 'text-ink-2 hover:bg-sidebar-hover hover:text-ink',
+      ].join(' ')}
+    >
+      <Glyph name={icon} size={15} className={active ? 'text-ink' : 'text-ink-3'} />
+      {label}
+    </Link>
+  );
+}
+
 function Section({
   title,
   count,
   loading,
+  unfileOnDrop = false,
   children,
 }: {
   title: string;
   count: number;
   loading: boolean;
+  /** Dropping a filed artifact here takes it out of its folder. */
+  unfileOnDrop?: boolean;
   children: React.ReactNode;
 }) {
+  const folders = useFolders();
+  const [dropping, setDropping] = useState(false);
+
   return (
-    <section className="mt-3 first:mt-1">
-      <div className="flex items-center gap-1.5 px-1.5 py-1">
-        <h2 className="text-[11px] font-semibold uppercase tracking-[0.05em] text-ink-3">
-          {title}
-        </h2>
+    <section
+      className={['mt-4 rounded-[--radius-sm]', dropping ? 'bg-accent-wash outline outline-[1.5px] outline-accent' : ''].join(' ')}
+      onDragOver={(event) => {
+        if (!unfileOnDrop || !isArtifactDrag(event)) return;
+        event.preventDefault();
+        setDropping(true);
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropping(false);
+      }}
+      onDrop={(event) => {
+        setDropping(false);
+        const artifactId = event.dataTransfer.getData(ARTIFACT_DRAG);
+        if (unfileOnDrop && artifactId) folders.fileArtifact(artifactId, null);
+      }}
+    >
+      <div className="flex items-center gap-1.5 px-2.5 py-1">
+        <h2 className="text-[11px] font-semibold uppercase tracking-[0.09em] text-ink-3">{title}</h2>
         {loading ? (
           <Spinner className="text-ink-3" />
         ) : (
           count > 0 && <span className="text-[11px] tabular-nums text-ink-3">{count}</span>
         )}
       </div>
-      <div className="flex flex-col">{children}</div>
+      <div className="flex flex-col gap-px">{children}</div>
     </section>
   );
 }
 
 function ArtifactLink({
-  to,
-  title,
+  artifact,
   subtitle,
+  depth,
   active,
-  type,
   starred = false,
   onToggleStar,
 }: {
-  to: string;
-  title: string;
+  artifact: ArtifactSummary;
   subtitle?: string;
+  depth: number;
   active: boolean;
-  type: 'markdown' | 'html';
   starred?: boolean;
-  /** Left out for a row that has no star control, like a loading placeholder. */
   onToggleStar?: () => void;
 }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const folders = useFolders();
+  const filed = folders.folderOf(artifact.id) !== null;
+
   return (
-    <Link
-      to={to}
+    <div
+      draggable
+      onDragStart={(event) => startArtifactDrag(event, artifact.id, artifact.title)}
       className={[
-        'group flex items-center gap-2 rounded-[--radius-sm] px-1.5 py-[5px] transition-colors',
-        active ? 'bg-sunken text-ink' : 'text-ink-2 hover:bg-sunken hover:text-ink',
+        'group relative flex items-center rounded-[--radius-sm] transition-colors',
+        active ? 'bg-sidebar-active text-ink' : 'text-ink-2 hover:bg-sidebar-hover hover:text-ink',
       ].join(' ')}
     >
-      <TypeIcon type={type} />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[12.5px] leading-[1.35]">{title}</span>
-        {subtitle && <span className="block truncate text-[11px] text-ink-3">{subtitle}</span>}
+      <Link
+        to={`/a/${artifact.slug}`}
+        className="flex min-w-0 flex-1 items-center gap-2 py-[5px] pr-1"
+      >
+        {/* Inside a folder, the badge lines up with that folder's own subfolder icons. */}
+        <span style={{ width: depth === 0 ? 10 : 18 + depth * 14 }} className="shrink-0" aria-hidden="true" />
+        <TypeIcon type={artifact.type} />
+        <span className="min-w-0 flex-1">
+          <span className={['block truncate text-[13.5px] leading-[1.35]', active ? 'font-medium' : ''].join(' ')}>
+            {artifact.title}
+          </span>
+          {subtitle && <span className="block truncate text-[11px] text-ink-3">{subtitle}</span>}
+        </span>
+      </Link>
+      <span className="flex shrink-0 items-center pr-1">
+        {onToggleStar && <StarToggle starred={starred} onToggle={onToggleStar} />}
+        <button
+          ref={menuButton}
+          type="button"
+          aria-label={`Options for ${artifact.title}`}
+          aria-haspopup="menu"
+          aria-expanded={menuOpen || moving}
+          onClick={() => setMenuOpen((wasOpen) => !wasOpen)}
+          className={[
+            'grid size-5 place-items-center rounded-[--radius-xs] text-ink-3 hover:bg-sidebar-active hover:text-ink focus-visible:opacity-100',
+            menuOpen || moving ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
+          ].join(' ')}
+        >
+          <Glyph name="dots" size={13} />
+        </button>
       </span>
-      {onToggleStar && <StarToggle starred={starred} onToggle={onToggleStar} />}
-    </Link>
+
+      <Popover anchor={menuButton.current} open={menuOpen} onClose={() => setMenuOpen(false)} label={`Options for ${artifact.title}`} width={210}>
+        <MenuItem
+          icon="move"
+          onSelect={() => {
+            setMenuOpen(false);
+            setMoving(true);
+          }}
+        >
+          Move to…
+        </MenuItem>
+        {filed && (
+          <MenuItem
+            icon="out"
+            onSelect={() => {
+              setMenuOpen(false);
+              folders.fileArtifact(artifact.id, null);
+            }}
+          >
+            Remove from folder
+          </MenuItem>
+        )}
+        {onToggleStar && (
+          <MenuItem
+            icon="star"
+            onSelect={() => {
+              setMenuOpen(false);
+              onToggleStar();
+            }}
+          >
+            {starred ? 'Remove star' : 'Star'}
+          </MenuItem>
+        )}
+      </Popover>
+      <MoveToPopover
+        anchor={menuButton.current}
+        open={moving}
+        onClose={() => setMoving(false)}
+        artifactId={artifact.id}
+        artifactTitle={artifact.title}
+      />
+    </div>
   );
 }
 
 /**
- * The star on a sidebar row. It lives inside the row's link, so a click on it
- * must not also follow the link — hence stopping the event before the anchor
- * sees it. A set star is always shown; an unset one appears on hover, so a row
- * stays quiet until you reach for it.
+ * The star on a sidebar row. A set star is always shown; an unset one appears
+ * on hover, so a row stays quiet until you reach for it.
  */
 function StarToggle({ starred, onToggle }: { starred: boolean; onToggle: () => void }) {
   return (
@@ -295,7 +483,7 @@ function StarToggle({ starred, onToggle }: { starred: boolean; onToggle: () => v
           ? 'opacity-100'
           : 'text-ink-3 opacity-0 hover:text-ink focus-visible:opacity-100 group-hover:opacity-100',
       ].join(' ')}
-      style={starred ? { color: 'oklch(74% 0.15 78)' } : undefined}
+      style={starred ? { color: '#f5a524' } : undefined}
     >
       <StarIcon filled={starred} />
     </button>
@@ -404,7 +592,7 @@ function AccountRow() {
   }, [menuOpen]);
 
   return (
-    <div className="relative shrink-0 border-t border-line p-2">
+    <div className="relative shrink-0 border-t border-line-2 px-2.5 py-2">
       <NotificationsButton
         unread={unread}
         open={bellOpen}
@@ -427,11 +615,11 @@ function AccountRow() {
           onClick={() => navigate('/settings/sessions')}
           className={[
             'flex min-w-0 flex-1 items-center gap-2 rounded-[--radius-sm] px-1.5 py-1.5 text-left transition-colors',
-            path.startsWith('/settings') ? 'bg-sunken' : 'hover:bg-sunken',
+            path.startsWith('/settings') ? 'bg-sidebar-active' : 'hover:bg-sidebar-hover',
           ].join(' ')}
         >
           <Avatar email={user.email} />
-          <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink">
+          <span className="min-w-0 flex-1 truncate text-[13.5px] text-ink">
             {user.displayName ?? user.email}
           </span>
         </button>
@@ -445,7 +633,7 @@ function AccountRow() {
             aria-expanded={menuOpen}
             className={[
               'grid size-7 place-items-center rounded-[--radius-sm] transition-colors',
-              menuOpen ? 'bg-sunken text-ink' : 'text-ink-3 hover:bg-sunken hover:text-ink',
+              menuOpen ? 'bg-sidebar-active text-ink' : 'text-ink-3 hover:bg-sidebar-hover hover:text-ink',
             ].join(' ')}
           >
             <GearIcon />
@@ -555,13 +743,13 @@ export function Avatar({ email, size = 20 }: { email: string; size?: number }) {
   );
 }
 
-function TypeIcon({ type }: { type: 'markdown' | 'html' }) {
+function TypeIcon({ type }: { type: ArtifactType }) {
   return (
     <span
       aria-hidden="true"
-      className="grid size-4 shrink-0 place-items-center rounded-[3px] border border-line text-[7px] font-bold uppercase tracking-tight text-ink-3"
+      className="grid size-[17px] shrink-0 place-items-center rounded-[4px] border border-line bg-surface text-[8px] font-bold uppercase tracking-tight text-ink-2"
     >
-      {type === 'markdown' ? 'M' : 'H'}
+      {TYPE_LETTER[type]}
     </span>
   );
 }

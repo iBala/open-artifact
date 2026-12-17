@@ -1,0 +1,235 @@
+/**
+ * Files used by artifacts: images, video, audio, PDFs and attachments.
+ *
+ * Bytes are stored once per sha256, so the same image pasted into ten docs is
+ * kept once. Each upload still gets its own row tied to one artifact, and is
+ * served under that artifact's access rules. Nobody can reach a file by its
+ * hash, only by the row id of an asset on an artifact they can open.
+ *
+ * What an upload claims to be is not trusted. The content type served is the
+ * one we work out from the bytes for the types we render inline; anything else
+ * is served as a download.
+ */
+
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, rename, writeFile, access } from 'node:fs/promises';
+import { join } from 'node:path';
+import { and, eq, inArray } from 'drizzle-orm';
+import type { Db } from '../db/index.js';
+import { artifacts, assets, type AssetRow } from '../db/schema.js';
+import { newId } from '../ids.js';
+import { nowIso } from '../time.js';
+import { ApiError, notFound } from '../errors.js';
+
+/** Where bytes live. On disk in production, in memory for tests. */
+export interface AssetStore {
+  put(sha256: string, bytes: Uint8Array): Promise<void>;
+  get(sha256: string): Promise<Uint8Array | null>;
+}
+
+export function diskAssetStore(root: string): AssetStore {
+  const pathOf = (sha256: string) => join(root, sha256.slice(0, 2), sha256);
+  return {
+    async put(sha256, bytes) {
+      const path = pathOf(sha256);
+      try {
+        await access(path);
+        return; // Already stored: same hash, same bytes.
+      } catch {
+        // Not there yet.
+      }
+      await mkdir(join(root, sha256.slice(0, 2)), { recursive: true });
+      // Write then rename, so a crash never leaves a half-written file under
+      // the name readers trust.
+      const temporary = `${path}.${process.pid}.${Date.now()}.tmp`;
+      await writeFile(temporary, bytes);
+      await rename(temporary, path);
+    },
+    async get(sha256) {
+      try {
+        return new Uint8Array(await readFile(pathOf(sha256)));
+      } catch {
+        return null;
+      }
+    },
+  };
+}
+
+export function memoryAssetStore(): AssetStore {
+  const files = new Map<string, Uint8Array>();
+  return {
+    async put(sha256, bytes) {
+      files.set(sha256, bytes);
+    },
+    async get(sha256) {
+      return files.get(sha256) ?? null;
+    },
+  };
+}
+
+/**
+ * Types served inline, each recognised by its leading bytes. SVG is not here on
+ * purpose: it can carry script, so it is only ever a download.
+ */
+const INLINE_TYPES: { type: string; matches: (bytes: Uint8Array) => boolean }[] = [
+  { type: 'image/png', matches: (b) => startsWith(b, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) },
+  { type: 'image/jpeg', matches: (b) => startsWith(b, [0xff, 0xd8, 0xff]) },
+  { type: 'image/gif', matches: (b) => ascii(b, 0, 6) === 'GIF87a' || ascii(b, 0, 6) === 'GIF89a' },
+  { type: 'image/webp', matches: (b) => ascii(b, 0, 4) === 'RIFF' && ascii(b, 8, 4) === 'WEBP' },
+  { type: 'image/avif', matches: (b) => ascii(b, 4, 4) === 'ftyp' && ['avif', 'avis'].includes(ascii(b, 8, 4)) },
+  { type: 'video/webm', matches: (b) => startsWith(b, [0x1a, 0x45, 0xdf, 0xa3]) },
+  {
+    type: 'video/mp4',
+    matches: (b) => ascii(b, 4, 4) === 'ftyp' && !['avif', 'avis', 'qt  '].includes(ascii(b, 8, 4)),
+  },
+  { type: 'audio/mpeg', matches: (b) => ascii(b, 0, 3) === 'ID3' || startsWith(b, [0xff, 0xfb]) },
+  { type: 'audio/ogg', matches: (b) => ascii(b, 0, 4) === 'OggS' },
+  { type: 'audio/wav', matches: (b) => ascii(b, 0, 4) === 'RIFF' && ascii(b, 8, 4) === 'WAVE' },
+  { type: 'application/pdf', matches: (b) => ascii(b, 0, 5) === '%PDF-' },
+];
+
+export const DOWNLOAD_TYPE = 'application/octet-stream';
+
+export interface AssetView {
+  id: string;
+  artifactId: string;
+  contentType: string;
+  bytes: number;
+  filename: string | null;
+  /** Shown inline by the browser, rather than downloaded. */
+  inline: boolean;
+  url: string;
+  createdAt: string;
+}
+
+export class AssetService {
+  private readonly db: Db;
+  private readonly store: AssetStore;
+  private readonly maxAssetBytes: number;
+
+  constructor(options: { db: Db; store: AssetStore; maxAssetBytes: number }) {
+    this.db = options.db;
+    this.store = options.store;
+    this.maxAssetBytes = options.maxAssetBytes;
+  }
+
+  get maxBytes(): number {
+    return this.maxAssetBytes;
+  }
+
+  async upload(input: {
+    artifactId: string;
+    uploadedByUserId: string;
+    bytes: Uint8Array;
+    filename: string | null;
+  }): Promise<AssetView> {
+    if (input.bytes.byteLength === 0) {
+      throw new ApiError('validation_failed', 'The file is empty.');
+    }
+    const sha256 = createHash('sha256').update(input.bytes).digest('hex');
+    await this.store.put(sha256, input.bytes);
+
+    const row: AssetRow = {
+      id: newId('ast'),
+      artifactId: input.artifactId,
+      uploadedByUserId: input.uploadedByUserId,
+      contentType: sniffType(input.bytes),
+      bytes: input.bytes.byteLength,
+      sha256,
+      filename: cleanFilename(input.filename),
+      createdAt: nowIso(),
+    };
+    this.db.insert(assets).values(row).run();
+    return toView(row);
+  }
+
+  /** The row, for an access check against its artifact before reading bytes. */
+  row(assetId: string): AssetRow {
+    const row = this.db.select().from(assets).where(eq(assets.id, assetId)).get();
+    if (!row) throw notFound('file');
+    return row;
+  }
+
+  async bytesOf(row: AssetRow): Promise<Uint8Array> {
+    const bytes = await this.store.get(row.sha256);
+    // The row outlived its bytes. Say so plainly rather than serve nothing.
+    if (!bytes) throw new ApiError('gone', 'This file is no longer stored on this instance.');
+    return bytes;
+  }
+
+  listFor(artifactId: string): AssetView[] {
+    return this.db.select().from(assets).where(eq(assets.artifactId, artifactId)).all().map(toView);
+  }
+
+  /** Bytes of every asset on artifacts this person owns, for their quota. */
+  bytesOwnedBy(ownerId: string): number {
+    const owned = this.db
+      .select({ id: artifacts.id })
+      .from(artifacts)
+      .where(eq(artifacts.ownerId, ownerId))
+      .all()
+      .map((row) => row.id);
+    if (owned.length === 0) return 0;
+    return this.db
+      .select()
+      .from(assets)
+      .where(inArray(assets.artifactId, owned))
+      .all()
+      .reduce((total, row) => total + row.bytes, 0);
+  }
+
+  /** True if this asset belongs to this artifact, for embedding checks. */
+  belongsTo(assetId: string, artifactId: string): boolean {
+    return (
+      this.db
+        .select()
+        .from(assets)
+        .where(and(eq(assets.id, assetId), eq(assets.artifactId, artifactId)))
+        .get() !== undefined
+    );
+  }
+}
+
+export function sniffType(bytes: Uint8Array): string {
+  return INLINE_TYPES.find((candidate) => candidate.matches(bytes))?.type ?? DOWNLOAD_TYPE;
+}
+
+export function assetUrl(assetId: string): string {
+  return `/api/assets/${assetId}`;
+}
+
+function toView(row: AssetRow): AssetView {
+  return {
+    id: row.id,
+    artifactId: row.artifactId,
+    contentType: row.contentType,
+    bytes: row.bytes,
+    filename: row.filename,
+    inline: row.contentType !== DOWNLOAD_TYPE,
+    url: assetUrl(row.id),
+    createdAt: row.createdAt,
+  };
+}
+
+/**
+ * A filename kept only for the download's suggested name. Paths, control
+ * characters and quotes are stripped, so it can never steer anything.
+ */
+function cleanFilename(name: string | null): string | null {
+  if (!name) return null;
+  const base = name.split(/[\\/]/).pop() ?? '';
+  const cleaned = [...base]
+    .filter((char) => char.charCodeAt(0) > 0x1f && char.charCodeAt(0) !== 0x7f && char !== '"')
+    .join('')
+    .trim()
+    .slice(0, 200);
+  return cleaned || null;
+}
+
+function startsWith(bytes: Uint8Array, prefix: number[]): boolean {
+  return prefix.every((value, index) => bytes[index] === value);
+}
+
+function ascii(bytes: Uint8Array, start: number, length: number): string {
+  return String.fromCharCode(...bytes.subarray(start, start + length));
+}

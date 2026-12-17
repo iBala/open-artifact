@@ -6,6 +6,7 @@
  * confirms it exists.
  */
 
+import { DEFAULT_SHARE_ROLE, type ShareRole } from '@open-artifact/shared';
 import type { Hono } from 'hono';
 import type { AppContext, AppEnv } from '../app.js';
 import { ApiError } from '../../errors.js';
@@ -33,6 +34,14 @@ export function registerSharingRoutes(app: Hono<AppEnv>, context: AppContext): v
   });
 
   /** Loads the artifact and checks the caller owns it. */
+  // Any change to who can reach an artifact drops its live connections, so each
+  // reconnects under the new rules: a revoked person is cut off, a downgraded
+  // editor comes back read-only, and an upgraded viewer can start editing.
+  app.use('/api/artifacts/:id/sharing/*', async (c, next) => {
+    await next();
+    if (c.req.method !== 'GET' && c.res.status < 300) context.realtime.reauthorize(c.req.param('id'));
+  });
+
   function ownedArtifact(id: string, user: Parameters<typeof requireAccess>[0]) {
     const artifact = artifacts.get(id);
     requireAccess(user, sharing.accessFactsFor(artifact), 'manage');
@@ -55,7 +64,12 @@ export function registerSharingRoutes(app: Hono<AppEnv>, context: AppContext): v
       throw new ApiError('validation_failed', 'email is required.');
     }
 
-    const { share, isNew } = sharing.shareWithEmail(artifact.id, body.email, user.id);
+    const { share, isNew } = sharing.shareWithEmail(
+      artifact.id,
+      body.email,
+      user.id,
+      roleFrom(body.role),
+    );
 
     // Only a new share sends an email. Sharing the same artifact with the same
     // person again, which happens when somebody re-opens the dialog and adds a
@@ -113,7 +127,7 @@ export function registerSharingRoutes(app: Hono<AppEnv>, context: AppContext): v
       throw new ApiError('validation_failed', 'domain is required.');
     }
 
-    const { isNew } = sharing.shareWithDomain(artifact.id, body.domain, user.id);
+    const { isNew } = sharing.shareWithDomain(artifact.id, body.domain, user.id, roleFrom(body.role));
     return c.json(sharing.state(artifact.id), isNew ? 201 : 200);
   });
 
@@ -205,4 +219,10 @@ export function registerSharingRoutes(app: Hono<AppEnv>, context: AppContext): v
   });
 }
 
-
+/**
+ * The role asked for, or the default when none was. Anything else is passed on
+ * as-is so the service refuses it with a message naming the valid roles.
+ */
+function roleFrom(value: unknown): ShareRole {
+  return value === undefined ? DEFAULT_SHARE_ROLE : (value as ShareRole);
+}

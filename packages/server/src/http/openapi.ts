@@ -363,6 +363,336 @@ export const API_OPERATIONS: Record<string, Operation> = {
       '404': 'No such artifact, or you cannot see it',
     },
   },
+  'POST /api/artifacts/:id/assets': {
+    summary: 'Upload a file to an artifact',
+    description:
+      'The body is the raw bytes, with ?filename= for its name. Needs edit access. The type is worked out from the bytes: PNG, JPEG, GIF, WebP, AVIF, MP4, WebM, MP3, Ogg, WAV and PDF are shown inline; anything else, SVG included, is a download. Counts toward the owner’s storage.',
+    auth: 'required',
+    responses: {
+      '201': 'Stored, with its URL',
+      '400': 'Empty, or over the owner’s storage',
+      '401': 'Not signed in',
+      '404': 'No such artifact you can edit',
+      '413': 'Larger than this instance accepts',
+    },
+  },
+  'GET /api/artifacts/:id/assets': {
+    summary: 'The files on an artifact',
+    auth: 'optional',
+    responses: { '200': '{ assets }', '404': 'No such artifact you can open' },
+  },
+  'GET /api/assets/:id': {
+    summary: 'A file',
+    description: 'Served under the access rules of the artifact it belongs to, checked every time.',
+    auth: 'optional',
+    responses: {
+      '200': 'The bytes',
+      '304': 'Unchanged',
+      '404': 'No such file on an artifact you can open',
+      '410': 'The file is no longer stored',
+    },
+  },
+  'PUT /api/artifacts/:id/sharing/verification': {
+    summary: 'Require readers of a public link to verify their email',
+    description:
+      'Body: any of { required, domains, blockCopy }. With required on, a public link sends nothing of the content until the reader proves their address with a one-time code, or is signed in with it. domains limits readers to those email domains; an empty list allows any. blockCopy discourages copying and downloading, which a browser cannot truly prevent. Owner only.',
+    auth: 'required',
+    responses: { '200': 'The sharing state', '400': 'A domain that is not one', '401': 'Not signed in', '404': 'No such artifact of yours' },
+  },
+  'PUT /api/artifacts/:id/sharing/ai': {
+    summary: 'Set what connected agents may do to this doc',
+    description: 'Body: { mode: "suggest" | "direct" }. Suggest, the default, makes agent edits arrive as suggestions. Owner only.',
+    auth: 'required',
+    responses: { '200': 'The sharing state', '400': 'An unknown mode', '401': 'Not signed in', '404': 'No such artifact of yours' },
+  },
+  'GET /api/artifacts/:id/sharing/readers': {
+    summary: 'Who verified to read a protected link',
+    description: 'Each reader’s address, when they first verified, when they last opened it, and how often. Owner only.',
+    auth: 'required',
+    responses: { '200': '{ readers }', '401': 'Not signed in', '404': 'No such artifact of yours' },
+  },
+  'POST /api/artifacts/by-slug/:slug/reader/code': {
+    summary: 'Ask for a code to read a protected link',
+    description: 'Body: { email }. Emails a six-digit code if the address is allowed by the owner’s domain limit. Rate limited like sign-in codes.',
+    auth: 'none',
+    responses: { '200': 'Sent', '400': 'Not an allowed address', '404': 'No such protected link', '429': 'Too many requests' },
+  },
+  'POST /api/artifacts/by-slug/:slug/reader/verify': {
+    summary: 'Prove the code and open a protected link',
+    description: 'Body: { email, code }. Sets a reader pass for this artifact only, good for 30 days, and records the read for the owner. Does not sign in or create an account.',
+    auth: 'none',
+    responses: { '200': 'Verified', '400': 'Not an allowed address', '401': 'Wrong or expired code', '404': 'No such protected link', '429': 'Too many requests' },
+  },
+  'GET /api/ai/status': {
+    summary: 'Whether the server’s AI is on, and your allowance today',
+    description: 'available is false when no key is set or the instance is over its monthly limit; the app then hides every AI control. admin says whether you may change the AI settings.',
+    auth: 'optional',
+    responses: { '200': '{ available, usedToday, dailyLimit, admin }' },
+  },
+  'POST /api/artifacts/:id/ai/ask': {
+    summary: 'Ask AI in the editor',
+    description:
+      'Body: { action, prompt?, selection?, tone?, language? }. action is one of continue, improve, shorten, lengthen, fix, tone, simplify, translate, summarise, actions, table, list, diagram, draft or custom (with prompt). Returns { markdown }, a preview the person accepts or discards. Needs comment access to a doc, and counts toward your daily AI allowance.',
+    auth: 'required',
+    responses: {
+      '200': '{ markdown }',
+      '400': 'Unknown action, AI not set up, or over the daily limit',
+      '401': 'Not signed in',
+      '404': 'No such doc you can comment on',
+    },
+  },
+  'GET /api/admin/ai': {
+    summary: 'The AI settings (admins only)',
+    description: 'Never returns the key, only whether there is one and its last four characters. Admins are named in ADMIN_EMAILS.',
+    auth: 'required',
+    responses: { '200': 'The settings', '401': 'Not signed in', '404': 'Not an admin' },
+  },
+  'PUT /api/admin/ai': {
+    summary: 'Change the AI settings (admins only)',
+    description: 'Any of { apiKey (null clears it), model, userDailyLimit, instanceMonthlyLimit }. The key is stored encrypted.',
+    auth: 'required',
+    responses: { '200': 'The settings', '400': 'A value that is not allowed', '401': 'Not signed in', '404': 'Not an admin' },
+  },
+  'POST /api/comments/threads/:threadId/ai': {
+    summary: 'Ask the AI, or your agent, to answer a thread',
+    description:
+      'Body: { to: "ai" | "agent" }. "ai" has the server’s AI reply in the thread within seconds, with suggestions on the doc if the thread asks for a change. "agent" queues the thread for your connected agent, which answers over MCP. Writing @AI or @agent in a comment does the same.',
+    auth: 'required',
+    responses: { '200': 'The thread', '400': 'AI is not set up', '401': 'Not signed in', '404': 'No such thread you can comment on' },
+  },
+  'PUT /api/comments/:commentId/reactions': {
+    summary: 'React to a comment with an emoji, or take it back',
+    description: 'Body: { emoji, on? }. on false takes your reaction back. One of each emoji per person.',
+    auth: 'required',
+    responses: { '200': '{ reactions }', '400': 'Not a single emoji', '401': 'Not signed in', '404': 'No such comment you can comment on' },
+  },
+  'POST /api/artifacts/:id/suggestions': {
+    summary: 'Suggest changes to a doc by block id',
+    description:
+      'Body: { ops, threadId? }, the same ops as edit_doc. They land as suggestions for somebody who can edit to accept or reject; nothing changes directly. Needs comment access.',
+    auth: 'required',
+    responses: { '200': 'What was suggested', '400': 'An op was refused; the message says which and why', '401': 'Not signed in', '404': 'No such doc you can comment on' },
+  },
+  'GET /api/artifacts/:id/versions': {
+    summary: 'A doc’s version history',
+    description: 'Newest first, with why each was recorded (idle, saved, restore, agent, ai), its name if it was given one, and who.',
+    auth: 'optional',
+    responses: { '200': '{ versions }', '404': 'No such doc you can open' },
+  },
+  'GET /api/artifacts/:id/versions/:version': {
+    summary: 'One version of a doc, as Markdown',
+    auth: 'optional',
+    responses: { '200': '{ version, title, content }', '404': 'No such version' },
+  },
+  'GET /api/artifacts/:id/versions/:from/diff/:to': {
+    summary: 'What changed between two versions, word by word',
+    auth: 'optional',
+    responses: { '200': '{ from, to, parts: [{ kind: same | added | removed, text }] }', '404': 'No such version' },
+  },
+  'POST /api/artifacts/:id/versions': {
+    summary: 'Save a version, optionally with a name',
+    description: 'Body: { label? }. If nothing changed since the last version, that one is named instead. Needs edit access.',
+    auth: 'required',
+    responses: { '201': 'The version', '401': 'Not signed in', '404': 'No such doc you can edit' },
+  },
+  'POST /api/artifacts/:id/versions/:version/restore': {
+    summary: 'Restore an old version',
+    description: 'Puts its text back for everybody editing, and records that as a new version. History is never rewritten. Needs edit access.',
+    auth: 'required',
+    responses: { '201': 'The new version', '401': 'Not signed in', '404': 'No such doc or version' },
+  },
+  'GET /api/artifacts/:id/doc': {
+    summary: 'Read a doc by block',
+    description:
+      'Extended Markdown with each block\'s id as <!-- b:id --> (?ids=false leaves them out), or ?format=json. Includes the revision to pass as ifRevision. ?suggestions=accept reads as if every pending suggestion were accepted.',
+    auth: 'optional',
+    responses: { '200': '{ id, revision, markdown | doc }', '404': 'No such doc you can open', '400': 'Not a doc' },
+  },
+  'POST /api/artifacts/:id/ops': {
+    summary: 'Edit a doc by block',
+    description:
+      'Body: { ops, mode?, ifRevision?, threadId? }. Ops: insert, replace, update, setText, move, delete, by block id (see the doc_guide MCP tool). The batch lands whole or not at all. mode "suggest" (default) needs comment access; "direct" needs edit access, and with an API token also needs the owner to allow agents to edit directly.',
+    auth: 'required',
+    responses: {
+      '200': '{ ok, applied, suggestionIds, revision }',
+      '400': 'A bad op, with errors naming each one and what to do',
+      '401': 'Not signed in',
+      '403': 'Not allowed to change it, or not directly',
+      '404': 'No such doc you can open',
+      '409': 'The doc changed since ifRevision',
+    },
+  },
+  'GET /api/artifacts/:id/page': {
+    summary: 'A doc’s page: icon, settings, parent, sub-pages and backlinks',
+    description:
+      'Sub-pages and backlinks list only docs you can open. settings is { fullWidth, smallText, font, locked }.',
+    auth: 'optional',
+    responses: { '200': 'The page', '404': 'No such artifact you can open' },
+  },
+  'PATCH /api/artifacts/:id/page': {
+    summary: 'Change a doc’s icon or page settings',
+    description:
+      'Body: { icon?, settings? }. icon is an emoji, or null to remove it. Needs edit access. Locking a page makes it read-only for everyone until an editor unlocks it.',
+    auth: 'required',
+    responses: {
+      '200': 'Changed',
+      '400': 'An icon or setting that is not allowed',
+      '401': 'Not signed in',
+      '404': 'No such doc you can edit',
+    },
+  },
+  'POST /api/artifacts/:id/subpages': {
+    summary: 'Make a sub-page under a doc',
+    description:
+      'Body: { title? }. Needs edit access to the parent. The sub-page is shared as its parent is, and belongs to you.',
+    auth: 'required',
+    responses: { '201': 'Made', '401': 'Not signed in', '404': 'No such doc you can edit' },
+  },
+  'GET /api/page-tree': {
+    summary: 'Sub-pages you can open, by parent',
+    auth: 'required',
+    responses: { '200': '{ children: { parentId: [page] } }', '401': 'Not signed in' },
+  },
+  'GET /api/search': {
+    summary: 'Search titles and text of what you can open',
+    description: '?q= the words to find. Up to 20 results, title matches first. With no q, your most recently changed.',
+    auth: 'required',
+    responses: { '200': '{ results }', '401': 'Not signed in' },
+  },
+  'GET /embed': {
+    summary: 'A page framing one allowed embed',
+    description:
+      '?url= a YouTube, Vimeo, Loom, Figma, Google Maps, Google Docs, X, Gist, CodePen, Miro, Typeform or Spotify link. Docs frame embeds through this page, so the app only ever frames its own origin.',
+    auth: 'optional',
+    responses: { '200': 'The framing page', '404': 'Not a link this instance embeds' },
+  },
+  'GET /api/templates': {
+    summary: 'The template gallery: categories, built-in templates and your own',
+    description: 'Works signed out (built-ins only). aiFill says whether this instance can fill a template from a brief.',
+    auth: 'optional',
+    responses: { '200': '{ categories, templates, aiFill }' },
+  },
+  'GET /api/templates/:id': {
+    summary: 'One template, with its fields and Markdown body',
+    auth: 'optional',
+    responses: { '200': 'The template', '404': 'No such template, or a personal one that is not yours' },
+  },
+  'POST /api/templates/:id/render': {
+    summary: 'The template with values filled in, for a live preview',
+    description: 'Body: { fields: { key: text } }. Empty fields show as [Label]. Returns { markdown, html }; the html is sanitized.',
+    auth: 'optional',
+    responses: { '200': '{ markdown, html }', '404': 'No such template' },
+  },
+  'POST /api/templates/:id/use': {
+    summary: 'Make a new doc from a template',
+    description: 'Body: { fields?, folderId? }. The doc is yours and private, filed into the folder when one is given.',
+    auth: 'required',
+    responses: { '201': 'The new doc, with its url', '400': 'Bad fields or folder', '401': 'Not signed in', '404': 'No such template' },
+  },
+  'POST /api/templates/:id/fill': {
+    summary: "Fill a template's fields from a one-line brief, using this instance's AI",
+    description: 'Body: { brief }. Returns { fields } for the person to check before making the doc. Nothing is saved.',
+    auth: 'required',
+    responses: { '200': '{ fields }', '400': 'No brief, or AI is not set up here', '401': 'Not signed in', '429': 'Too many fills this hour' },
+  },
+  'POST /api/templates/suggest': {
+    summary: 'Pick the template that fits a brief, and fill it in',
+    description: 'Body: { brief }. Uses this instance\'s AI. Returns { templateId, fields }; nothing is made until the doc is created with /use.',
+    auth: 'required',
+    responses: { '200': '{ templateId, fields }', '400': 'No brief, no fitting template, or AI is not set up here', '401': 'Not signed in', '429': 'Too many this hour' },
+  },
+  'DELETE /api/templates/:id': {
+    summary: 'Delete one of your own templates',
+    auth: 'required',
+    responses: { '204': 'Deleted', '400': 'Built-in templates cannot be deleted', '401': 'Not signed in', '404': 'Not one of yours' },
+  },
+  'POST /api/artifacts/:id/template': {
+    summary: 'Save a doc you can open as one of your templates',
+    description: 'Body: { title, category?, description? }. Any {{field}} placeholders in the doc become the template\'s fields.',
+    auth: 'required',
+    responses: { '201': 'The new template', '400': 'Not a doc, or too many templates', '401': 'Not signed in', '404': 'No such doc' },
+  },
+  'POST /api/import': {
+    summary: 'Import a document as a new doc',
+    description:
+      'Send the file as the raw body with ?filename=name.docx, or as multipart form data in a field called file. Accepts .docx, .doc, .odt, .rtf, .md, .html and .txt, up to 50 MB. ?folderId= files the new doc. Returns { artifact, report }, where report lists anything that changed on the way in.',
+    auth: 'required',
+    responses: {
+      '201': '{ artifact, report }',
+      '400': 'A file type it cannot import, a damaged file, or .doc on an instance without LibreOffice',
+      '401': 'Not signed in',
+      '413': 'Larger than 50 MB',
+    },
+  },
+  'POST /api/import/google-doc': {
+    summary: 'Import a Google Doc from its link',
+    description: 'Body: { url, folderId? }. The doc must be shared as "anyone with the link"; only docs.google.com/document links are accepted.',
+    auth: 'required',
+    responses: { '201': '{ artifact, report }', '400': 'Not a Google Docs link, or the doc is not shared publicly', '401': 'Not signed in' },
+  },
+  'GET /api/export/formats': {
+    summary: 'The export formats this instance offers',
+    description: 'pdf is false when the instance has no Chromium; print from the browser instead.',
+    auth: 'optional',
+    responses: { '200': '{ formats, pdf }' },
+  },
+  'GET /api/artifacts/:id/export': {
+    summary: 'Download a doc as Markdown, HTML, Word or PDF',
+    description:
+      '?format=md|html|docx|pdf. Markdown is standard Markdown unless ?directives=1 keeps callouts and the rest as Open Artifact directives. ?pageSize=A4|Letter and ?pageNumbers=0 apply to PDF. Anyone who can view the doc can export it.',
+    auth: 'optional',
+    responses: {
+      '200': 'The file, as an attachment',
+      '400': 'Unknown format, not a doc, or PDF on an instance without Chromium',
+      '404': 'No such doc, or you cannot see it',
+    },
+  },
+  'GET /api/folders': {
+    summary: 'Your folders, and which artifacts you filed in them',
+    description:
+      'Folders are private to you and nested through parentId. They grant nothing: an artifact you filed and can no longer open is still listed by id, and opening it is refused as usual.',
+    auth: 'required',
+    responses: { '200': '{ folders, items }', '401': 'Not signed in' },
+  },
+  'POST /api/folders': {
+    summary: 'Make a folder',
+    description:
+      'Body: { name, parentId?, icon?, color?, position? }. icon and color come from fixed sets, named in the error if you send anything else.',
+    auth: 'required',
+    responses: {
+      '201': 'Made',
+      '400': 'No name, a parent that is not yours, too deep, or an unknown icon or colour',
+      '401': 'Not signed in',
+    },
+  },
+  'PATCH /api/folders/:id': {
+    summary: 'Rename, move, recolour or reorder a folder',
+    description: 'Any of { name, parentId, icon, color, position }. A folder cannot be moved inside itself.',
+    auth: 'required',
+    responses: {
+      '200': 'Changed',
+      '400': 'A change that is not allowed',
+      '401': 'Not signed in',
+      '404': 'No such folder of yours',
+    },
+  },
+  'DELETE /api/folders/:id': {
+    summary: 'Delete a folder',
+    description: 'Its subfolders go with it. Artifacts never do: they become unfiled.',
+    auth: 'required',
+    responses: { '204': 'Deleted', '401': 'Not signed in', '404': 'No such folder of yours' },
+  },
+  'PUT /api/artifacts/:id/folder': {
+    summary: 'File an artifact in one of your folders',
+    description:
+      'Body: { folderId, position? }. folderId null unfiles it. Needs only that you can open the artifact; an artifact sits in one of your folders at a time.',
+    auth: 'required',
+    responses: {
+      '200': 'Filed, with the folder it is now in',
+      '401': 'Not signed in',
+      '404': 'No such artifact you can open, or no such folder of yours',
+    },
+  },
   'DELETE /api/artifacts/:id/star': {
     summary: 'Remove your star from an artifact',
     auth: 'required',
@@ -394,7 +724,7 @@ export const API_OPERATIONS: Record<string, Operation> = {
   'POST /api/artifacts/:id/sharing/people': {
     summary: 'Share with somebody, by email address',
     description:
-      'Works for an address that has never signed in here: the invitation waits, and attaches when they first sign in with it. Sharing again with the same address does not send a second email.',
+      'Body: { email, role? }. role is "viewer", "commenter" (the default) or "editor". Works for an address that has never signed in here: the invitation waits, and attaches when they first sign in with it. Sharing again with the same address does not send a second email; with a different role it changes the role.',
     auth: 'required',
     responses: {
       '201': 'Shared, and an email has gone out',
@@ -417,7 +747,7 @@ export const API_OPERATIONS: Record<string, Operation> = {
   'POST /api/artifacts/:id/sharing/domains': {
     summary: 'Share with everybody at an email domain',
     description:
-      'Public email providers such as gmail.com are refused: that would share with most of the internet worded as though it were a company.',
+      'Body: { domain, role? }, with the same roles as sharing with a person. Public email providers such as gmail.com are refused: that would share with most of the internet worded as though it were a company.',
     auth: 'required',
     responses: {
       '201': 'Shared',

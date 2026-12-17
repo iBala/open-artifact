@@ -14,6 +14,7 @@ import {
   artifactShares,
   artifactDomainShares,
   users,
+  verifiedReads,
   type ArtifactShareRow,
 } from '../db/schema.js';
 import { newId } from '../ids.js';
@@ -27,7 +28,11 @@ import {
   expiryDeadline,
   DEFAULT_EXPIRY,
   PUBLIC_EXPIRY,
+  DEFAULT_SHARE_ROLE,
+  isShareRole,
+  strongerRole,
   type ExpirySpec,
+  type ShareRole,
 } from '@open-artifact/shared';
 
 export interface PersonShare {
@@ -35,6 +40,7 @@ export interface PersonShare {
   email: string;
   /** True until they have signed in with this address. */
   pending: boolean;
+  role: ShareRole;
   createdAt: string;
 }
 
@@ -42,9 +48,26 @@ export interface SharingState {
   artifactId: string;
   isPublic: boolean;
   people: PersonShare[];
-  domains: { id: string; domain: string; createdAt: string }[];
+  domains: { id: string; domain: string; role: ShareRole; createdAt: string }[];
   /** When everybody but the owner loses access. Null means never. */
   expiresAt: string | null;
+  /** For a public link: whether readers must verify their email first. */
+  verification: VerificationState;
+  /** What connected agents may do to this doc: suggest, or edit directly. */
+  aiEditMode: AiEditMode;
+}
+
+export const AI_EDIT_MODES = ['suggest', 'direct'] as const;
+export type AiEditMode = (typeof AI_EDIT_MODES)[number];
+
+export interface VerificationState {
+  required: boolean;
+  /** Domains a reader must be at. Empty means any address. */
+  domains: string[];
+  /** Readers are discouraged from copying and downloading. A deterrent only. */
+  blockCopy: boolean;
+  /** How many people have verified to read it. */
+  readerCount: number;
 }
 
 export class SharingService {
@@ -61,33 +84,104 @@ export class SharingService {
     isPublic: number;
     expiresAt: string | null;
   }): ArtifactAccessFacts {
-    return {
+    const people = this.db
+      .select()
+      .from(artifactShares)
+      .where(eq(artifactShares.artifactId, artifact.id))
+      .all();
+    const domains = this.db
+      .select()
+      .from(artifactDomainShares)
+      .where(eq(artifactDomainShares.artifactId, artifact.id))
+      .all();
+    // Read from the row, since callers pass whichever view of the artifact they hold.
+    const verification = this.db
+      .select({ require: artifacts.requireVerification, domains: artifacts.verifyDomains })
+      .from(artifacts)
+      .where(eq(artifacts.id, artifact.id))
+      .get();
+    const facts: ArtifactAccessFacts = {
       ownerId: artifact.ownerId,
       isPublic: artifact.isPublic === 1,
       expiresAt: artifact.expiresAt,
-      sharedEmails: this.db
-        .select()
-        .from(artifactShares)
-        .where(eq(artifactShares.artifactId, artifact.id))
-        .all()
-        .map((share) => share.email),
-      sharedDomains: this.db
-        .select()
-        .from(artifactDomainShares)
-        .where(eq(artifactDomainShares.artifactId, artifact.id))
-        .all()
-        .map((share) => share.domain),
+      requireVerification: verification?.require === 1,
+      verifyDomains: parseDomains(verification?.domains ?? null),
+      sharedEmails: people.map((share) => share.email),
+      sharedDomains: domains.map((share) => share.domain),
+      roles: {
+        emails: Object.fromEntries(people.map((share) => [share.email, roleOf(share.role)])),
+        domains: Object.fromEntries(domains.map((share) => [share.domain, roleOf(share.role)])),
+      },
     };
+    this.inheritFromParents(artifact.id, artifact.ownerId, facts);
+    return facts;
+  }
+
+  /**
+   * A sub-page is shared as its parent is: everyone the parent (or any doc
+   * above it) is shared with reaches the sub-page with the same role, and the
+   * parent's owner may edit it. An expired ancestor grants nothing. Bounded,
+   * so a cycle written by mistake cannot loop.
+   */
+  private inheritFromParents(artifactId: string, ownerId: string, facts: ArtifactAccessFacts): void {
+    const emails = facts.roles!.emails!;
+    const domainRoles = facts.roles!.domains!;
+    const grant = (map: Record<string, ShareRole>, list: string[], key: string, role: ShareRole) => {
+      if (!(key in map)) list.push(key);
+      map[key] = key in map ? (strongerRole(map[key]!, role) ?? role) : role;
+    };
+
+    const seen = new Set([artifactId]);
+    let current = this.db.select({ parentId: artifacts.parentId }).from(artifacts).where(eq(artifacts.id, artifactId)).get();
+    for (let depth = 0; depth < MAX_PARENT_DEPTH && current?.parentId; depth += 1) {
+      const parentId = current.parentId;
+      if (seen.has(parentId)) break;
+      seen.add(parentId);
+      const parent = this.db.select().from(artifacts).where(eq(artifacts.id, parentId)).get();
+      if (!parent) break;
+      const expired = parent.expiresAt !== null && parent.expiresAt <= nowIso();
+      if (!expired) {
+        if (parent.isPublic === 1 && parent.requireVerification !== 1) facts.isPublic = true;
+        if (parent.ownerId !== ownerId) {
+          const owner = this.db.select({ email: users.email }).from(users).where(eq(users.id, parent.ownerId)).get();
+          if (owner) grant(emails, facts.sharedEmails, owner.email.toLowerCase(), 'editor');
+        }
+        for (const share of this.db.select().from(artifactShares).where(eq(artifactShares.artifactId, parent.id)).all()) {
+          grant(emails, facts.sharedEmails, share.email, roleOf(share.role));
+        }
+        for (const share of this.db
+          .select()
+          .from(artifactDomainShares)
+          .where(eq(artifactDomainShares.artifactId, parent.id))
+          .all()) {
+          grant(domainRoles, facts.sharedDomains, share.domain, roleOf(share.role));
+        }
+      }
+      current = { parentId: parent.parentId };
+    }
   }
 
   state(artifactId: string): SharingState {
     const artifact = this.db.select().from(artifacts).where(eq(artifacts.id, artifactId)).get();
     if (!artifact) throw new ApiError('not_found', 'No such artifact.');
 
+    const readerCount = this.db
+      .select({ id: verifiedReads.id })
+      .from(verifiedReads)
+      .where(eq(verifiedReads.artifactId, artifactId))
+      .all().length;
+
     return {
       artifactId,
       isPublic: artifact.isPublic === 1,
       expiresAt: artifact.expiresAt,
+      verification: {
+        required: artifact.requireVerification === 1,
+        domains: parseDomains(artifact.verifyDomains),
+        blockCopy: artifact.blockCopy === 1,
+        readerCount,
+      },
+      aiEditMode: artifact.aiEditMode === 'direct' ? 'direct' : 'suggest',
       people: this.db
         .select()
         .from(artifactShares)
@@ -97,6 +191,7 @@ export class SharingService {
           id: share.id,
           email: share.email,
           pending: share.userId === null,
+          role: roleOf(share.role),
           createdAt: share.createdAt,
         })),
       domains: this.db
@@ -107,6 +202,7 @@ export class SharingService {
         .map((share) => ({
           id: share.id,
           domain: share.domain,
+          role: roleOf(share.role),
           createdAt: share.createdAt,
         })),
     };
@@ -115,12 +211,15 @@ export class SharingService {
   /**
    * Shares with an address. Returns the share, and whether it is new: sharing
    * the same artifact with the same person twice must not send a second email.
+   * Sharing again with a different role changes the role of the existing share.
    */
   shareWithEmail(
     artifactId: string,
     email: string,
     sharedByUserId: string,
+    role: ShareRole = DEFAULT_SHARE_ROLE,
   ): { share: ArtifactShareRow; isNew: boolean } {
+    requireRole(role);
     if (!isValidEmail(email)) {
       throw new ApiError('validation_failed', `"${email}" is not a valid email address.`);
     }
@@ -141,7 +240,11 @@ export class SharingService {
       .from(artifactShares)
       .where(and(eq(artifactShares.artifactId, artifactId), eq(artifactShares.email, address)))
       .get();
-    if (existing) return { share: existing, isNew: false };
+    if (existing) {
+      if (existing.role === role) return { share: existing, isNew: false };
+      this.db.update(artifactShares).set({ role }).where(eq(artifactShares.id, existing.id)).run();
+      return { share: { ...existing, role }, isNew: false };
+    }
 
     // If they already have an account, attach it now rather than waiting.
     const account = this.db.select().from(users).where(eq(users.email, address)).get();
@@ -154,6 +257,7 @@ export class SharingService {
       createdAt: nowIso(),
       createdByUserId: sharedByUserId,
       notifiedAt: null,
+      role,
     };
     // Before the insert, while this artifact still has no grants on it.
     this.stampDefaultExpiryIfFirstGrant(artifactId);
@@ -184,7 +288,13 @@ export class SharingService {
     return result.changes > 0;
   }
 
-  shareWithDomain(artifactId: string, domain: string, sharedByUserId: string): { isNew: boolean } {
+  shareWithDomain(
+    artifactId: string,
+    domain: string,
+    sharedByUserId: string,
+    role: ShareRole = DEFAULT_SHARE_ROLE,
+  ): { isNew: boolean } {
+    requireRole(role);
     const normalised = normaliseDomain(domain);
 
     if (isPublicEmailProvider(normalised)) {
@@ -204,7 +314,16 @@ export class SharingService {
         ),
       )
       .get();
-    if (existing) return { isNew: false };
+    if (existing) {
+      if (existing.role !== role) {
+        this.db
+          .update(artifactDomainShares)
+          .set({ role })
+          .where(eq(artifactDomainShares.id, existing.id))
+          .run();
+      }
+      return { isNew: false };
+    }
 
     // Before the insert, while this artifact still has no grants on it.
     this.stampDefaultExpiryIfFirstGrant(artifactId);
@@ -214,6 +333,7 @@ export class SharingService {
         id: newId('dsh'),
         artifactId,
         domain: normalised,
+        role,
         createdAt: nowIso(),
         createdByUserId: sharedByUserId,
       })
@@ -484,4 +604,32 @@ function normaliseDomain(domain: string): string {
     );
   }
   return cleaned;
+}
+
+/** A stored role, read defensively: anything unexpected counts as the default. */
+/** How far up a chain of sub-pages sharing is inherited from. */
+const MAX_PARENT_DEPTH = 8;
+
+function roleOf(value: string): ShareRole {
+  return isShareRole(value) ? value : DEFAULT_SHARE_ROLE;
+}
+
+function requireRole(role: unknown): asserts role is ShareRole {
+  if (!isShareRole(role)) {
+    throw new ApiError(
+      'validation_failed',
+      `role must be "viewer", "commenter" or "editor". Got "${String(role)}".`,
+    );
+  }
+}
+
+/** The stored domain limit for verified readers: a JSON array, or null for any. */
+export function parseDomains(stored: string | null): string[] {
+  if (!stored) return [];
+  try {
+    const value: unknown = JSON.parse(stored);
+    return Array.isArray(value) ? value.filter((d): d is string => typeof d === 'string') : [];
+  } catch {
+    return [];
+  }
 }

@@ -61,6 +61,14 @@ export const EXPIRED_PREVIEW: PreviewCopy = {
     'The artifact this link pointed to is no longer shared. Ask whoever sent it for a new link.',
 };
 
+/** The card for a public link that asks readers to confirm their email first. */
+export function protectedPreview(title: string): PreviewCopy {
+  return {
+    title,
+    description: 'Protected. Confirm your email address to read it.',
+  };
+}
+
 /**
  * What the card for this artifact should say.
  *
@@ -68,9 +76,16 @@ export const EXPIRED_PREVIEW: PreviewCopy = {
  * see the note at the top of this file, which is the reason there is no
  * principal parameter to pass by mistake.
  */
-export function previewFor(artifact: ArtifactDetail, now: string): PreviewCopy {
+export function previewFor(
+  artifact: ArtifactDetail,
+  now: string,
+  options: { requiresVerification?: boolean } = {},
+): PreviewCopy {
   if (isExpired(artifact.expiresAt, now)) return EXPIRED_PREVIEW;
   if (!artifact.isPublic) return PRIVATE_PREVIEW;
+  // Public, but only to readers who verify: the title the link announces, and
+  // not a word of what is inside.
+  if (options.requiresVerification) return protectedPreview(artifact.title);
 
   const description = deriveDescription(artifact.type, artifact.content, artifact.title);
   return {

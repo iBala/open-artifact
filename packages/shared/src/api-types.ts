@@ -301,7 +301,37 @@ export interface ElementAnchor {
   text: string;
 }
 
-export type CommentAnchor = DocumentAnchor | TextAnchor | ElementAnchor;
+/**
+ * A comment about a block of a doc, and optionally a range of its text.
+ *
+ * Block ids are stable through every edit, so the thread stays on its block
+ * however the words around it change. from/to are character offsets in the
+ * block's text when the comment was made; they are a hint for highlighting,
+ * and the snippet is what the thread was about.
+ */
+export interface BlockAnchor {
+  kind: 'block';
+  blockId: string;
+  from: number | null;
+  to: number | null;
+  snippet: string;
+}
+
+export type CommentAnchor = DocumentAnchor | TextAnchor | ElementAnchor | BlockAnchor;
+
+/** Who wrote a comment: a person, the server's AI, or a person's connected agent. */
+export type CommentAuthorKind = 'user' | 'ai' | 'agent';
+
+export interface CommentReaction {
+  emoji: string;
+  users: { id: string; name: string }[];
+}
+
+/**
+ * Where a thread is with the AI. 'asked': the server's AI is answering.
+ * 'waiting_agent': it waits for a person's connected agent to pick it up.
+ */
+export type ThreadAiState = 'none' | 'asked' | 'answered' | 'waiting_agent';
 
 export interface CommentAuthor {
   id: string;
@@ -319,6 +349,11 @@ export interface Comment {
   createdAt: string;
   editedAt: string | null;
   deleted: boolean;
+  /** Absent from servers older than docs: read it as 'user'. */
+  authorKind?: CommentAuthorKind;
+  /** What to call an AI or agent author, such as "Claude Code". */
+  authorLabel?: string | null;
+  reactions?: CommentReaction[];
 }
 
 export interface CommentThread {
@@ -342,6 +377,8 @@ export interface CommentThread {
   resolvedAt: string | null;
   /** Oldest first: the first one started the thread, the rest are replies. */
   comments: Comment[];
+  /** Absent from servers older than docs. */
+  ai?: { state: ThreadAiState; waitingFor: string | null; waitingForUserId: string | null };
 }
 
 export interface ListCommentsResponse {

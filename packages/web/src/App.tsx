@@ -22,11 +22,15 @@ import {
 import { Router, useRouter } from './router.jsx';
 import { SignIn } from './pages/SignIn.jsx';
 import { Artifact, PublicArtifact, ExpiredArtifact } from './pages/Artifact.jsx';
+import { ReaderGate } from './components/share/ReaderGate.js';
+import type { ReaderGate as ReaderGateInfo } from './api.js';
 import { Home } from './pages/Home.jsx';
 import { Sessions } from './pages/Sessions.jsx';
 import { NotFound } from './pages/NotFound.jsx';
 import { AppFrame } from './components/Sidebar.jsx';
 import { StarsProvider, useStars } from './stars.jsx';
+import { FoldersProvider } from './components/folders/FoldersProvider.jsx';
+import { NewDocHost } from './templates/NewDocHost.js';
 
 interface Account {
   user: CurrentUser;
@@ -99,7 +103,10 @@ function Shell() {
   return (
     <AccountContext.Provider value={account}>
       <StarsProvider>
-        <SignedIn path={path} />
+        <FoldersProvider>
+          <SignedIn path={path} />
+          <NewDocHost />
+        </FoldersProvider>
       </StarsProvider>
     </AccountContext.Provider>
   );
@@ -134,10 +141,16 @@ function SignedIn({ path }: { path: string }) {
 
   useEffect(load, [load]);
 
+  // A doc made by a template or an import, from anywhere, shows up in the lists.
+  useEffect(() => {
+    window.addEventListener('oa:artifacts-changed', load);
+    return () => window.removeEventListener('oa:artifacts-changed', load);
+  }, [load]);
+
   const artifactSlug = path.startsWith('/a/') ? decodeURIComponent(path.slice(3)) : null;
 
   return (
-    <AppFrame data={{ mine, shared, loading }} focusMode={artifactSlug !== null}>
+    <AppFrame data={{ mine, shared, loading, refresh: load }} focusMode={artifactSlug !== null}>
       {artifactSlug !== null ? (
         <Artifact slug={artifactSlug} />
       ) : path === '/' || path === '/login' ? (
@@ -167,6 +180,8 @@ function SignedOut({ path, redirectTo }: { path: string; redirectTo: string | nu
 
   const [artifact, setArtifact] = useState<SharedArtifact | null>(null);
   const [expired, setExpired] = useState<ExpiredLink | null>(null);
+  const [gate, setGate] = useState<ReaderGateInfo | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [checked, setChecked] = useState(slug === null);
   const [wantsToSignIn, setWantsToSignIn] = useState(false);
 
@@ -180,10 +195,14 @@ function SignedOut({ path, redirectTo }: { path: string; redirectTo: string | nu
         // A public link that has run out. Sending them to the sign-in wall
         // instead would be telling them to get an account to fix something an
         // account cannot fix.
-        if (error instanceof ApiError) setExpired(error.expiredLink);
+        if (error instanceof ApiError) {
+          setExpired(error.expiredLink);
+          // A protected link: verify an address here, no account needed.
+          setGate(error.readerGate);
+        }
       })
       .finally(() => setChecked(true));
-  }, [slug]);
+  }, [slug, attempt]);
 
   // Same reasoning as the shell above: nothing is drawn until we know, because a
   // sign-in wall that flashes over a public document is worse than a still page.
@@ -194,6 +213,19 @@ function SignedOut({ path, redirectTo }: { path: string; redirectTo: string | nu
       <div className="flex min-h-dvh flex-col">
         <ExpiredArtifact slug={slug} expired={expired} />
       </div>
+    );
+  }
+
+  if (gate && slug && !wantsToSignIn) {
+    return (
+      <ReaderGate
+        slug={slug}
+        gate={gate}
+        onVerified={() => {
+          setGate(null);
+          setAttempt((n) => n + 1);
+        }}
+      />
     );
   }
 

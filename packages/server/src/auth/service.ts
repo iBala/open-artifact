@@ -259,6 +259,22 @@ export class AuthService {
     email: string,
     code: string,
   ): { user: UserRow; isNewAccount: boolean; redirectTo: string | null } {
+    const record = this.spendEmailCode(email, code);
+    const { user, isNewAccount } = this.findOrCreateUser(record.email, { verified: true });
+    return { user, isNewAccount, redirectTo: record.redirectTo };
+  }
+
+  /**
+   * Proves somebody holds an address, by an emailed code, without signing them
+   * in or creating an account. For readers of a link that requires verification.
+   * The same code, the same single use and the same attempt budget as sign-in.
+   */
+  verifyEmailCode(email: string, code: string): string {
+    return this.spendEmailCode(email, code).email;
+  }
+
+  /** Checks and burns a code, or throws the one sentence every failure gets. */
+  private spendEmailCode(email: string, code: string): { email: string; redirectTo: string | null } {
     const address = normaliseEmail(email);
 
     // See the note above: one sentence for every failure.
@@ -312,8 +328,7 @@ export class AuthService {
     // arrive together, exactly one of them changes a row.
     if (!this.burnSignInCode(record.id)) throw invalid();
 
-    const { user, isNewAccount } = this.findOrCreateUser(record.email, { verified: true });
-    return { user, isNewAccount, redirectTo: record.redirectTo };
+    return { email: record.email, redirectTo: record.redirectTo };
   }
 
   /** Marks a code used. False when somebody else got there first. */

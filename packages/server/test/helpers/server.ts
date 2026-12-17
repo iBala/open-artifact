@@ -3,6 +3,7 @@
  * leaving the process, and no shared state between tests.
  */
 
+import type { ModelClientFactory } from '../../src/ai/model.js';
 import type { Hono } from 'hono';
 import { loadConfig, type Config } from '../../src/config.js';
 import { openDatabase, type DatabaseHandle } from '../../src/db/index.js';
@@ -49,7 +50,7 @@ function createFakeGoogleClient(): FakeGoogleClient {
 
 export function createTestServer(
   env: Record<string, string | undefined> = {},
-  options: { serveWebApp?: boolean } = {},
+  options: { serveWebApp?: boolean; aiClient?: ModelClientFactory } = {},
 ): TestServer {
   const config = loadConfig({
     BASE_URL: TEST_BASE_URL,
@@ -77,6 +78,7 @@ export function createTestServer(
     mailer,
     google,
     serveWebApp: options.serveWebApp ?? false,
+    ...(options.aiClient ? { aiClient: options.aiClient } : {}),
   });
 
   const request = (path: string, init?: RequestInit) =>

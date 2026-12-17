@@ -23,30 +23,45 @@
  */
 
 @theme {
-  /* Neutrals, a touch warm so documents do not read as a spreadsheet. */
-  --color-canvas: oklch(98.6% 0.002 90);
-  --color-surface: oklch(100% 0 0);
-  --color-sunken: oklch(96.8% 0.002 90);
+  /*
+   * The register (signed off 2026-12-15): a calm knowledge base. A cool
+   * blue-grey sidebar beside a white page, near-black text, and one indigo
+   * accent. Neutrals lean slightly blue so the chrome reads as tool, and the
+   * page reads as paper.
+   */
+  --color-canvas: #ffffff;
+  --color-surface: #ffffff;
+  --color-sunken: #f4f7fa;
 
-  --color-ink: oklch(24% 0.006 60);
-  --color-ink-2: oklch(48% 0.008 60);
-  --color-ink-3: oklch(64% 0.006 60);
+  --color-ink: #121419;
+  --color-ink-2: #515c6c;
+  --color-ink-3: #9da6b1;
 
-  --color-line: oklch(91.5% 0.004 70);
-  --color-line-2: oklch(95% 0.003 70);
+  --color-line: #dbe1e8;
+  --color-line-2: #e8edf2;
 
-  /* One accent. Present, never loud. */
-  --color-accent: oklch(53% 0.132 275);
-  --color-accent-2: oklch(47% 0.142 275);
-  --color-accent-wash: oklch(96.5% 0.018 275);
+  /* One accent. Primary buttons, the highlighted menu row, people mentions. */
+  --color-accent: #3141f5;
+  --color-accent-2: #2433d9;
+  --color-accent-wash: #eef0ff;
 
-  --color-danger: oklch(53% 0.19 25);
-  --color-danger-wash: oklch(96.5% 0.02 25);
-  --color-positive: oklch(54% 0.13 155);
+  /* The sidebar is its own surface, with its own hover and active pill. */
+  --color-sidebar: #eef2f6;
+  --color-sidebar-hover: #e3e8ee;
+  --color-sidebar-active: #d9dfe7;
+  --color-workspace: #2866cf;
+
+  /* @AI is not a person, so it is not drawn like one: teal, never indigo. */
+  --color-mention-ai: #0e8a7e;
+  --color-mention-ai-wash: #e2f4f1;
+
+  --color-danger: #d92d20;
+  --color-danger-wash: #fdeeec;
+  --color-positive: #1f9d55;
 
   --font-sans:
-    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Inter, Roboto, Helvetica, Arial,
-    sans-serif;
+    ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica,
+    Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
 
   --radius-xs: 4px;
@@ -55,32 +70,26 @@
   --radius-lg: 12px;
 
   /* Only two, for the only two things that leave the page. */
-  --shadow-pop: 0 8px 24px oklch(24% 0.006 60 / 0.1), 0 1px 2px oklch(24% 0.006 60 / 0.06);
-  --shadow-dialog: 0 24px 64px oklch(24% 0.006 60 / 0.18), 0 2px 8px oklch(24% 0.006 60 / 0.08);
+  --shadow-pop: 0 8px 24px rgb(18 20 25 / 0.1), 0 1px 2px rgb(18 20 25 / 0.06);
+  --shadow-dialog: 0 24px 64px rgb(18 20 25 / 0.18), 0 2px 8px rgb(18 20 25 / 0.08);
 
   /* One curve everywhere, so the whole product feels like one hand made it. */
   --ease-out-soft: cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 
 /*
- * Dark is a real mode, not an inversion. Contrast is lowered rather than
- * maximised, the warmth is kept, and the accent is lightened so it stays legible
- * without glowing.
+ * Dark is a real mode, not an inversion: blue-black, contrast lowered rather
+ * than maximised, and the accent lightened so it stays legible without glowing.
  *
  * It keys off one attribute on the html element and nothing else. The system
  * preference is read in JavaScript (see theme.tsx) and written into that same
  * attribute, so "follow my system" and "always dark" arrive here as the same
- * thing. Two ways to be dark in the stylesheet would be two things to keep in
- * agreement, and one of them would eventually be wrong.
+ * thing.
  *
  * Plain custom properties rather than a second @theme block. @theme is a
  * build-time directive: nested under a selector its variables are emitted
- * unconditionally and win everywhere, which renders the product dark for
- * everybody. Overriding the variables it generated is the way to do this.
- *
- * color-scheme is what tells the browser to draw its own parts — scrollbars,
- * form controls, the flash of canvas before paint — to match. Stated on both, so
- * choosing light on a dark machine gives light scrollbars too.
+ * unconditionally and win everywhere. Overriding the variables it generated is
+ * the way to do this.
  */
 :root[data-theme='light'] {
   color-scheme: light;
@@ -89,27 +98,60 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
 
-  --color-canvas: oklch(16.5% 0.005 70);
-  --color-surface: oklch(19.5% 0.006 70);
-  --color-sunken: oklch(14% 0.005 70);
+  --color-canvas: #111319;
+  --color-surface: #171a21;
+  --color-sunken: #1c2029;
 
-  --color-ink: oklch(95% 0.004 80);
-  --color-ink-2: oklch(70% 0.007 75);
-  --color-ink-3: oklch(54% 0.007 75);
+  --color-ink: #e6e9ee;
+  --color-ink-2: #a3abb8;
+  --color-ink-3: #6b7482;
 
-  --color-line: oklch(27% 0.007 70);
-  --color-line-2: oklch(23% 0.006 70);
+  --color-line: #272c36;
+  --color-line-2: #1f232c;
 
-  --color-accent: oklch(71% 0.12 275);
-  --color-accent-2: oklch(78% 0.115 275);
-  --color-accent-wash: oklch(27% 0.045 275);
+  --color-accent: #7c88ff;
+  --color-accent-2: #98a2ff;
+  --color-accent-wash: #1e2340;
 
-  --color-danger: oklch(69% 0.17 25);
-  --color-danger-wash: oklch(27% 0.06 25);
-  --color-positive: oklch(72% 0.13 155);
+  --color-sidebar: #161a21;
+  --color-sidebar-hover: #1e232c;
+  --color-sidebar-active: #262c37;
+  --color-workspace: #3b7be0;
 
-  --shadow-pop: 0 8px 24px oklch(0% 0 0 / 0.4);
-  --shadow-dialog: 0 24px 64px oklch(0% 0 0 / 0.55);
+  --color-mention-ai: #4fd1c0;
+  --color-mention-ai-wash: #12302e;
+
+  --color-danger: #ff6b5e;
+  --color-danger-wash: #3a1c1a;
+  --color-positive: #4cc38a;
+
+  --shadow-pop: 0 8px 24px rgb(0 0 0 / 0.45);
+  --shadow-dialog: 0 24px 64px rgb(0 0 0 / 0.6);
+}
+
+/*
+ * The same tokens under stable names, for the doc editor and anything else
+ * written outside Tailwind. They follow the theme because they point at the
+ * variables the theme overrides.
+ */
+:root {
+  --oa-bg: var(--color-canvas);
+  --oa-surface: var(--color-surface);
+  --oa-sidebar: var(--color-sidebar);
+  --oa-text: var(--color-ink);
+  --oa-muted: var(--color-ink-2);
+  --oa-faint: var(--color-ink-3);
+  --oa-border: var(--color-line);
+  --oa-border-soft: var(--color-line-2);
+  --oa-accent: var(--color-accent);
+  --oa-accent-strong: var(--color-accent-2);
+  --oa-accent-soft: var(--color-accent-wash);
+  --oa-hover: var(--color-sunken);
+  --oa-mention-ai: var(--color-mention-ai);
+  --oa-mention-ai-soft: var(--color-mention-ai-wash);
+  --oa-danger: var(--color-danger);
+  --oa-font: var(--font-sans);
+  --oa-mono: var(--font-mono);
 }
 
 @layer base {
@@ -605,3 +647,8 @@
 .oa-rich .milkdown .ProseMirror > :last-child {
   margin-bottom: 0;
 }
+
+/* "Discourage copying" on a protected link: no selecting, and nothing to print. */
+.oa-no-copy body { -webkit-user-select: none; user-select: none; }
+.oa-no-copy input, .oa-no-copy textarea { -webkit-user-select: text; user-select: text; }
+@media print { .oa-no-copy body { display: none; } }

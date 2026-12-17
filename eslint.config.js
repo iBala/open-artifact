@@ -11,6 +11,8 @@ export default tseslint.config(
       // The built web app, copied into the server package so one container
       // serves both. It is generated, not written.
       'packages/server/public/**',
+      // Design mockups: static pages for review, not code that ships.
+      'design/**',
       '**/playwright-report/**',
       '**/test-results/**',
     ],

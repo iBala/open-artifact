@@ -60,7 +60,22 @@ export interface TextAnchor {
  */
 export type { ElementAnchor } from './html-source.js';
 
-export type Anchor = DocumentAnchor | TextAnchor | ElementAnchorType;
+/**
+ * A comment on a block of a doc, by the block's stable id, optionally narrowed
+ * to a character range of that block's text. Ids survive edits and moves, so
+ * nothing has to be matched again; a block that is deleted loses the comment.
+ */
+export interface BlockAnchor {
+  kind: 'block';
+  blockId: string;
+  /** Character offsets into the block's plain text. Null for the whole block. */
+  from: number | null;
+  to: number | null;
+  /** What was selected (or the block's opening words), for people to read. */
+  snippet: string;
+}
+
+export type Anchor = DocumentAnchor | TextAnchor | ElementAnchorType | BlockAnchor;
 
 export const DOCUMENT_ANCHOR: DocumentAnchor = { kind: 'document' };
 

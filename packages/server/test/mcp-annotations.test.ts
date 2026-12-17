@@ -22,7 +22,7 @@ const byName = new Map(TOOLS.map((tool) => [tool.name, tool]));
 
 describe('every tool is annotated', () => {
   it('carries all five flags and a title', () => {
-    expect(TOOLS).toHaveLength(8);
+    expect(TOOLS).toHaveLength(16);
     for (const tool of TOOLS) {
       expect(tool.title, `${tool.name} has no title`).toBeTruthy();
       expect(tool.annotations.title).toBe(tool.title);
@@ -56,8 +56,16 @@ describe('every tool is annotated', () => {
 });
 
 describe('what the flags claim, tool by tool', () => {
-  it('marks the four readers read-only', () => {
-    for (const name of ['get_artifact', 'list_artifacts', 'list_comments']) {
+  it('marks the readers read-only', () => {
+    for (const name of [
+      'get_artifact',
+      'list_artifacts',
+      'list_comments',
+      'doc_guide',
+      'read_doc',
+      'list_templates',
+      'list_folders',
+    ]) {
       expect(byName.get(name)?.annotations.readOnlyHint, name).toBe(true);
     }
   });
@@ -69,14 +77,19 @@ describe('what the flags claim, tool by tool', () => {
       'share_artifact',
       'reply_to_comment',
       'resolve_comment_thread',
+      'create_doc',
+      'edit_doc',
+      'create_from_template',
+      'file_artifact',
     ]) {
       expect(byName.get(name)?.annotations.readOnlyHint, name).toBe(false);
     }
   });
 
-  it('calls only update_artifact destructive, because only it replaces what a reader sees', () => {
+  it('calls only update_artifact and edit_doc destructive, because only they change what a reader sees', () => {
+    // edit_doc suggests by default, but with the owner's leave it can delete blocks outright.
     const destructive = TOOLS.filter((tool) => tool.annotations.destructiveHint).map((t) => t.name);
-    expect(destructive).toEqual(['update_artifact']);
+    expect(destructive).toEqual(['update_artifact', 'edit_doc']);
   });
 
   it('calls only share_artifact open-world, because only it emails somebody', () => {

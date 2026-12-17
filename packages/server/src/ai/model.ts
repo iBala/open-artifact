@@ -1,0 +1,49 @@
+/**
+ * The one place that talks to the model provider. Tests replace it with a fake,
+ * so no test ever calls out.
+ */
+
+import Anthropic from '@anthropic-ai/sdk';
+
+export interface ModelRequest {
+  model: string;
+  system: string;
+  prompt: string;
+  maxTokens: number;
+}
+
+export interface ModelResponse {
+  text: string;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+export interface ModelClient {
+  complete(request: ModelRequest): Promise<ModelResponse>;
+}
+
+/** Builds a client for a key. Called per request, so a changed key applies at once. */
+export type ModelClientFactory = (apiKey: string) => ModelClient;
+
+export const anthropicClient: ModelClientFactory = (apiKey) => {
+  const client = new Anthropic({ apiKey });
+  return {
+    async complete(request) {
+      const message = await client.messages.create({
+        model: request.model,
+        max_tokens: request.maxTokens,
+        system: request.system,
+        messages: [{ role: 'user', content: request.prompt }],
+      });
+      const text = message.content
+        .map((block) => (block.type === 'text' ? block.text : ''))
+        .join('')
+        .trim();
+      return {
+        text,
+        inputTokens: message.usage.input_tokens,
+        outputTokens: message.usage.output_tokens,
+      };
+    },
+  };
+};

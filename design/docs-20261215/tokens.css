@@ -1,0 +1,143 @@
+/* Open Artifact — familiar (Notion-like) design tokens.
+   Both mockups use only these custom properties. */
+
+
+:root {
+  /* Colour */
+  --bg: #FFFFFF;
+  --bg-sidebar: #EEF2F6;
+  --bg-hover: #E3E9F0;
+  --bg-subtle: #F4F7FA;
+  --text: #121419;
+  --text-strong: #111319;
+  --text-muted: #515C6C;
+  --text-faint: #9DA6B1;
+  --border: #DBE1E8;
+  --border-strong: #C5CDD7;
+  --grid: #E8EDF2;
+
+  --blue: #3141F5;
+  --blue-line: #3141F5;
+  --blue-wash: #EEF0FF;
+  --blue-wash-border: #C7CCFC;
+  --blue-select: #E6E9FE;
+  --blue-select-border: #C7CCFC;
+  --ink-navy: #1F2A5C;
+
+  --yellow-highlight: #FDEA9B;
+  --yellow-wash: #FEF8E3;
+  --yellow-border: #F5DE8A;
+  --yellow-avatar: #F7C744;
+  --yellow-line: #E9C84A;
+
+  --green: #1E8A50;
+  --green-suggest: #2DA160;
+  --red-suggest: #E5484D;
+
+  --shadow-pop: 0 0 0 1px rgba(15, 15, 15, 0.06), 0 4px 12px rgba(15, 15, 15, 0.08), 0 12px 28px rgba(15, 15, 15, 0.06);
+  --shadow-badge: 0 1px 2px rgba(15, 15, 15, 0.06), 0 4px 14px rgba(15, 15, 15, 0.06);
+
+  /* Type */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Ubuntu, sans-serif;
+  --font-mono: "SF Mono", "Roboto Mono", Menlo, monospace;
+  --fs-2xs: 11px;
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-md: 14px;
+  --fs-body: 15px;
+  --fs-lg: 16px;
+  --fs-xl: 19px;
+  --fs-stat-sm: 26px;
+  --fs-stat: 36px;
+  --fs-title: 44px;
+  --lh-tight: 1.15;
+  --lh-snug: 1.4;
+  --lh-body: 1.66;
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+  --tracking-title: -0.02em;
+  --tracking-stat: -0.01em;
+
+  /* Spacing (4px base) */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 20px;
+  --s-6: 24px;
+  --s-7: 28px;
+  --s-8: 32px;
+  --s-10: 40px;
+  --s-12: 48px;
+  --s-14: 56px;
+  --s-16: 64px;
+
+  /* Radii */
+  --r-xs: 3px;
+  --r-sm: 4px;
+  --r-md: 6px;
+  --r-lg: 8px;
+  --r-xl: 10px;
+  --r-pill: 999px;
+
+  /* Layout */
+  --column: 720px;
+  --sidebar: 230px;
+  --topbar-h: 48px;
+  --margin-card: 240px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { color-scheme: dark; }
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #111319;
+  --bg-sidebar: #181C25;
+  --bg-hover: #232936;
+  --bg-subtle: #1A1E27;
+  --text: #E6E6E6;
+  --text-strong: #F4F5F7;
+  --text-muted: #A0AAB8;
+  --text-faint: #69737F;
+  --border: #262C38;
+  --border-strong: #333B4A;
+  --grid: #20252F;
+
+  --blue: #5B67FF;
+  --blue-line: #6B76FF;
+  --blue-wash: #1C2147;
+  --blue-wash-border: #2F3786;
+  --blue-select: #1E2350;
+  --blue-select-border: #323B8F;
+  --ink-navy: #CFDDF5;
+
+  --yellow-highlight: #5A4A1A;
+  --yellow-wash: #2B2618;
+  --yellow-border: #4D4222;
+  --yellow-avatar: #D9A92E;
+  --yellow-line: #A88B2E;
+
+  --green: #4CB67A;
+  --green-suggest: #4CB67A;
+  --red-suggest: #F0625B;
+
+  --shadow-pop: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 8px 24px rgba(0, 0, 0, 0.5);
+  --shadow-badge: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 4px 14px rgba(0, 0, 0, 0.4);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  -webkit-font-smoothing: antialiased;
+  
+}
+svg { display: block; }

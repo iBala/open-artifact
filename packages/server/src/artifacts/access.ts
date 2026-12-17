@@ -9,10 +9,16 @@
  * The rules, in full:
  *
  *   The owner can do anything.
- *   Somebody the artifact is shared with, by address or by their domain, can
- *     read it and comment on it.
- *   Anybody at all can read a public artifact.
- *   Nobody but the owner can ever change sharing, edit or delete.
+ *   Somebody the artifact is shared with, by address or by their domain, gets
+ *     the role of that share: a viewer reads, a commenter also comments, an
+ *     editor also edits the content live. With both an address share and a
+ *     domain share, the stronger role wins.
+ *   Anybody at all can read a public artifact, unless the owner requires email
+ *     verification: then only somebody who proved their address (by a code, or
+ *     by being signed in) and, if the owner named domains, whose address is at
+ *     one of them. Everybody else is told to verify, and is sent nothing else.
+ *   Nobody but the owner can ever change sharing, delete, or replace the
+ *     content wholesale through the API.
  *   Once the link expires, everybody but the owner loses all of the above.
  *
  * The one that surprises people: commenting on a public artifact needs an
@@ -21,8 +27,8 @@
  */
 
 import type { UserRow } from '../db/schema.js';
-import { isExpired } from '@open-artifact/shared';
-import { notFound, linkExpired } from '../errors.js';
+import { isExpired, strongerRole, DEFAULT_SHARE_ROLE, type ShareRole } from '@open-artifact/shared';
+import { notFound, linkExpired, ApiError } from '../errors.js';
 import { nowIso } from '../time.js';
 import { domainOf } from '../auth/email-address.js';
 
@@ -32,6 +38,8 @@ export type ArtifactAction =
   | 'view'
   /** Add or reply to comments on it. */
   | 'comment'
+  /** Edit the content in place, in the live editor. Owner or an editor share. */
+  | 'edit'
   /** Change the content, the sharing, or delete it. Owner only, always. */
   | 'manage';
 
@@ -48,6 +56,22 @@ export interface ArtifactAccessFacts {
   sharedDomains: string[];
   /** When everybody but the owner loses access. Null means never. */
   expiresAt: string | null;
+  /**
+   * The role each share carries, keyed like sharedEmails and sharedDomains. A
+   * share missing from here is a commenter, which is what every share meant
+   * before roles existed.
+   */
+  roles?: { emails?: Record<string, ShareRole>; domains?: Record<string, ShareRole> };
+  /** A public link that needs the reader to verify their email first. */
+  requireVerification?: boolean;
+  /** Lowercased domains a verified reader must be at. Empty or absent: any. */
+  verifyDomains?: string[];
+  /**
+   * The address a reader proved with a code for this artifact, from their
+   * reader pass. Only the routes that read the pass cookie set it, so every
+   * other path treats a verified-only link as closed.
+   */
+  verifiedReaderEmail?: string | null;
 }
 
 export type AccessReason =
@@ -55,6 +79,8 @@ export type AccessReason =
   | 'shared-with-you'
   | 'shared-with-your-domain'
   | 'public'
+  /** A public link that requires email verification, and the reader has not. */
+  | 'needs-verification'
   | 'expired'
   | 'no-access';
 
@@ -95,9 +121,40 @@ function reasonIgnoringExpiry(principal: Principal, artifact: ArtifactAccessFact
     }
   }
 
-  if (artifact.isPublic) return 'public';
+  if (artifact.isPublic) {
+    if (!artifact.requireVerification) return 'public';
+    if (artifact.verifiedReaderEmail && isAllowedReader(artifact.verifiedReaderEmail, artifact)) return 'public';
+    // A signed-in account already proved its address.
+    if (principal && principal.emailVerified === 1 && isAllowedReader(principal.email, artifact)) return 'public';
+    return 'needs-verification';
+  }
 
   return 'no-access';
+}
+
+/** Whether an address may read a verified-only link, by its domain limit. */
+export function isAllowedReader(email: string, artifact: Pick<ArtifactAccessFacts, 'verifyDomains'>): boolean {
+  const domains = artifact.verifyDomains ?? [];
+  return domains.length === 0 || domains.includes(domainOf(email.toLowerCase()));
+}
+
+/**
+ * The role somebody holds through a share, or null if they hold none. The owner
+ * is not a share and gets null here; callers check 'owner' first. Ignores
+ * expiry, so use it only after accessReason has let them in.
+ */
+export function shareRoleOf(principal: Principal, artifact: ArtifactAccessFacts): ShareRole | null {
+  if (!principal || principal.deletedAt || principal.emailVerified !== 1) return null;
+  const email = principal.email.toLowerCase();
+  const domain = domainOf(email);
+
+  const byEmail = artifact.sharedEmails.includes(email)
+    ? (artifact.roles?.emails?.[email] ?? DEFAULT_SHARE_ROLE)
+    : null;
+  const byDomain = artifact.sharedDomains.includes(domain)
+    ? (artifact.roles?.domains?.[domain] ?? DEFAULT_SHARE_ROLE)
+    : null;
+  return strongerRole(byEmail, byDomain);
 }
 
 export function canAccess(
@@ -112,11 +169,16 @@ export function canAccess(
       return reason === 'owner';
 
     case 'view':
-      return reason !== 'no-access' && reason !== 'expired';
+      return reason !== 'no-access' && reason !== 'expired' && reason !== 'needs-verification';
 
     case 'comment':
-      // Everything except a passer-by on a public artifact.
-      return reason === 'owner' || reason === 'shared-with-you' || reason === 'shared-with-your-domain';
+    case 'edit': {
+      if (reason === 'owner') return true;
+      // A passer-by on a public artifact has no share, so no role.
+      if (reason !== 'shared-with-you' && reason !== 'shared-with-your-domain') return false;
+      const role = shareRoleOf(principal, artifact);
+      return action === 'edit' ? role === 'editor' : role === 'commenter' || role === 'editor';
+    }
   }
 }
 
@@ -142,7 +204,18 @@ export function requireAccess(
 ): void {
   if (canAccess(principal, artifact, action)) return;
 
-  if (accessReason(principal, artifact) === 'expired') throw linkExpired(artifact.expiresAt);
+  const reason = accessReason(principal, artifact);
+  if (reason === 'expired') throw linkExpired(artifact.expiresAt);
+  // The link is public, so saying it exists gives nothing away. What it holds
+  // stays on the server until the reader verifies.
+  if (reason === 'needs-verification') throw verificationRequired(artifact);
 
   throw notFound();
+}
+
+function verificationRequired(artifact: ArtifactAccessFacts): ApiError {
+  return new ApiError('forbidden', 'Confirm your email address to read this.', {
+    verification: 'required',
+    domains: artifact.verifyDomains ?? [],
+  });
 }

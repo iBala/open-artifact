@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Docs — template gallery</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+<style>
+  body { overflow: hidden; height: 100vh; }
+  .ghost-doc { width: var(--column); margin: 120px auto 0; opacity: .5; }
+  .ghost-doc .title { color: var(--text-faint); }
+  .gallery { width: 1100px; height: 740px; display: grid; grid-template-columns: 232px 1fr; }
+  .rail { background: var(--bg-sidebar); border-right: 1px solid var(--border); padding: 16px 10px; display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-md); }
+  .rail .field { margin-bottom: 10px; height: 32px; }
+  .rail .row { height: 30px; }
+  .rail .row .meta { font-variant-numeric: tabular-nums; }
+  .rail .lead .ico { color: var(--text-strong); }
+  .rail .lead { font-weight: var(--fw-medium); color: var(--text-strong); }
+  .rail { padding: 16px 12px; }
+  .rail .row { height: 32px; }
+  .rail .row .gl { width: 16px; height: 16px; flex: none; }
+  .rail .row.active { background: var(--accent); }
+  .rail .row.active .label, .rail .row.active .meta { color: #fff; font-weight: 600; }
+  .rail .lead .label { color: var(--text-strong); font-weight: 500; }
+  .rail .side-label { margin-top: 18px; }
+  .g-main { display: flex; flex-direction: column; min-width: 0; }
+  .g-head { display: flex; align-items: center; justify-content: space-between; padding: 18px 24px 0; }
+  .g-head h2 { margin: 0; font-size: 20px; font-weight: 600; color: var(--text-strong); letter-spacing: -0.01em; }
+  .g-scroll { flex: 1; overflow: hidden; padding: 14px 24px 24px; -webkit-mask-image: linear-gradient(180deg,#000 88%,transparent); mask-image: linear-gradient(180deg,#000 88%,transparent); }
+  .ai-row { display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 14px; border-radius: 10px; border: 1px solid var(--border); background: linear-gradient(90deg, #F1F2FF, var(--bg-subtle) 60%); border-color: var(--blue-wash-border); }
+  .ai-row .spark { width: 18px; height: 18px; color: var(--accent); flex: none; }
+  .ai-row .ph { flex: 1; font-size: var(--fs-md); color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ai-row .ph b { color: var(--text-strong); font-weight: var(--fw-medium); }
+  .gen { height: 32px; padding: 0 14px; border-radius: 6px; background: var(--accent); color: #fff; font-size: var(--fs-sm); font-weight: var(--fw-medium); display: inline-flex; align-items: center; gap: 6px; }
+  .sub-h { display: flex; align-items: baseline; justify-content: space-between; margin: 20px 0 10px; }
+  .sub-h h3 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--text-muted); }
+  .sub-h span { font-size: var(--fs-sm); color: var(--text-muted); }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px 16px; }
+  .card { min-width: 0; }
+  .thumb { height: 168px; border-radius: 8px; background: var(--bg-sidebar); border: 1px solid var(--border); overflow: hidden; position: relative; }
+  .thumb .page { position: absolute; left: 18px; right: 18px; top: 14px; height: 260px; background: #fff; border-radius: 3px; box-shadow: 0 0 0 1px rgba(15,15,15,.05), 0 2px 8px rgba(15,15,15,.07); overflow: hidden; }
+  .thumb .page > .inner { width: 760px; transform-origin: 0 0; position: absolute; left: 0; top: 0; color: #121419; font-family: var(--font-sans); }
+  .card.hover .thumb { border-color: var(--accent); box-shadow: 0 4px 16px rgba(15,15,15,.08); }
+  .hover-actions { position: absolute; inset: 0; display: flex; align-items: flex-end; justify-content: center; gap: 8px; padding-bottom: 14px; background: linear-gradient(180deg, transparent 40%, rgba(255,255,255,.85) 75%); }
+  .hover-actions span { height: 30px; padding: 0 12px; border-radius: var(--r-md); font-size: var(--fs-sm); font-weight: var(--fw-medium); display: inline-flex; align-items: center; gap: 6px; }
+  .hover-actions .use { background: var(--blue); color: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.1); }
+  .hover-actions .pv { background: #fff; color: var(--text-strong); border: 1px solid var(--border-strong); }
+  .c-title { margin-top: 9px; font-size: var(--fs-md); font-weight: var(--fw-medium); color: var(--text-strong); display: flex; align-items: center; gap: 6px; }
+  .c-desc { font-size: var(--fs-sm); color: var(--text-muted); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .c-tag { font-size: 10.5px; color: var(--text-faint); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; margin-left: auto; }
+  .close { position: absolute; right: 14px; top: 14px; }
+
+  /* ---- miniature template styles (rendered at 760px, scaled) ---- */
+  .t { padding: 48px 56px; font-size: 15px; line-height: 1.55; }
+  .t h1 { font-size: 34px; margin: 0 0 8px; letter-spacing: -0.02em; color: #1B1F23; }
+  .t h2 { font-size: 20px; margin: 22px 0 8px; color: #1B1F23; }
+  .t p { margin: 0 0 10px; }
+  .t .muted { color: #515C6C; }
+  .t table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  .t td, .t th { border-bottom: 1px solid #DBE1E8; padding: 8px 6px; text-align: left; }
+  .t th { color: #515C6C; font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  .t .bar { height: 10px; border-radius: 5px; background: #E8EDF2; margin: 8px 0; }
+  .t .logo { width: 44px; height: 44px; border-radius: 10px; background: #1D2B4F; color: #fff; display: grid; place-items: center; font-weight: 800; font-size: 20px; }
+  .t .callout { background: #EEF0FF; border-radius: 8px; padding: 14px 16px; display: flex; gap: 10px; margin: 8px 0; }
+  .t .todo { display: flex; gap: 10px; align-items: center; margin: 6px 0; }
+  .t .bx { width: 16px; height: 16px; border: 2px solid #9DA6B1; border-radius: 3px; flex: none; }
+  .t .bx.on { background: #3141F5; border-color: #3141F5; }
+  .t .pill { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 4px; font-weight: 600; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="g-letters" viewBox="0 0 16 16" fill="currentColor"><path d="M1.5 4A1.5 1.5 0 0 1 3 2.5h10A1.5 1.5 0 0 1 14.5 4v.4L8 8.6 1.5 4.4z"/><path d="M1.5 6.2V12A1.5 1.5 0 0 0 3 13.5h10a1.5 1.5 0 0 0 1.5-1.5V6.2L8 10.4z"/></symbol><symbol id="g-finance" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm.8 10.6v1.1H7.3v-1.1c-1.1-.2-2-.9-2.1-2.1h1.5c.1.5.6.9 1.4.9.9 0 1.3-.4 1.3-.9 0-.6-.5-.8-1.6-1.1-1.4-.3-2.4-.8-2.4-2.1 0-1 .8-1.8 1.9-2V3.3h1.5v1.1c1.1.2 1.8 1 1.9 2H9.2c-.1-.5-.5-.8-1.2-.8-.8 0-1.1.4-1.1.8 0 .5.5.7 1.6 1 1.5.3 2.4.9 2.4 2.2 0 1.1-.8 1.8-2.1 2z"/></symbol><symbol id="g-product" viewBox="0 0 16 16" fill="currentColor"><path d="M3 1.5h1.5v13H3z"/><path d="M5 2h8.5l-2 3.2 2 3.3H5z"/></symbol><symbol id="g-eng" viewBox="0 0 16 16" fill="currentColor"><path d="M5.3 3.6 6.4 4.7 3.2 8l3.2 3.3-1.1 1.1L1 8zM10.7 3.6 15 8l-4.3 4.4-1.1-1.1L12.8 8 9.6 4.7z"/></symbol><symbol id="g-business" viewBox="0 0 16 16" fill="currentColor"><rect x="1.5" y="8.5" width="3" height="6" rx=".8"/><rect x="6.5" y="5" width="3" height="9.5" rx=".8"/><rect x="11.5" y="1.5" width="3" height="13" rx=".8"/></symbol><symbol id="g-meetings" viewBox="0 0 16 16" fill="currentColor"><path d="M4 .8h1.5v2H4zM10.5.8H12v2h-1.5z"/><path d="M2.5 2.5h11A1.5 1.5 0 0 1 15 4v1.5H1V4a1.5 1.5 0 0 1 1.5-1.5zM1 6.8h14v6.7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 13.5z"/></symbol><symbol id="g-marketing" viewBox="0 0 16 16" fill="currentColor"><path d="M13.5 1.5v12L8 11H4.5a3 3 0 0 1 0-6H8z"/><path d="M5 12h2.3l.9 3H6z"/></symbol><symbol id="g-legal" viewBox="0 0 16 16" fill="currentColor"><path d="M8 .8 14 3v4.6c0 3.4-2.5 6.3-6 7.6-3.5-1.3-6-4.2-6-7.6V3z"/></symbol><symbol id="g-personal" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5 15.5 5 8 8.5.5 5z"/><path d="M3.5 7.3v3.3C4.6 12 6.2 12.8 8 12.8s3.4-.8 4.5-2.2V7.3L8 9.5z"/></symbol><symbol id="g-mine" viewBox="0 0 16 16" fill="currentColor"><path d="m8 .9 2.1 4.4 4.8.6-3.5 3.3.9 4.8L8 11.7 3.7 14l.9-4.8L1.1 5.9l4.8-.6z" style="fill:#F5B400"/></symbol></svg>
+<div class="app">
+  <aside class="sidebar" data-active="new"></aside>
+  <div class="main">
+    <header class="topbar"><nav class="crumbs"><span class="crumb">Untitled</span></nav><div class="tools"><span class="btn">Share</span></div></header>
+    <div class="ghost-doc"><h1 class="title">Untitled</h1><p class="p muted">Press ‘/’ for commands, or space for AI</p></div>
+  </div>
+</div>
+
+<div class="scrim">
+  <div class="dialog gallery" style="position:relative">
+    <nav class="rail">
+      <div class="field"><svg class="ico-sm"><use href="#i-search"/></svg>Search 62 templates</div>
+      <div class="row lead"><svg class="ico"><use href="#i-doc"/></svg><span class="label">Blank doc</span><span class="kbd">↵</span></div>
+      <div class="row lead"><svg class="ico"><use href="#i-import"/></svg><span class="label">Import a file</span></div>
+      <div class="side-label">Categories</div>
+      <div class="row active"><svg class="gl" style="color:#fff"><use href="#i-template"/></svg><span class="label">All templates</span><span class="meta">62</span></div>
+      <div class="row"><svg class="gl c-blue"><use href="#g-letters"/></svg><span class="label">Business letters</span><span class="meta">8</span></div>
+      <div class="row"><svg class="gl c-orange"><use href="#g-finance"/></svg><span class="label">Finance</span><span class="meta">6</span></div>
+      <div class="row"><svg class="gl c-purple"><use href="#g-product"/></svg><span class="label">Product</span><span class="meta">8</span></div>
+      <div class="row"><svg class="gl c-teal"><use href="#g-eng"/></svg><span class="label">Engineering</span><span class="meta">7</span></div>
+      <div class="row"><svg class="gl c-green"><use href="#g-business"/></svg><span class="label">Business</span><span class="meta">9</span></div>
+      <div class="row"><svg class="gl c-red"><use href="#g-meetings"/></svg><span class="label">Meetings</span><span class="meta">7</span></div>
+      <div class="row"><svg class="gl c-pink"><use href="#g-marketing"/></svg><span class="label">Marketing</span><span class="meta">7</span></div>
+      <div class="row"><svg class="gl c-blue"><use href="#g-legal"/></svg><span class="label">HR &amp; legal</span><span class="meta">6</span></div>
+      <div class="row"><svg class="gl c-orange"><use href="#g-personal"/></svg><span class="label">Personal &amp; education</span><span class="meta">4</span></div>
+      <div class="side-label">Yours</div>
+      <div class="row"><svg class="gl c-orange"><use href="#g-mine"/></svg><span class="label">My templates</span><span class="meta">3</span></div>
+    </nav>
+    <section class="g-main">
+      <div class="g-head"><h2>Start a new doc</h2><span class="btn icon"><svg class="ico"><use href="#i-x"/></svg></span></div>
+      <div class="g-scroll">
+        <div class="ai-row">
+          <svg class="spark"><use href="#i-sparkle"/></svg>
+          <span class="ph">Describe the doc you need… <b>e.g. an invoice to Harbour &amp; Co, 3 items, due in 30 days</b></span>
+          <span class="gen"><svg class="ico-sm" style="color:#fff"><use href="#i-sparkle"/></svg>Generate</span>
+        </div>
+        <div class="sub-h"><h3>Popular</h3><span>Sorted by most used</span></div>
+        <div class="grid" id="grid"></div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<script>
+const T = {
+letterhead: `<div class="t" style="padding:0">
+  <div style="display:flex;justify-content:space-between;align-items:center;padding:44px 56px 24px;border-bottom:3px solid #1D2B4F">
+    <div style="display:flex;gap:14px;align-items:center"><div class="logo">N</div><div><div style="font-weight:800;font-size:22px;color:#1D2B4F">Northwind Labs</div><div class="muted" style="font-size:13px">Applied research for retail</div></div></div>
+    <div class="muted" style="text-align:right;font-size:13px;line-height:1.5">12 Harbour Street<br>Bristol BS1 4QA<br>hello@northwind.example</div>
+  </div>
+  <div style="padding:30px 56px"><p class="muted">15 December 2026</p><p>Dear Ms Okafor,</p><p>Thank you for meeting with our team last week. Following our conversation, I am pleased to confirm the scope of the pilot we discussed for your twelve stores in the South West.</p><p>The pilot will run for eight weeks from 12 January.</p><div class="bar" style="width:90%"></div><div class="bar" style="width:70%"></div></div></div>`,
+invoice: `<div class="t">
+  <div style="display:flex;justify-content:space-between;align-items:flex-start"><div class="logo">N</div><div style="text-align:right"><div style="font-size:30px;font-weight:700;letter-spacing:-.02em">Invoice</div><div class="muted">INV-2026-0142</div></div></div>
+  <div style="display:flex;gap:60px;margin:28px 0 20px;font-size:14px"><div><div class="muted" style="font-size:12px;text-transform:uppercase;letter-spacing:.05em">Billed to</div><b>Harbour &amp; Co.</b><br>Leeds LS1 2AB</div><div><div class="muted" style="font-size:12px;text-transform:uppercase;letter-spacing:.05em">Due</div><b>14 Jan 2027</b></div><div><div class="muted" style="font-size:12px;text-transform:uppercase;letter-spacing:.05em">Amount due</div><b style="color:#1D2B4F">£8,640.00</b></div></div>
+  <table><tr><th>Description</th><th style="text-align:right">Qty</th><th style="text-align:right">Amount</th></tr>
+  <tr><td>Demand forecasting pilot</td><td style="text-align:right">1</td><td style="text-align:right">£6,000.00</td></tr>
+  <tr><td>Store onboarding</td><td style="text-align:right">12</td><td style="text-align:right">£1,200.00</td></tr>
+  <tr><td><b>Total</b></td><td></td><td style="text-align:right"><b>£8,640.00</b></td></tr></table></div>`,
+prd: `<div class="t"><div style="font-size:40px">🚀</div><h1>Smart Reorder</h1>
+  <div class="callout"><span>💡</span><span><b>Summary.</b> Predict each SKU's reorder point and draft the purchase order for one-tap approval.</span></div>
+  <h2>Requirements</h2><table><tr><th>#</th><th>Requirement</th><th>Priority</th></tr>
+  <tr><td>R1</td><td>Reorder point per SKU, nightly</td><td><span class="pill" style="background:#FCEBEA;color:#C83A33">P0</span></td></tr>
+  <tr><td>R2</td><td>One PO per supplier</td><td><span class="pill" style="background:#FCEBEA;color:#C83A33">P0</span></td></tr>
+  <tr><td>R3</td><td>Approve from a notification</td><td><span class="pill" style="background:#FBEDE3;color:#C4622D">P1</span></td></tr></table></div>`,
+meeting: `<div class="t"><div style="font-size:40px">🗓️</div><h1>Weekly product sync</h1><p class="muted">Dec 15 · Bala, Maya, Ravi</p>
+  <h2>Agenda</h2><p>1. Pilot store feedback<br>2. Pricing page copy<br>3. Q1 hiring</p>
+  <h2>Action items</h2><div class="todo"><span class="bx on"></span><s class="muted">Send pilot scope to Harbour &amp; Co.</s></div><div class="todo"><span class="bx"></span>Ravi: forecast accuracy by category</div><div class="todo"><span class="bx"></span>Maya: approve-flow prototype</div></div>`,
+resume: `<div class="t" style="display:grid;grid-template-columns:200px 1fr;gap:36px">
+  <div><div style="width:96px;height:96px;border-radius:50%;background:linear-gradient(135deg,#F6D6C4,#CFE3F7)"></div><h2 style="margin-top:20px">Contact</h2><p class="muted" style="font-size:13px">priya@example.com<br>London, UK</p><h2>Skills</h2><p style="font-size:13px">Product strategy<br>SQL &amp; analytics<br>User research</p></div>
+  <div><h1>Priya Nair</h1><p class="muted" style="font-size:17px">Senior Product Manager</p><h2>Experience</h2><p><b>Lead PM, Fernhill Retail</b> <span class="muted">2022–now</span></p><div class="bar" style="width:95%"></div><div class="bar" style="width:80%"></div><p style="margin-top:14px"><b>PM, Quayside Bank</b> <span class="muted">2018–22</span></p><div class="bar" style="width:88%"></div></div></div>`,
+press: `<div class="t"><p style="font-size:12px;letter-spacing:.12em;font-weight:700;color:#C4622D">FOR IMMEDIATE RELEASE</p><h1 style="font-family:Georgia,serif;font-weight:700;font-size:32px">Northwind Labs launches Smart Reorder for independent grocers</h1><p class="muted" style="font-style:italic">Stores cut weekend stock-outs by half in an eight-week pilot</p><p><b>BRISTOL, 15 December 2026</b> — Northwind Labs today announced the general availability of Smart Reorder, a forecasting tool that drafts purchase orders.</p><div class="bar"></div><div class="bar" style="width:85%"></div></div>`,
+postmortem: `<div class="t"><div style="font-size:40px">🔥</div><h1>Incident: checkout latency</h1><p><span class="pill" style="background:#FCEBEA;color:#C83A33">SEV-2</span> <span class="muted">Dec 9 · 42 min · Resolved</span></p>
+  <h2>Timeline</h2>${['14:02 Alerts fire on p95 latency','14:09 On-call acknowledges','14:21 Bad config rolled back','14:44 Latency back to normal'].map((x,i)=>`<div style="display:flex;gap:12px;align-items:center;margin:8px 0"><span style="width:10px;height:10px;border-radius:50%;background:${i==3?'#1F9D55':'#E0413A'}"></span><span><b>${x.slice(0,5)}</b> ${x.slice(6)}</span></div>`).join('')}</div>`,
+okrs: `<div class="t"><div style="font-size:40px">🎯</div><h1>Q1 2027 OKRs</h1>
+  ${[['Grow pilot to 40 stores',62],['Forecast error under 12%',45],['NPS above 50 with managers',80]].map(([o,p])=>`<div style="margin:16px 0"><div style="display:flex;justify-content:space-between"><b>${o}</b><span class="muted">${p}%</span></div><div style="height:8px;border-radius:4px;background:#E8EDF2;margin-top:6px"><div style="height:8px;border-radius:4px;width:${p}%;background:${p>70?'#1F9D55':'#3141F5'}"></div></div></div>`).join('')}</div>`,
+nda: `<div class="t" style="font-family:Georgia,serif"><h1 style="text-align:center;font-family:Georgia,serif;font-size:28px">Mutual Non-Disclosure Agreement</h1><p class="muted" style="text-align:center;font-family:sans-serif;font-size:13px">Northwind Labs Ltd and Harbour &amp; Co. Ltd</p>
+  <p><b>1. Definitions.</b> "Confidential Information" means any information disclosed by either party that is marked confidential or would reasonably be understood to be.</p><p><b>2. Obligations.</b> Each party shall hold the other's Confidential Information in strict confidence.</p><div class="bar"></div><div class="bar" style="width:75%"></div></div>`,
+};
+const cards = [
+  ['letterhead','Company letterhead','Your logo, address and a clean letter body','Letters'],
+  ['invoice','Invoice','Line items, tax and payment terms','Finance'],
+  ['prd','PRD','Problem, goals and requirements','Product'],
+  ['meeting','Meeting notes','Agenda, decisions and action items','Meetings'],
+  ['resume','Resume','Two-column, prints on one page','Personal'],
+  ['press','Press release','Headline, dateline, quotes and boilerplate','Marketing'],
+  ['postmortem','Incident postmortem','Timeline, impact, root cause, follow-ups','Engineering'],
+  ['okrs','OKRs','Objectives with key results and progress','Business'],
+  ['nda','Mutual NDA','Plain-English agreement, ready to sign','HR & legal'],
+];
+document.getElementById('grid').innerHTML = cards.map(([k,t,d,c],i)=>`
+  <div class="card ${i===1?'hover':''}">
+    <div class="thumb"><div class="page"><div class="inner">${T[k]}</div></div>
+      ${i===1?'<div class="hover-actions"><span class="use">Use template</span><span class="pv">Preview</span></div>':''}</div>
+    <div class="c-title">${t}<span class="c-tag">${c}</span></div>
+    <div class="c-desc">${d}</div>
+  </div>`).join('');
+document.querySelectorAll('.thumb .page').forEach(p=>{ p.querySelector('.inner').style.transform=`scale(${p.clientWidth/760})`; });
+</script>
+<script src="shell.js"></script>
+</body>
+</html>

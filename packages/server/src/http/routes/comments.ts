@@ -10,6 +10,7 @@
  * can see the conversation without being able to join it.
  */
 
+import { contentFormatOf } from '@open-artifact/shared';
 import type { Hono } from 'hono';
 import type { AppContext, AppEnv } from '../app.js';
 import { ApiError } from '../../errors.js';
@@ -19,10 +20,25 @@ import { requireAccess } from '../../artifacts/access.js';
 import type { ThreadStatus, CommentPosition } from '../../comments/service.js';
 import { anchorForElement, sourceExcerpt } from '../../comments/html-source.js';
 import { mentionEmail } from '../../mail/templates.js';
+import { blockTextMap } from '../../comments/doc-blocks.js';
+import { mentionsAi, mentionsAgent } from '../../ai/comment-responder.js';
 import { instanceNameFrom } from './auth.js';
 
 export function registerCommentRoutes(app: Hono<AppEnv>, context: AppContext): void {
-  const { artifacts, sharing, comments, notifications, config, mailer , rateLimiter } = context;
+  const { artifacts, sharing, comments, notifications, config, mailer, rateLimiter } = context;
+
+  /**
+   * @AI in a comment asks the server's AI to answer in the thread; @agent
+   * queues the thread for the writer's own connected agent. Neither changes
+   * what was posted; both only move the thread along.
+   */
+  function routeToAi(threadId: string, body: string, author: { id: string }): void {
+    if (mentionsAgent(body)) {
+      comments.setAiState(threadId, 'waiting_agent', author.id);
+    } else if (mentionsAi(body) && context.ai.isAvailable()) {
+      context.responder.ask(threadId, author.id);
+    }
+  }
 
   const commentLimit = rateLimiter.middleware({
     by: 'user',
@@ -114,7 +130,7 @@ export function registerCommentRoutes(app: Hono<AppEnv>, context: AppContext): v
     const artifact = artifactFor(c.req.param('id'), 'comment', c);
     const body = await readJson(c.req.raw);
 
-    if (artifact.type === 'markdown') {
+    if (contentFormatOf(artifact.type) === 'markdown') {
       throw new ApiError(
         'validation_failed',
         'Element anchors are for HTML artifacts. A passage of a Markdown document is anchored by its text.',
@@ -169,6 +185,9 @@ export function registerCommentRoutes(app: Hono<AppEnv>, context: AppContext): v
       author,
       body: requireString(body, 'body'),
       position,
+      // A doc's blocks as they stand now, for a comment on a block.
+      blocks:
+        position && 'blockId' in position ? blockTextMap(context.realtime.readDoc(artifact.id)) : undefined,
     });
 
     const first = thread.comments[0];
@@ -196,9 +215,11 @@ export function registerCommentRoutes(app: Hono<AppEnv>, context: AppContext): v
       });
     }
 
+    if (first) routeToAi(thread.id, first.body, author);
+
     // The outcome rides along so the composer can say what the tags did —
     // silence after tagging somebody is what made this feature feel broken.
-    return c.json({ ...thread, mentions }, 201);
+    return c.json({ ...comments.threadView(thread.id), mentions }, 201);
   });
 
   /** Reply on a thread. */
@@ -229,6 +250,7 @@ export function registerCommentRoutes(app: Hono<AppEnv>, context: AppContext): v
     });
 
     await emailMentions({ outcome: mentions, artifact, author, threadId, body: reply.body });
+    routeToAi(threadId, reply.body, author);
 
     return c.json({ ...reply, mentions }, 201);
   });
@@ -290,6 +312,21 @@ function readPosition(body: Record<string, unknown>): CommentPosition | undefine
   }
 
   const value = position as Record<string, unknown>;
+
+  if ('blockId' in value) {
+    if (typeof value.blockId !== 'string' || !value.blockId) {
+      throw new ApiError('validation_failed', 'position.blockId must be the id of a block.');
+    }
+    const range = (field: string): number | null => {
+      const raw = value[field];
+      if (raw === undefined || raw === null) return null;
+      if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 0) {
+        throw new ApiError('validation_failed', `position.${field} must be a whole number from zero.`);
+      }
+      return raw;
+    };
+    return { blockId: value.blockId, from: range('from'), to: range('to') };
+  }
 
   if ('elementId' in value || 'path' in value) {
     return readElementPosition(value);

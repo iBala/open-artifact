@@ -10,9 +10,11 @@
  * so.
  */
 
+import type { ShareRole } from '@open-artifact/shared';
 import type {
   CommentThread,
   Comment,
+  CommentReaction,
   ThreadStatus,
   CurrentUser,
   SignInMethods,
@@ -37,6 +39,45 @@ export type {
   MintedMcpToken,
   SessionsResponse,
 } from '@open-artifact/shared';
+
+export const FOLDER_ICONS = ['folder', 'flag', 'users', 'coin', 'code', 'book', 'star', 'rocket', 'bolt', 'heart'] as const;
+export const FOLDER_COLORS = ['gray', 'blue', 'purple', 'green', 'orange', 'red', 'teal', 'pink'] as const;
+export type FolderIcon = (typeof FOLDER_ICONS)[number];
+export type FolderColor = (typeof FOLDER_COLORS)[number];
+
+export interface FolderView {
+  id: string;
+  parentId: string | null;
+  name: string;
+  icon: FolderIcon | null;
+  color: FolderColor | null;
+  position: number;
+}
+
+export interface FolderInput {
+  name: string;
+  parentId: string | null;
+  icon: FolderIcon | null;
+  color: FolderColor | null;
+  position: number;
+}
+
+export interface FolderListing {
+  folders: FolderView[];
+  /** Which of your folders each filed artifact is in. Unfiled artifacts are absent. */
+  items: { artifactId: string; folderId: string; position: number }[];
+}
+
+export interface AssetView {
+  id: string;
+  artifactId: string;
+  contentType: string;
+  bytes: number;
+  filename: string | null;
+  inline: boolean;
+  url: string;
+  createdAt: string;
+}
 
 export interface ApiFailure {
   code: string;
@@ -63,6 +104,20 @@ export class ApiError extends Error {
 
   get isNotFound(): boolean {
     return this.status === 404;
+  }
+
+  /**
+   * A public link that asks readers to verify their email first: what the gate
+   * may show, which is never the content.
+   */
+  get readerGate(): ReaderGate | null {
+    const details = this.details;
+    if (this.status !== 403 || details?.verification !== 'required') return null;
+    return {
+      title: typeof details.title === 'string' ? details.title : 'A protected doc',
+      ownerName: typeof details.ownerName === 'string' ? details.ownerName : null,
+      domains: Array.isArray(details.domains) ? (details.domains as string[]) : [],
+    };
   }
 
   /** A link that worked and has run out, as opposed to one that was never yours. */
@@ -138,7 +193,12 @@ export interface SharedArtifact extends ArtifactSummary {
    * What this reader may do. Only present on the by-slug response, which is the
    * one the viewer loads.
    */
-  youMay?: { comment: boolean; manage: boolean };
+  youMay?: { comment: boolean; edit: boolean; manage: boolean };
+  /**
+   * How to show it to this reader. `blockCopy` asks the page to discourage
+   * copying, for a public reader of a link whose owner turned that on.
+   */
+  reading?: { protected: boolean; blockCopy: boolean };
 }
 
 /**
@@ -148,7 +208,42 @@ export interface SharedArtifact extends ArtifactSummary {
  */
 export type CommentPositionInput =
   | { headingId: string | null; snippet: string; occurrence: number }
-  | { elementId: string | null; path: string };
+  | { elementId: string | null; path: string }
+  /** A doc: a block, and optionally a range of its text in characters. */
+  | { blockId: string; from?: number | null; to?: number | null };
+
+export interface AiStatus {
+  available: boolean;
+  usedToday: number;
+  dailyLimit: number;
+  /** May change the AI settings. */
+  admin: boolean;
+}
+
+export interface AiSettingsView {
+  hasKey: boolean;
+  keyHint: string | null;
+  keyFromEnvironment: boolean;
+  model: string;
+  userDailyLimit: number;
+  instanceMonthlyLimit: number;
+}
+
+export interface VersionSummary {
+  version: number;
+  title: string;
+  createdAt: string;
+  reason: string | null;
+  label: string | null;
+  author: { id: string; name: string } | null;
+  current: boolean;
+}
+
+export interface VersionDiff {
+  from: number;
+  to: number;
+  parts: { kind: 'same' | 'added' | 'removed'; text: string }[];
+}
 
 /** What the server says an element anchor resolves to. */
 export type AnchorPreview =
@@ -169,6 +264,7 @@ export interface PersonShare {
   email: string;
   /** True until that person has signed in with this address. */
   pending: boolean;
+  role: ShareRole;
   createdAt: string;
 }
 
@@ -212,9 +308,33 @@ export interface SharingState {
   artifactId: string;
   isPublic: boolean;
   people: PersonShare[];
-  domains: { id: string; domain: string; createdAt: string }[];
+  domains: { id: string; domain: string; role: ShareRole; createdAt: string }[];
   /** When everybody but the owner loses access. Null means never. */
   expiresAt: string | null;
+  /** For a public link: whether readers must verify their email first. */
+  verification: {
+    required: boolean;
+    domains: string[];
+    blockCopy: boolean;
+    readerCount: number;
+  };
+  /** What connected agents may do to this doc. */
+  aiEditMode: 'suggest' | 'direct';
+}
+
+/** Somebody who verified their email to read a protected link. */
+export interface VerifiedReader {
+  email: string;
+  verifiedAt: string;
+  lastOpenedAt: string;
+  openCount: number;
+}
+
+/** What a protected link tells a reader before they verify: never the content. */
+export interface ReaderGate {
+  title: string;
+  ownerName: string | null;
+  domains: string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -222,6 +342,36 @@ export interface SharingState {
 // ---------------------------------------------------------------------------
 
 const post = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body) });
+
+/** A doc's place among other docs. */
+export interface PageRef {
+  id: string;
+  slug: string;
+  title: string;
+  type: string;
+  icon: string | null;
+}
+
+export interface PageSettings {
+  fullWidth: boolean;
+  smallText: boolean;
+  font: 'sans' | 'serif' | 'mono';
+  locked: boolean;
+}
+
+export interface PageInfo {
+  icon: string | null;
+  settings: PageSettings;
+  parent: PageRef | null;
+  children: PageRef[];
+  backlinks: PageRef[];
+  updatedAt: string;
+  updatedBy: { id: string; name: string } | null;
+}
+
+export interface SearchHit extends PageRef {
+  snippet: string;
+}
 
 export const endpoints = {
   // --- Signing in ---
@@ -239,9 +389,54 @@ export const endpoints = {
 
   // --- Artifacts ---
   myArtifacts: () => api<{ artifacts: ArtifactSummary[] }>('/api/artifacts'),
+  /** A new, empty doc owned by you, opened straight into the editor. */
+  createDoc: (content = '') =>
+    api<ArtifactDetail & { url: string }>('/api/artifacts', post({ type: 'doc', content })),
+
+  // Pages: icon and settings, sub-pages, backlinks and search.
+  page: (artifactId: string) => api<PageInfo>(`/api/artifacts/${artifactId}/page`),
+  updatePage: (artifactId: string, input: { icon?: string | null; settings?: Partial<PageSettings> }) =>
+    api<PageInfo>(`/api/artifacts/${artifactId}/page`, { method: 'PATCH', body: JSON.stringify(input) }),
+  createSubPage: (parentId: string, title?: string) =>
+    api<PageRef & { url: string }>(`/api/artifacts/${parentId}/subpages`, post({ title })),
+  pageTree: () => api<{ children: Record<string, PageRef[]> }>('/api/page-tree'),
+  search: (query: string) => api<{ results: SearchHit[] }>(`/api/search?q=${encodeURIComponent(query)}`),
+
+  // Folders: yours alone, and they grant nothing.
+  folders: () => api<FolderListing>('/api/folders'),
+  createFolder: (input: FolderInput & { name: string }) => api<FolderView>('/api/folders', post(input)),
+  updateFolder: (id: string, input: Partial<FolderInput>) =>
+    api<FolderView>(`/api/folders/${id}`, { method: 'PATCH', body: JSON.stringify(input) }),
+  deleteFolder: (id: string) => api<void>(`/api/folders/${id}`, { method: 'DELETE' }),
+  fileArtifact: (artifactId: string, folderId: string | null, position?: number) =>
+    api<{ folderId: string | null }>(`/api/artifacts/${artifactId}/folder`, {
+      method: 'PUT',
+      body: JSON.stringify({ folderId, position }),
+    }),
+
+  /** Uploads a file to an artifact you can edit. The type is worked out from its bytes. */
+  uploadAsset: async (artifactId: string, file: Blob, filename: string): Promise<AssetView> => {
+    const response = await fetch(
+      `/api/artifacts/${artifactId}/assets?filename=${encodeURIComponent(filename)}`,
+      { method: 'POST', credentials: 'same-origin', body: file },
+    );
+    if (!response.ok) {
+      let failure: ApiFailure = { code: 'unknown', message: `Upload failed (${response.status}).` };
+      try {
+        const body = (await response.json()) as { error?: ApiFailure };
+        if (body.error) failure = body.error;
+      } catch {
+        // No JSON body; the status says enough.
+      }
+      throw new ApiError(response.status, failure);
+    }
+    return (await response.json()) as AssetView;
+  },
   sharedWithMe: () => api<{ artifacts: SharedArtifact[] }>('/api/shared-with-me'),
 
   /** The viewer has a slug from the URL, not an id. */
+  /** One artifact by id, for a link card in a doc. */
+  artifactById: (id: string) => api<ArtifactDetail>(`/api/artifacts/${id}`),
   artifactBySlug: (slug: string) =>
     api<SharedArtifact>(`/api/artifacts/by-slug/${encodeURIComponent(slug)}`),
 
@@ -274,16 +469,31 @@ export const endpoints = {
   // --- Sharing ---
   sharing: (id: string) => api<SharingState>(`/api/artifacts/${id}/sharing`),
 
-  sharePerson: (id: string, email: string) =>
-    api<SharingState>(`/api/artifacts/${id}/sharing/people`, post({ email })),
+  // Protected links: readers verify their email before anything is sent.
+  setVerification: (id: string, input: { required?: boolean; domains?: string[]; blockCopy?: boolean }) =>
+    api<SharingState>(`/api/artifacts/${id}/sharing/verification`, {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    }),
+  setAiEditMode: (id: string, mode: 'suggest' | 'direct') =>
+    api<SharingState>(`/api/artifacts/${id}/sharing/ai`, { method: 'PUT', body: JSON.stringify({ mode }) }),
+  verifiedReaders: (id: string) => api<{ readers: VerifiedReader[] }>(`/api/artifacts/${id}/sharing/readers`),
+  requestReaderCode: (slug: string, email: string) =>
+    api<{ sent: boolean; expiresInMinutes: number }>(`/api/artifacts/by-slug/${slug}/reader/code`, post({ email })),
+  verifyReader: (slug: string, email: string, code: string) =>
+    api<{ verified: boolean }>(`/api/artifacts/by-slug/${slug}/reader/verify`, post({ email, code })),
+
+  /** Sharing again with a different role changes the role. */
+  sharePerson: (id: string, email: string, role?: ShareRole) =>
+    api<SharingState>(`/api/artifacts/${id}/sharing/people`, post({ email, role })),
 
   unsharePerson: (id: string, email: string) =>
     api<SharingState>(`/api/artifacts/${id}/sharing/people/${encodeURIComponent(email)}`, {
       method: 'DELETE',
     }),
 
-  shareDomain: (id: string, domain: string) =>
-    api<SharingState>(`/api/artifacts/${id}/sharing/domains`, post({ domain })),
+  shareDomain: (id: string, domain: string, role?: ShareRole) =>
+    api<SharingState>(`/api/artifacts/${id}/sharing/domains`, post({ domain, role })),
 
   unshareDomain: (id: string, domain: string) =>
     api<SharingState>(`/api/artifacts/${id}/sharing/domains/${encodeURIComponent(domain)}`, {
@@ -363,6 +573,46 @@ export const endpoints = {
 
   deleteComment: (commentId: string) =>
     api<{ threadDeleted: boolean }>(`/api/comments/${commentId}`, { method: 'DELETE' }),
+
+  react: (commentId: string, emoji: string, on: boolean) =>
+    api<{ reactions: CommentReaction[] }>(`/api/comments/${commentId}/reactions`, {
+      method: 'PUT',
+      body: JSON.stringify({ emoji, on }),
+    }),
+
+  /** "ai": the server's AI answers in the thread. "agent": it waits for your connected agent. */
+  askOnThread: (threadId: string, to: 'ai' | 'agent') =>
+    api<CommentThread>(`/api/comments/threads/${threadId}/ai`, post({ to })),
+
+  // --- The server's AI ---
+  aiStatus: () => api<AiStatus>('/api/ai/status'),
+
+  askAi: (
+    artifactId: string,
+    request: { action: string; prompt?: string; selection?: string; tone?: string; language?: string },
+  ) => api<{ markdown: string }>(`/api/artifacts/${artifactId}/ai/ask`, post(request)),
+
+  aiSettings: () => api<AiSettingsView>('/api/admin/ai'),
+
+  saveAiSettings: (
+    change: Partial<{ apiKey: string | null; model: string; userDailyLimit: number; instanceMonthlyLimit: number }>,
+  ) => api<AiSettingsView>('/api/admin/ai', { method: 'PUT', body: JSON.stringify(change) }),
+
+  // --- Version history ---
+  versions: (artifactId: string) =>
+    api<{ versions: VersionSummary[] }>(`/api/artifacts/${artifactId}/versions`),
+
+  version: (artifactId: string, version: number) =>
+    api<{ version: number; title: string; content: string }>(`/api/artifacts/${artifactId}/versions/${version}`),
+
+  versionDiff: (artifactId: string, from: number, to: number) =>
+    api<VersionDiff>(`/api/artifacts/${artifactId}/versions/${from}/diff/${to}`),
+
+  saveVersion: (artifactId: string, label: string) =>
+    api<VersionSummary>(`/api/artifacts/${artifactId}/versions`, post({ label })),
+
+  restoreVersion: (artifactId: string, version: number) =>
+    api<VersionSummary>(`/api/artifacts/${artifactId}/versions/${version}/restore`, post({})),
 
   // --- Notifications ---
   notifications: () =>
