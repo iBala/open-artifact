@@ -103,6 +103,18 @@ export interface EmbedTarget {
   aspect: number;
 }
 
+/** Google's own web hosts, by country: google.com, google.de, google.co.uk, google.com.au. */
+const GOOGLE_HOSTS = /^(www\.|maps\.)?google\.(com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})$/;
+
+/** decodeURIComponent that gives back '' for malformed input, such as a lone '%'. */
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return '';
+  }
+}
+
 const PROVIDERS: Array<{ provider: string; test: (u: URL) => string | null; aspect: number }> = [
   {
     provider: 'YouTube',
@@ -147,11 +159,13 @@ const PROVIDERS: Array<{ provider: string; test: (u: URL) => string | null; aspe
     provider: 'Google Maps',
     aspect: 0.6,
     test: (u) => {
+      // Google's own hosts only. A pattern like google.<anything> also
+      // matched google.evil.com, which would then be framed as a map.
       const isMaps =
-        (/(^|\.)google\.[a-z.]+$/.test(u.hostname) && u.pathname.startsWith('/maps')) || u.hostname === 'maps.google.com';
+        (GOOGLE_HOSTS.test(u.hostname) && u.pathname.startsWith('/maps')) || u.hostname === 'maps.google.com';
       if (!isMaps) return null;
-      if (u.pathname.startsWith('/maps/embed')) return u.href.replace(/^http:/, 'https:');
-      const query = u.searchParams.get('q') ?? decodeURIComponent(/\/place\/([^/]+)/.exec(u.pathname)?.[1] ?? '');
+      if (u.pathname.startsWith('/maps/embed')) return `https://www.google.com${u.pathname}${u.search}`;
+      const query = u.searchParams.get('q') ?? safeDecode(/\/place\/([^/]+)/.exec(u.pathname)?.[1] ?? '');
       return query ? `https://maps.google.com/maps?q=${encodeURIComponent(query.replace(/\+/g, ' '))}&output=embed` : null;
     },
   },
@@ -235,7 +249,9 @@ export function embedFor(url: unknown): EmbedTarget | null {
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
   for (const entry of PROVIDERS) {
     const src = entry.test(parsed);
-    if (src) return { provider: entry.provider, src, aspect: entry.aspect };
+    // The last word: whatever a builder made, it is framed only if it is
+    // https on a host in EMBED_FRAME_HOSTS.
+    if (src && isFramableEmbedSrc(src)) return { provider: entry.provider, src, aspect: entry.aspect };
   }
   return null;
 }
@@ -258,3 +274,13 @@ export const EMBED_FRAME_HOSTS = [
   'form.typeform.com',
   'open.spotify.com',
 ];
+
+/** True when a URL is https on one of EMBED_FRAME_HOSTS: the only frames an embed may hold. */
+export function isFramableEmbedSrc(src: string): boolean {
+  try {
+    const u = new URL(src);
+    return u.protocol === 'https:' && (EMBED_FRAME_HOSTS as readonly string[]).includes(u.hostname);
+  } catch {
+    return false;
+  }
+}

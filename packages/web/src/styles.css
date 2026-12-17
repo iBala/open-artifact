@@ -649,6 +649,6 @@
 }
 
 /* "Discourage copying" on a protected link: no selecting, and nothing to print. */
-.oa-no-copy body { -webkit-user-select: none; user-select: none; }
-.oa-no-copy input, .oa-no-copy textarea { -webkit-user-select: text; user-select: text; }
+.oa-no-copy [data-oa-protected] { -webkit-user-select: none; user-select: none; }
+.oa-no-copy [data-oa-protected] input, .oa-no-copy [data-oa-protected] textarea { -webkit-user-select: text; user-select: text; }
 @media print { .oa-no-copy body { display: none; } }

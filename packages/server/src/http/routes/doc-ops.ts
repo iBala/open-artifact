@@ -51,12 +51,8 @@ export function registerDocOpsRoutes(app: Hono<AppEnv>, context: AppContext): vo
       json: yDocToDoc(document),
       state: Buffer.from(Y.encodeStateAsUpdate(document)),
     }));
-    const stored = database.db
-      .select({ id: artifactYdocs.artifactId })
-      .from(artifactYdocs)
-      .where(eq(artifactYdocs.artifactId, artifactId))
-      .get();
-    if (!stored) database.db.insert(artifactYdocs).values({ artifactId, state, updatedAt: nowIso() }).run();
+    // Two first reads can race here; whichever stores first wins.
+    database.db.insert(artifactYdocs).values({ artifactId, state, updatedAt: nowIso() }).onConflictDoNothing().run();
     return json;
   }
 
@@ -83,6 +79,7 @@ export function registerDocOpsRoutes(app: Hono<AppEnv>, context: AppContext): vo
     const mode = body.mode ?? 'suggest';
     if (mode !== 'suggest' && mode !== 'direct') throw new ApiError('validation_failed', 'mode must be "suggest" or "direct".');
     if (!canAccess(user, facts, 'comment')) throw new ApiError('forbidden', 'You can read this doc but not change it.');
+    context.pages.requireUnlocked(artifact.id);
     const viaToken = (c.req.header('authorization') ?? '').startsWith('Bearer ');
     if (mode === 'direct') {
       if (!canAccess(user, facts, 'edit')) {

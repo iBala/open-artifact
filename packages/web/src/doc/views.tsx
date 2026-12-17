@@ -22,6 +22,7 @@ import { CALLOUT_COLORS, embedFor, embedPagePath, isSafeMediaSrc } from '@open-a
 import { endpoints } from '../api';
 import { useRouter } from '../router';
 import { EmojiPicker } from './EmojiPicker';
+import { artifactContentPath, artifactPath, imageSrc, isAssetPath, webUrl } from './safe-urls';
 
 type View = (props: NodeViewProps) => ReactNode;
 const view = (component: View): (() => NodeViewRenderer) => () => ReactNodeViewRenderer(component);
@@ -178,9 +179,9 @@ export function flash(element: HTMLElement) {
 // ---------------------------------------------------------------------------
 
 function EmbedView({ node }: NodeViewProps) {
-  const url = String(node.attrs.url ?? '');
-  const target = embedFor(url);
-  if (!target) return <BookmarkCard url={url} />;
+  const url = webUrl(node.attrs.url);
+  const target = url ? embedFor(url) : null;
+  if (!url || !target) return <BookmarkCard url={String(node.attrs.url ?? '')} />;
   return (
     <NodeViewWrapper className="oa-embed-block" contentEditable={false} data-drag-handle="">
       <div className="oa-embed" style={{ ['--ratio' as string]: `${(target.aspect * 100).toFixed(2)}%` }}>
@@ -210,9 +211,22 @@ function BookmarkView({ node }: NodeViewProps) {
 }
 
 function BookmarkCard({ url, title, description }: { url: string; title?: string | null; description?: string | null }) {
+  // Only http(s) becomes a link: a live doc reaches others before the server
+  // can clean it, so a javascript: address must never get an href.
+  const href = webUrl(url);
+  if (!href) {
+    return (
+      <NodeViewWrapper className="oa-bookmark-block" contentEditable={false}>
+        <span className="oa-bookmark oa-bookmark-invalid">
+          <span className="oa-bookmark-title">{title || 'Link removed'}</span>
+          <span className="oa-bookmark-desc">This address isn’t a web link, so it isn’t opened.</span>
+        </span>
+      </NodeViewWrapper>
+    );
+  }
   return (
     <NodeViewWrapper className="oa-bookmark-block" contentEditable={false}>
-      <a className="oa-bookmark" href={url} target="_blank" rel="noopener noreferrer nofollow">
+      <a className="oa-bookmark" href={href} target="_blank" rel="noopener noreferrer nofollow">
         <span className="oa-bookmark-title">{title || hostOf(url)}</span>
         {description && <span className="oa-bookmark-desc">{description}</span>}
         <span className="oa-bookmark-url">🌐 {hostOf(url)}</span>
@@ -265,7 +279,7 @@ function DocLinkView({ node }: NodeViewProps) {
   const { linked, title } = useLinked(id, node.attrs.title as string | null);
   const sub = node.type.name === 'subPage';
   const { navigate } = useRouter();
-  const to = linked ? `/a/${linked.slug}` : undefined;
+  const to = (linked && artifactPath(linked.slug)) || undefined;
   return (
     <NodeViewWrapper className="oa-doclink-block" contentEditable={false}>
       <a
@@ -291,17 +305,18 @@ function ArtifactEmbedView({ node, updateAttributes, editor }: NodeViewProps) {
   const id = String(node.attrs.id ?? '');
   const { linked, title } = useLinked(id, null);
   const height = Number(node.attrs.height ?? 420);
-  const slug = (node.attrs.slug as string | null) ?? linked?.slug ?? null;
+  const contentPath = artifactContentPath(node.attrs.slug ?? linked?.slug);
+  const linkedPath = linked ? artifactPath(linked.slug) : null;
   return (
     <NodeViewWrapper className="oa-artifact-embed" contentEditable={false}>
-      {slug ? (
-        <iframe src={`/a/${slug}/content`} title={title} style={{ height }} sandbox="allow-scripts allow-popups allow-forms" loading="lazy" />
+      {contentPath ? (
+        <iframe src={contentPath} title={title} style={{ height }} sandbox="allow-scripts allow-popups allow-forms" loading="lazy" />
       ) : (
         <p className="oa-embed-missing">{linked === undefined ? 'Loading…' : 'This artifact isn’t available to you.'}</p>
       )}
       <div className="oa-embed-caption">
         <span aria-hidden="true">⧉</span>
-        {linked ? <a href={`/a/${linked.slug}`}>{title}</a> : <span>{title}</span>}
+        {linkedPath ? <a href={linkedPath}>{title}</a> : <span>{title}</span>}
         {editor.isEditable && (
           <span className="oa-embed-size">
             <button type="button" onClick={() => updateAttributes({ height: Math.max(200, height - 120) })} aria-label="Shorter">
@@ -335,7 +350,21 @@ function MediaView({ node, updateAttributes, editor }: NodeViewProps) {
       body = <audio src={src} controls preload="metadata" />;
       break;
     case 'pdf':
-      body = <iframe className="oa-pdf" src={src} title={name} loading="lazy" />;
+      // Only this instance's own files are framed (no sandbox attribute: Chrome
+      // will not show a PDF in a sandboxed frame; the asset route sends its own
+      // CSP sandbox header). A PDF elsewhere
+      // is a link: framing any https page would let a collaborator put a
+      // look-alike sign-in page inside the doc.
+      if (!isAssetPath(src)) {
+        return (
+          <NodeViewWrapper className="oa-file-block" contentEditable={false}>
+            <a className="oa-file" href={src} target="_blank" rel="noopener noreferrer nofollow">
+              <span aria-hidden="true">📄</span> {name}
+            </a>
+          </NodeViewWrapper>
+        );
+      }
+      body = <iframe className="oa-pdf" src={src} title={name} loading="lazy" referrerPolicy="no-referrer" />;
       break;
     default:
       return (
@@ -390,6 +419,11 @@ function ImageView({ node, updateAttributes, editor, selected }: NodeViewProps) 
   const align = (node.attrs.align as string | null) ?? 'center';
   const width = dragWidth ?? (typeof node.attrs.width === 'number' ? node.attrs.width : null);
   const editable = editor.isEditable;
+  const safeSrc = imageSrc(node.attrs.src);
+  // A drag still in progress when the image goes away (deleted by someone
+  // else, the doc closed) must not leave its window listeners behind.
+  const stopDrag = useRef<(() => void) | null>(null);
+  useEffect(() => () => stopDrag.current?.(), []);
 
   const startResize = (event: React.PointerEvent, side: 1 | -1) => {
     event.preventDefault();
@@ -403,20 +437,32 @@ function ImageView({ node, updateAttributes, editor, selected }: NodeViewProps) 
       latest = Math.round(Math.min(max, Math.max(80, startWidth + delta)));
       setDragWidth(latest);
     };
-    const up = () => {
+    const detach = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', cancel);
+      stopDrag.current = null;
+    };
+    const cancel = () => {
+      detach();
+      setDragWidth(null);
+    };
+    const up = () => {
+      detach();
       setDragWidth(null);
       updateAttributes({ width: latest, align: align === 'full' ? 'center' : align });
     };
+    stopDrag.current?.();
+    stopDrag.current = detach;
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', cancel);
   };
 
   return (
     <NodeViewWrapper className={`oa-image${selected ? ' is-selected' : ''}`} data-align={align} data-drag-handle="">
       <div ref={frame} className="oa-image-frame" style={width && align !== 'full' ? { width } : undefined}>
-        <img src={String(node.attrs.src ?? '')} alt={String(node.attrs.alt ?? '')} draggable={false} />
+        {safeSrc ? <img src={safeSrc} alt={String(node.attrs.alt ?? '')} draggable={false} /> : <span className="oa-image-missing">Image removed: its address isn’t safe to show.</span>}
         {editable && (
           <>
             <span className="oa-image-handle oa-image-handle-left" onPointerDown={(e) => startResize(e, -1)} aria-hidden="true" />

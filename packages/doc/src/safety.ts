@@ -17,10 +17,17 @@ export function isSafeHref(href: unknown): href is string {
   }
 }
 
+/** A file stored on this server: exactly /api/assets/<id>, nothing after it. */
+const STORED_ASSET = /^\/api\/assets\/[\w-]{4,64}$/;
+
+export function isStoredAssetSrc(src: unknown): src is string {
+  return typeof src === 'string' && STORED_ASSET.test(src);
+}
+
 /** Images may be stored assets or http(s) URLs. */
 export function isSafeImageSrc(src: unknown): src is string {
   if (typeof src !== 'string') return false;
-  if (src.startsWith('/api/assets/')) return true;
+  if (src.startsWith('/')) return isStoredAssetSrc(src);
   try {
     const { protocol } = new URL(src);
     return protocol === 'http:' || protocol === 'https:';
@@ -39,12 +46,21 @@ export interface SanitizeReport {
 /** Media may be stored assets or https URLs. */
 export function isSafeMediaSrc(src: unknown): src is string {
   if (typeof src !== 'string') return false;
-  if (/^\/api\/assets\/[\w-]{4,64}$/.test(src)) return true;
+  if (src.startsWith('/')) return isStoredAssetSrc(src);
   try {
     return new URL(src).protocol === 'https:';
   } catch {
     return false;
   }
+}
+
+/**
+ * Only a PDF stored here is shown in a frame. A PDF at any other address is
+ * someone else's page, and framing it would let a doc show an arbitrary site
+ * inside ours, so it is shown as a link instead.
+ */
+export function isFramablePdfSrc(src: unknown): src is string {
+  return isStoredAssetSrc(src);
 }
 
 const NEEDS_CONTENT = new Set(['callout', 'toggle', 'column', 'blockquote', 'listItem', 'taskItem', 'tableCell', 'tableHeader']);

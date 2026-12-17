@@ -31,6 +31,7 @@ import { AppFrame } from './components/Sidebar.jsx';
 import { StarsProvider, useStars } from './stars.jsx';
 import { FoldersProvider } from './components/folders/FoldersProvider.jsx';
 import { NewDocHost } from './templates/NewDocHost.js';
+import { safeDecode } from './doc/safe-urls';
 
 interface Account {
   user: CurrentUser;
@@ -147,7 +148,7 @@ function SignedIn({ path }: { path: string }) {
     return () => window.removeEventListener('oa:artifacts-changed', load);
   }, [load]);
 
-  const artifactSlug = path.startsWith('/a/') ? decodeURIComponent(path.slice(3)) : null;
+  const artifactSlug = path.startsWith('/a/') ? safeDecode(path.slice(3)) : null;
 
   return (
     <AppFrame data={{ mine, shared, loading, refresh: load }} focusMode={artifactSlug !== null}>
@@ -176,7 +177,7 @@ function SignedIn({ path }: { path: string }) {
  * exist, so trying it first gives nothing away.
  */
 function SignedOut({ path, redirectTo }: { path: string; redirectTo: string | null }) {
-  const slug = path.startsWith('/a/') ? decodeURIComponent(path.slice(3)) : null;
+  const slug = path.startsWith('/a/') ? safeDecode(path.slice(3)) : null;
 
   const [artifact, setArtifact] = useState<SharedArtifact | null>(null);
   const [expired, setExpired] = useState<ExpiredLink | null>(null);

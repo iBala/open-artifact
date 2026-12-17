@@ -68,7 +68,12 @@ RUN pnpm --filter @open-artifact/server deploy --prod --legacy /runtime \
       if(!statSync(p+'/package.json').isFile()) throw new Error('shared package.json missing'); \
       if(realpathSync(p)!==p) throw new Error('shared is still a symlink: '+realpathSync(p)); \
       console.log('runtime node_modules is self-contained');" \
- && cd /runtime && node --input-type=module -e "await import('@open-artifact/doc'); console.log('doc package resolves');"
+ && node -e "const {realpathSync}=require('fs'); \
+      for (const name of ['shared','doc']) { \
+        const real=realpathSync('/runtime/node_modules/@open-artifact/'+name); \
+        if(!real.startsWith('/runtime/')) throw new Error(name+' resolves outside the runtime tree: '+real); \
+      } \
+      console.log('workspace packages resolve inside /runtime');"
 
 # --- runtime ----------------------------------------------------------------
 FROM node:22-bookworm-slim AS runtime
@@ -90,13 +95,23 @@ ENV CHROMIUM_PATH=/usr/bin/chromium
 
 # Nothing here runs as root. A process that only needs to read its own code and
 # write one database file has no business being able to do more.
-RUN useradd --system --uid 10001 --home /app --shell /usr/sbin/nologin app
+RUN useradd --system --uid 10001 --home /app --shell /usr/sbin/nologin app \
+ && mkdir -p /home/app && chown app:app /home/app
+# Chromium and LibreOffice write a profile under $HOME; /app is read-only to
+# this user, and Chromium will not start without somewhere to write.
+ENV HOME=/home/app
 
 COPY --from=build --chown=app:app /runtime/node_modules ./node_modules
 COPY --from=build --chown=app:app /app/packages/server/dist ./dist
 COPY --from=build --chown=app:app /app/packages/server/migrations ./migrations
 COPY --from=build --chown=app:app /app/packages/server/templates ./templates
 COPY --from=build --chown=app:app /app/packages/server/public ./public
+
+# The packages the server imports at start, loaded here where the build tree no
+# longer exists: a link that only resolved in the build stage fails the build,
+# not the first boot. (pnpm deploy installs @open-artifact/doc into the
+# runtime's own .pnpm store, behind a relative link; that is fine.)
+RUN node --input-type=module -e "await import('@open-artifact/shared'); await import('@open-artifact/doc'); console.log('runtime packages load');"
 
 # Where the database lives. Mounted as a volume in production; backing this one
 # file up is backing up everything.

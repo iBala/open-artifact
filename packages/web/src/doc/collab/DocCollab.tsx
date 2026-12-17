@@ -357,16 +357,20 @@ function CollabOverlay({ editor, mode, options }: { editor: Editor; mode: DocMod
     );
   }, [editor, options.threads, options.activeThreadId]);
 
+  // The listeners below are bound once per editor and read what is current
+  // through this, instead of being taken off and put back on every render.
+  const latest = useRef({ options, mode, ai, startComment: () => {}, startAsk: () => {} });
+
   // Highlights lead to their threads.
   useEffect(() => {
     const dom = editor.view.dom;
     const onClick = (event: MouseEvent) => {
       const marked = (event.target as HTMLElement).closest<HTMLElement>('[data-oa-thread]');
-      if (marked?.dataset.oaThread && editor.state.selection.empty) options.onRevealThread(marked.dataset.oaThread);
+      if (marked?.dataset.oaThread && editor.state.selection.empty) latest.current.options.onRevealThread(marked.dataset.oaThread);
     };
     const onOver = (event: MouseEvent) => {
       const marked = (event.target as HTMLElement).closest<HTMLElement>('[data-oa-thread]');
-      if (marked?.dataset.oaThread) options.onFocusThread(marked.dataset.oaThread);
+      if (marked?.dataset.oaThread) latest.current.options.onFocusThread(marked.dataset.oaThread);
     };
     dom.addEventListener('click', onClick);
     dom.addEventListener('mouseover', onOver);
@@ -374,7 +378,7 @@ function CollabOverlay({ editor, mode, options }: { editor: Editor; mode: DocMod
       dom.removeEventListener('click', onClick);
       dom.removeEventListener('mouseover', onOver);
     };
-  }, [editor, options]);
+  }, [editor]);
 
   // Asked to go to a thread: bring its passage into view.
   const revealed = useRef(options.revealCount);
@@ -382,7 +386,7 @@ function CollabOverlay({ editor, mode, options }: { editor: Editor; mode: DocMod
     if (options.revealCount === revealed.current || !options.activeThreadId) return;
     revealed.current = options.revealCount;
     editor.view.dom
-      .querySelector(`[data-oa-thread="${options.activeThreadId}"]`)
+      .querySelector(`[data-oa-thread="${CSS.escape(options.activeThreadId)}"]`)
       ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }, [editor, options.revealCount, options.activeThreadId]);
 
@@ -406,38 +410,43 @@ function CollabOverlay({ editor, mode, options }: { editor: Editor; mode: DocMod
     setAsking({ from, to, ...where() });
   };
 
+  latest.current = { options, mode, ai, startComment, startAsk };
+
   // The block menu and the selection toolbar ask for a comment box or Ask AI.
   useEffect(() => {
     const onOpen = (event: Event) => {
+      if (editor.isDestroyed) return;
+      const now = latest.current;
       const { range, request } = (event as CustomEvent<{ range: SelectionRange; request: OpenRequest }>).detail;
       const size = editor.state.doc.content.size;
       const from = Math.max(0, Math.min(range.from, size));
       const to = Math.max(from, Math.min(range.to, size));
       editor.chain().focus().setTextSelection({ from, to }).run();
-      if (request === 'comment' && options.canComment) startComment();
-      if (request === 'ask' && ai.available && options.canEdit) startAsk();
+      if (request === 'comment' && now.options.canComment) now.startComment();
+      if (request === 'ask' && now.ai.available && now.options.canEdit) now.startAsk();
     };
     window.addEventListener(OPEN_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_EVENT, onOpen);
-  });
+  }, [editor]);
 
   // Cmd/Ctrl+J asks the AI; Cmd/Ctrl+Alt+M comments.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const mod = event.metaKey || event.ctrlKey;
       if (!mod) return;
-      if (event.key.toLowerCase() === 'j' && ai.available && options.canEdit && mode === 'editing') {
+      const now = latest.current;
+      if (event.key.toLowerCase() === 'j' && now.ai.available && now.options.canEdit && now.mode === 'editing') {
         event.preventDefault();
-        startAsk();
-      } else if (event.key.toLowerCase() === 'm' && event.altKey && options.canComment) {
+        now.startAsk();
+      } else if (event.key.toLowerCase() === 'm' && event.altKey && now.options.canComment) {
         event.preventDefault();
-        startComment();
+        now.startComment();
       }
     };
     const dom = editor.view.dom;
     dom.addEventListener('keydown', onKey);
     return () => dom.removeEventListener('keydown', onKey);
-  });
+  }, [editor]);
 
   const canAsk = ai.available && options.canEdit && mode === 'editing';
 
@@ -577,14 +586,24 @@ function AskAi({
 
   const blocks = () => markdownToDoc(result ?? '').content ?? [];
 
+  // The answer took a while: others may have edited meanwhile, so the passage
+  // is kept inside the doc as it is now.
+  const within = () => {
+    const size = editor.state.doc.content.size;
+    const from = Math.max(0, Math.min(range.from, size));
+    return { from, to: Math.max(from, Math.min(range.to, size)) };
+  };
+
   const replace = () => {
-    editor.chain().focus().insertContentAt({ from: range.from, to: range.to }, blocks()).run();
+    if (editor.isDestroyed) return onClose();
+    editor.chain().focus().insertContentAt(within(), blocks()).run();
     onClose();
   };
 
   const insertBelow = () => {
-    const $to = editor.state.doc.resolve(range.to);
-    const after = $to.depth > 0 ? $to.after(1) : range.to;
+    if (editor.isDestroyed) return onClose();
+    const $to = editor.state.doc.resolve(within().to);
+    const after = $to.depth > 0 ? $to.after(1) : $to.pos;
     editor.chain().focus().insertContentAt(after, blocks()).run();
     onClose();
   };

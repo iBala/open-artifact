@@ -30,6 +30,8 @@ export const AI_AUTHOR = { id: 'ai', kind: 'ai' as const, name: 'AI' };
 
 export class CommentResponder {
   private readonly pending = new Set<Promise<void>>();
+  /** Threads with an answer on its way, so asking twice does not answer twice. */
+  private readonly inFlight = new Set<string>();
 
   constructor(
     private readonly deps: {
@@ -37,14 +39,31 @@ export class CommentResponder {
       comments: CommentService;
       realtime: Realtime;
       logger: Logger;
+      /** The artifact's type. The AI answers on docs only. */
+      artifactType?: (artifactId: string) => string;
+      /** True when the doc's page is locked; the AI then answers without suggesting. */
+      isLocked?: (artifactId: string) => boolean;
     },
   ) {}
 
-  /** Marks the thread as asked and answers it in the background. */
-  ask(threadId: string, askedBy: string): void {
+  /**
+   * Marks the thread as asked and answers it in the background. Returns false,
+   * and does nothing, when the thread is not on a doc or is already being answered.
+   */
+  ask(threadId: string, askedBy: string): boolean {
+    if (this.inFlight.has(threadId)) return false;
+    const artifactId = this.deps.comments.artifactIdFor(threadId);
+    // The AI reads the live doc. Any other kind of artifact has none, and
+    // reading one as a doc would store a stray doc state for it.
+    if (this.deps.artifactType && this.deps.artifactType(artifactId) !== 'doc') return false;
+    this.inFlight.add(threadId);
     this.deps.comments.setAiState(threadId, 'asked');
-    const job = this.answer(threadId, askedBy).finally(() => this.pending.delete(job));
+    const job = this.answer(threadId, askedBy).finally(() => {
+      this.inFlight.delete(threadId);
+      this.pending.delete(job);
+    });
     this.pending.add(job);
+    return true;
   }
 
   /** Resolves once every answer in flight has landed. For tests and shutdown. */
@@ -91,7 +110,9 @@ export class CommentResponder {
       const answer = parseCommentAnswer(result.text);
       let reply = answer.reply || 'I have nothing to add.';
 
-      if (answer.ops.length > 0) {
+      if (answer.ops.length > 0 && this.deps.isLocked?.(thread.artifactId)) {
+        reply += `\n\nThe page is locked, so I did not suggest the change in the doc.`;
+      } else if (answer.ops.length > 0) {
         const placed = await this.suggest(thread.artifactId, threadId, answer.ops as DocOp[]);
         if (placed) reply += `\n\nI suggested the change in the doc. Accept or reject it there.`;
         else reply += `\n\nI could not place the change in the doc, so nothing was suggested.`;

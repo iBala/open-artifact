@@ -47,11 +47,15 @@ export function VersionHistory({
       });
 
   useEffect(() => {
+    let live = true;
     void load().then((list) => {
       // Open on the change most worth seeing: the latest one.
       const latest = list.find((entry) => !entry.current) ? list[0] : null;
-      if (latest) setChosen(latest.version);
+      if (live && latest) setChosen(latest.version);
     });
+    return () => {
+      live = false;
+    };
   }, [artifactId]);
 
   const current = versions?.find((entry) => entry.current)?.version ?? null;
@@ -60,16 +64,25 @@ export function VersionHistory({
     setConfirming(false);
     setDiff(null);
     if (chosen === null || !versions) return;
+    // Clicking through versions quickly: only the last one asked for is shown.
+    let live = true;
     // A version against the one before it: what that version changed.
     const index = versions.findIndex((entry) => entry.version === chosen);
     const previous = versions[index + 1]?.version;
     if (previous === undefined) {
-      void endpoints
-        .version(artifactId, chosen)
-        .then((v) => setDiff({ from: chosen, to: chosen, parts: [{ kind: 'added', text: v.content }] }));
-      return;
+      void endpoints.version(artifactId, chosen).then(
+        (v) => live && setDiff({ from: chosen, to: chosen, parts: [{ kind: 'added', text: v.content }] }),
+        () => live && setDiff(null),
+      );
+    } else {
+      void endpoints.versionDiff(artifactId, previous, chosen).then(
+        (next) => live && setDiff(next),
+        () => live && setDiff(null),
+      );
     }
-    void endpoints.versionDiff(artifactId, previous, chosen).then(setDiff, () => setDiff(null));
+    return () => {
+      live = false;
+    };
   }, [artifactId, chosen, versions]);
 
   useEffect(() => {

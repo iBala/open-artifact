@@ -380,7 +380,9 @@ describe('REST: /doc and /ops', () => {
 });
 
 describe('legacy update_artifact on a doc', () => {
-  it('keeps the ids of the blocks it did not change', async () => {
+  // Replacing a live doc wholesale would skip the owner's suggest-only setting
+  // and drop open suggestions, so docs change through edit_doc only.
+  it('refuses, pointing to edit_doc, and leaves the doc and its block ids alone', async () => {
     const id = await createDoc('# Plan\n\nFirst.\n\nSecond.\n\nThird.');
     const before = blockIdsOf(live(id));
     const result = await call(agent.token, 'update_artifact', {
@@ -388,11 +390,9 @@ describe('legacy update_artifact on a doc', () => {
       content: '# Plan\n\nFirst.\n\nSecond, changed.\n\nThird.',
       base_version: 1,
     });
-    expect(result.isError, result.text).toBe(false);
-    const after = blockIdsOf(live(id));
-    expect(after[0]).toBe(before[0]);
-    expect(after[1]).toBe(before[1]);
-    expect(after[3]).toBe(before[3]);
-    expect(docToMarkdown(live(id))).toContain('Second, changed.');
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain('edit_doc');
+    expect(blockIdsOf(live(id))).toEqual(before);
+    expect(docToMarkdown(live(id))).not.toContain('Second, changed.');
   });
 });

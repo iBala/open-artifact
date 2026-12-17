@@ -227,6 +227,10 @@ class BatchRun {
   }
 
   apply(op: DocOp): void {
+    // Each op is its own suggestion: its deletion and insertion share one id,
+    // so a replacement is accepted or rejected whole, and two unrelated ops in
+    // one batch can be decided apart.
+    this.opSuggestionId = null;
     switch (op.op) {
       case 'insert':
         return this.insert(op);
@@ -439,12 +443,11 @@ class BatchRun {
     }
   }
 
-  private readonly ids = new Map<string, string>();
+  private opSuggestionId: string | null = null;
 
-  /** One suggestion id per kind per op batch, so an op's change reads as one suggestion. */
+  /** One suggestion id per op, for both its deletion and its insertion. */
   private suggestionMark(type: 'suggestInsert' | 'suggestDelete'): PMMark {
-    const id = this.ids.get(type) ?? newBlockId();
-    this.ids.set(type, id);
+    const id = (this.opSuggestionId ??= newBlockId());
     const attrs: SuggestionAttrs = {
       id,
       authorId: this.options.author.id,

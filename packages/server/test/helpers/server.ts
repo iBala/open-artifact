@@ -56,6 +56,9 @@ export function createTestServer(
     BASE_URL: TEST_BASE_URL,
     SESSION_SECRET: 'test-session-secret-that-is-long-enough',
     NODE_ENV: 'test',
+    // The database below is in memory, so files are too, unless a test asks for
+    // a folder. Otherwise the default would be ./data/assets, the dev server's.
+    DATABASE_PATH: ':memory:',
     ...env,
   });
 

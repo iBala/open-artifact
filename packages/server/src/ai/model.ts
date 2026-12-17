@@ -22,11 +22,16 @@ export interface ModelClient {
   complete(request: ModelRequest): Promise<ModelResponse>;
 }
 
+/** How long one model call may take, retries included per attempt. */
+export const MODEL_TIMEOUT_MS = 60_000;
+
 /** Builds a client for a key. Called per request, so a changed key applies at once. */
 export type ModelClientFactory = (apiKey: string) => ModelClient;
 
 export const anthropicClient: ModelClientFactory = (apiKey) => {
-  const client = new Anthropic({ apiKey });
+  // A stuck call would hold a comment thread at "thinking" and a request open
+  // indefinitely; a minute is far longer than any answer here needs.
+  const client = new Anthropic({ apiKey, timeout: MODEL_TIMEOUT_MS, maxRetries: 1 });
   return {
     async complete(request) {
       const message = await client.messages.create({

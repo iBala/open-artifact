@@ -15,9 +15,19 @@ import { checkSuggestOnlyUpdate } from '../src/realtime/suggest-guard.js';
 import { realtimeOf } from '../src/http/app.js';
 import { createTestServer, signIn, jsonBody, type TestServer, type SignedInUser } from './helpers/server.js';
 
-const suggestion = (authorId: string, id = 's1') => ({
-  suggestInsert: { id, authorId, authorKind: 'user', authorName: 'C', createdAt: '2026-12-17T00:00:00Z', threadId: null },
+const suggestion = (authorId: string, id = 's1', authorName = 'C', authorKind = 'user') => ({
+  suggestInsert: { id, authorId, authorKind, authorName, createdAt: '2026-12-17T00:00:00Z', threadId: null },
 });
+
+/** The commenter, as their account names them. */
+const me = { id: 'u_c', name: 'C' };
+
+function firstParagraph(document: Y.Doc): Y.XmlElement {
+  return document
+    .getXmlFragment('default')
+    .toArray()
+    .find((node) => node instanceof Y.XmlElement && node.nodeName === 'paragraph') as Y.XmlElement;
+}
 
 /** The first paragraph's text, as y-prosemirror keeps it. */
 function paragraphText(document: Y.Doc): Y.XmlText {
@@ -41,19 +51,19 @@ describe('checkSuggestOnlyUpdate', () => {
   it('allows a suggestion in the person’s own name', () => {
     const doc = base();
     const update = updateFrom(doc, (copy) => paragraphText(copy).insert(4, ' now', suggestion('u_c')));
-    expect(checkSuggestOnlyUpdate(doc, update, 'u_c')).toBeNull();
+    expect(checkSuggestOnlyUpdate(doc, update, me)).toBeNull();
   });
 
   it('refuses a plain edit', () => {
     const doc = base();
     const update = updateFrom(doc, (copy) => paragraphText(copy).insert(4, ' now'));
-    expect(checkSuggestOnlyUpdate(doc, update, 'u_c')).toMatch(/suggest/);
+    expect(checkSuggestOnlyUpdate(doc, update, me)).toMatch(/suggest/);
   });
 
   it('refuses a suggestion in somebody else’s name', () => {
     const doc = base();
     const update = updateFrom(doc, (copy) => paragraphText(copy).insert(4, ' now', suggestion('u_owner')));
-    expect(checkSuggestOnlyUpdate(doc, update, 'u_c')).toMatch(/own name/);
+    expect(checkSuggestOnlyUpdate(doc, update, me)).toMatch(/own name/);
   });
 
   it('refuses taking back somebody else’s suggestion, and allows taking back your own', () => {
@@ -64,10 +74,77 @@ describe('checkSuggestOnlyUpdate', () => {
       const doc = base();
       paragraphText(doc).insert(4, ' now', suggestion(author));
       const update = updateFrom(doc, (copy) => paragraphText(copy).delete(4, 4));
-      const problem = checkSuggestOnlyUpdate(doc, update, 'u_c');
+      const problem = checkSuggestOnlyUpdate(doc, update, me);
       if (allowed) expect(problem).toBeNull();
       else expect(problem).toMatch(/editor/);
     }
+  });
+});
+
+describe('checkSuggestOnlyUpdate, against a hostile client', () => {
+  const base = () => docToYDoc(markdownToDoc('# Plan\n\nShip it.'));
+  /** The doc with a pending suggestion from somebody else: the owner's, or the AI's. */
+  const withTheirs = (authorId = 'u_owner', kind = 'user') => {
+    const doc = base();
+    paragraphText(doc).insert(4, ' now', suggestion(authorId, 's_theirs', 'Owner', kind));
+    return doc;
+  };
+
+  it('refuses a new suggestion under somebody else’s name, or calling itself the AI', () => {
+    const doc = base();
+    const named = updateFrom(doc, (copy) => paragraphText(copy).insert(4, ' now', suggestion('u_c', 's1', 'The CEO')));
+    expect(checkSuggestOnlyUpdate(doc, named, me)).toMatch(/own name/);
+    const ai = updateFrom(doc, (copy) => paragraphText(copy).insert(4, ' now', suggestion('u_c', 's1', 'C', 'ai')));
+    expect(checkSuggestOnlyUpdate(doc, ai, me)).toMatch(/own name/);
+  });
+
+  it('refuses adding text to somebody else’s suggestion', () => {
+    const doc = withTheirs();
+    const update = updateFrom(doc, (copy) =>
+      paragraphText(copy).insert(8, ' please', suggestion('u_owner', 's_theirs', 'Owner')),
+    );
+    expect(checkSuggestOnlyUpdate(doc, update, me)).toMatch(/somebody else/);
+  });
+
+  it('refuses taking over somebody else’s suggestion, then deleting it', () => {
+    const doc = withTheirs('ai', 'ai');
+    const update = updateFrom(doc, (copy) => paragraphText(copy).format(4, 4, suggestion('u_c', 's_theirs', 'C')));
+    expect(checkSuggestOnlyUpdate(doc, update, me)).not.toBeNull();
+  });
+
+  it('refuses one suggestion whose pieces name two authors', () => {
+    const doc = base();
+    const update = updateFrom(doc, (copy) => {
+      paragraphText(copy).insert(4, ' now', suggestion('u_c', 's1', 'C'));
+      paragraphText(copy).insert(0, 'Do ', suggestion('u_owner', 's1', 'Owner'));
+    });
+    expect(checkSuggestOnlyUpdate(doc, update, me)).not.toBeNull();
+  });
+
+  it('refuses changing a block’s id, which would orphan its comments', () => {
+    const doc = base();
+    const update = updateFrom(doc, (copy) => firstParagraph(copy).setAttribute('blockId', 'zzzz9999'));
+    expect(checkSuggestOnlyUpdate(doc, update, me)).toMatch(/suggest/);
+  });
+
+  it('lets a block with no id be given one, as every editor does on load', () => {
+    const doc = base();
+    firstParagraph(doc).removeAttribute('blockId');
+    const update = updateFrom(doc, (copy) => firstParagraph(copy).setAttribute('blockId', 'abcd1234'));
+    expect(checkSuggestOnlyUpdate(doc, update, me)).toBeNull();
+  });
+
+  it('refuses writing anywhere but the doc', () => {
+    const doc = base();
+    const update = updateFrom(doc, (copy) => copy.getMap('elsewhere').set('payload', 'x'.repeat(1000)));
+    expect(checkSuggestOnlyUpdate(doc, update, me)).toMatch(/suggest/);
+  });
+
+  it('still lets them extend and take back their own', () => {
+    const doc = base();
+    paragraphText(doc).insert(4, ' now', suggestion('u_c', 's_mine'));
+    const extend = updateFrom(doc, (copy) => paragraphText(copy).insert(8, ' please', suggestion('u_c', 's_mine')));
+    expect(checkSuggestOnlyUpdate(doc, extend, me)).toBeNull();
   });
 });
 
@@ -141,7 +218,7 @@ describe('a commenter’s connection', () => {
     await Promise.all([mine.synced, theirs.synced]);
     expect(theirs.scope()).toBe('read-write');
 
-    paragraphText(theirs.document).insert(4, ' today', suggestion(commenter.id));
+    paragraphText(theirs.document).insert(4, ' today', suggestion(commenter.id, 's1', 'c@example.com'));
     await settle();
     expect(JSON.stringify(yDocToDoc(mine.document))).toContain('suggestInsert');
 

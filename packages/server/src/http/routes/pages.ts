@@ -9,7 +9,7 @@ import { requireUser, currentUser } from '../session.js';
 import { readJsonObject } from '../body.js';
 import { requireAccess } from '../../artifacts/access.js';
 import { ApiError } from '../../errors.js';
-import { embedFor } from '@open-artifact/doc';
+import { embedFor, isFramableEmbedSrc } from '@open-artifact/doc';
 import { escapeHtml } from '../../render/escape.js';
 
 const BODY_CAP = 16 * 1024;
@@ -60,9 +60,11 @@ export function registerPageRoutes(app: Hono<AppEnv>, context: AppContext): void
    */
   app.get('/embed', (c) => {
     const target = embedFor(c.req.query('url'));
-    if (!target) return c.text('Not an embed this instance shows.', 404);
+    // Checked again here, because this host goes into the page's frame-src:
+    // only a provider's own https embed host may ever be named there.
+    if (!target || !isFramableEmbedSrc(target.src)) return c.text('Not an embed this instance shows.', 404);
     const host = new URL(target.src).origin;
-    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="referrer" content="strict-origin-when-cross-origin"><title>${escapeHtml(target.provider)}</title><style>html,body{margin:0;height:100%;background:transparent}iframe{border:0;width:100%;height:100%;display:block}</style></head><body><iframe src="${escapeHtml(target.src)}" title="${escapeHtml(target.provider)}" allow="fullscreen; encrypted-media; picture-in-picture; clipboard-write" allowfullscreen></iframe></body></html>`;
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="referrer" content="strict-origin-when-cross-origin"><title>${escapeHtml(target.provider)}</title><style>html,body{margin:0;height:100%;background:transparent}iframe{border:0;width:100%;height:100%;display:block}</style></head><body><iframe src="${escapeHtml(target.src)}" title="${escapeHtml(target.provider)}" sandbox="allow-scripts allow-same-origin allow-popups allow-presentation allow-forms" allow="fullscreen; encrypted-media; picture-in-picture; clipboard-write" allowfullscreen></iframe></body></html>`;
     return c.body(html, 200, {
       'Content-Type': 'text/html; charset=utf-8',
       'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; frame-src ${host}; frame-ancestors 'self'`,

@@ -161,24 +161,34 @@ export function decideSuggestions(
   tr.doc.forEach((block, pos) => {
     let text = 0;
     let removed = 0;
+    // An image, mention, maths or date in the block is content that no
+    // suggestion covers (suggestion marks sit on text only), so the block is
+    // not wholly removed and must not be deleted with it. A line break is
+    // only layout.
+    let keepsOther = false;
     block.descendants((node, offset) => {
-      if (!node.isText) return;
+      if (!node.isText) {
+        if (node.isLeaf && node.type.name !== 'hardBreak') keepsOther = true;
+        return;
+      }
       text += node.nodeSize;
       const at = pos + 1 + offset;
       if (removals.some(([from, to]) => from <= at && at + node.nodeSize <= to)) removed += node.nodeSize;
     });
-    if (text > 0 && removed === text) wholeBlocks.push([pos, pos + block.nodeSize]);
+    if (text > 0 && removed === text && !keepsOther) wholeBlocks.push([pos, pos + block.nodeSize]);
   });
   for (const [from, to, mark] of unmarks) tr.removeMark(from, to, mark);
   const inWholeBlock = ([from, to]: [number, number]) => wholeBlocks.some(([bf, bt]) => bf <= from && to <= bt);
   // Removals last, from the end, so positions above stay valid.
   const spans = [...wholeBlocks, ...removals.filter((range) => !inWholeBlock(range))];
-  // Never empty the document entirely: it must keep one block.
+  // Never empty the document entirely: it must keep one block. When every
+  // block would go, the first becomes an empty paragraph. Emptying it in place
+  // would break a container (a quote or callout must hold a block).
   const keepsOne = wholeBlocks.length < tr.doc.childCount;
+  const firstWhole = Math.min(...wholeBlocks.map(([bf]) => bf));
   for (const [from, to] of spans.sort((a, b) => b[0] - a[0])) {
-    const isWhole = wholeBlocks.some(([bf, bt]) => bf === from && bt === to);
-    if (isWhole && !keepsOne) {
-      tr.delete(tr.mapping.map(from + 1), tr.mapping.map(to - 1));
+    if (!keepsOne && from === firstWhole && wholeBlocks.some(([bf, bt]) => bf === from && bt === to)) {
+      tr.replaceWith(tr.mapping.map(from), tr.mapping.map(to), state.schema.nodes.paragraph!.create());
       continue;
     }
     tr.delete(tr.mapping.map(from), tr.mapping.map(to));

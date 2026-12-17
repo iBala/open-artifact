@@ -252,8 +252,20 @@ function textOf(node: JSONContent): string {
   return (node.content ?? []).map(textOf).join('');
 }
 
-/** Width and height from a PNG, JPEG or GIF header, or null when unreadable. */
+/**
+ * Width and height from a PNG, JPEG or GIF header, or null when unreadable.
+ * A header claiming no size (or an absurd one) is unreadable too: the image
+ * is scaled by dividing by its width, and Word cannot place a 0 or NaN size.
+ */
 export function imageSize(bytes: Uint8Array): { type: DocxImage['type']; width: number; height: number } | null {
+  const size = headerSize(bytes);
+  if (!size) return null;
+  const sane = (n: number) => Number.isFinite(n) && n >= 1 && n <= 65_535;
+  return sane(size.width) && sane(size.height) ? size : null;
+}
+
+function headerSize(bytes: Uint8Array): { type: DocxImage['type']; width: number; height: number } | null {
+  if (bytes.byteLength < 4) return null;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (bytes.byteLength > 24 && bytes[0] === 0x89 && bytes[1] === 0x50) {
     return { type: 'png', width: view.getUint32(16), height: view.getUint32(20) };

@@ -11,9 +11,10 @@
 import { serve } from '@hono/node-server';
 import { loadConfig, ConfigError } from './config.js';
 import { openDatabase } from './db/index.js';
-import { createApp, realtimeOf } from './http/app.js';
+import { createApp, contextOf, realtimeOf } from './http/app.js';
 import type { Server as HttpServer } from 'node:http';
 import { createLogger } from './logging.js';
+import { closePdfBrowser } from './export/pdf.js';
 
 export function start(): { stop: () => Promise<void>; port: number } {
   let config;
@@ -41,10 +42,26 @@ export function start(): { stop: () => Promise<void>; port: number } {
     googleSignIn: config.google !== null,
   });
 
+  // Uploaded files no doc uses any more: once at start, then hourly. The
+  // timer never keeps the process alive on its own.
+  const { assets } = contextOf(app);
+  const sweep = (): void => {
+    assets.sweepOrphans().then(
+      (removed) => { if (removed > 0) logger.info('unused uploads removed', { removed }); },
+      (error: unknown) => logger.error('upload sweep failed', { error: String(error) }),
+    );
+  };
+  sweep();
+  const sweeper = setInterval(sweep, 60 * 60 * 1000);
+  sweeper.unref();
+
   const stop = async (): Promise<void> => {
+    clearInterval(sweeper);
     // Live edits still waiting to be written go to disk before anything closes.
     await realtime.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    // The PDF printer's Chromium, when one was started.
+    await closePdfBrowser();
     database.close();
     logger.info('server stopped');
   };

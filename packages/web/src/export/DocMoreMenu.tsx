@@ -28,8 +28,19 @@ export function DocMoreMenu({ artifact, canSaveTemplate }: { artifact: DocRef; c
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (open) void exportApi.formats().then((formats) => setPdf(formats.pdf));
-    else setExporting(false);
+    if (!open) {
+      setExporting(false);
+      return;
+    }
+    let live = true;
+    // If the server can't say, PDF stays offered and the download explains itself.
+    void exportApi.formats().then(
+      (formats) => live && setPdf(formats.pdf),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
   }, [open]);
 
   useEffect(() => {

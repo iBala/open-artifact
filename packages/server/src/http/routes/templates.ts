@@ -11,7 +11,7 @@ import type { AppContext, AppEnv } from '../app.js';
 import { requireUser, currentUser } from '../session.js';
 import { readJsonObject } from '../body.js';
 import { requireAccess } from '../../artifacts/access.js';
-import { ApiError } from '../../errors.js';
+import { ApiError, notFound } from '../../errors.js';
 import { renderMarkdown } from '../../render/markdown.js';
 import { toPlainMarkdown } from '../../export/markdown.js';
 
@@ -57,6 +57,10 @@ export function registerTemplateRoutes(app: Hono<AppEnv>, context: AppContext): 
     const folderId = body.folderId;
     if (folderId !== undefined && folderId !== null && typeof folderId !== 'string') {
       throw new ApiError('validation_failed', 'folderId must be one of your folder ids.');
+    }
+    // Checked before the doc is made, so a wrong folder id leaves no stray doc behind.
+    if (typeof folderId === 'string' && !folders.list(user.id).folders.some((folder) => folder.id === folderId)) {
+      throw notFound('folder');
     }
     const created = templates.use(user.id, c.req.param('id'), fieldsFrom(body.fields));
     if (typeof folderId === 'string') folders.file(user.id, created.id, folderId);

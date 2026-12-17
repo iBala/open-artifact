@@ -41,11 +41,14 @@ export function DocReader({ slug, artifactId }: { slug: string; artifactId: stri
     );
 
     const diagrams = Array.from(root.querySelectorAll<HTMLElement>('pre.oa-mermaid'));
+    let live = true;
     if (diagrams.length) {
       void import('mermaid').then(async ({ default: mermaid }) => {
         const dark = document.documentElement.dataset.theme === 'dark';
         mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: dark ? 'dark' : 'neutral', fontFamily: 'inherit' });
         for (const [index, pre] of diagrams.entries()) {
+          // The doc may have been redrawn or closed while the renderer loaded.
+          if (!live || !pre.isConnected) continue;
           try {
             const { svg } = await mermaid.render(`oa-read-mermaid-${index}`, pre.textContent ?? '');
             const figure = document.createElement('div');
@@ -56,8 +59,13 @@ export function DocReader({ slug, artifactId }: { slug: string; artifactId: stri
             // Leave the source showing: still readable.
           }
         }
+      }, () => {
+        // The renderer didn't load: the diagrams stay as their source.
       });
     }
+    return () => {
+      live = false;
+    };
   }, [html]);
 
   useEffect(() => {

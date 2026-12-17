@@ -8,7 +8,7 @@
 
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import { diffWords } from 'diff';
-import { docToMarkdown, markdownToDoc } from '@open-artifact/doc';
+import { applyMarkdownToYDoc, docToMarkdown, sanitizeDoc, yDocToDoc } from '@open-artifact/doc';
 import type { Db } from '../db/index.js';
 import { artifactVersions, users } from '../db/schema.js';
 import type { ArtifactService } from '../artifacts/service.js';
@@ -116,19 +116,27 @@ export class VersionService {
   /** Puts an old version back, for everybody, as a new version. */
   async restore(artifactId: string, version: number, userId: string): Promise<VersionSummary> {
     const old = this.content(artifactId, version);
-    await this.realtime.applyMarkdown(artifactId, old.content);
-    // The text as the live doc will hold it, whether or not anybody has it open.
-    const markdown = docToMarkdown(markdownToDoc(old.content));
+    const before = this.artifacts.get(artifactId).version;
+    // Applied and read back in one transaction on the live doc, so the version
+    // recorded is exactly what everybody now sees, even with edits arriving.
+    const markdown = await this.realtime.transact(artifactId, (document) => {
+      applyMarkdownToYDoc(document, old.content, 'server:replace');
+      return docToMarkdown(sanitizeDoc(yDocToDoc(document)).doc);
+    });
     const restored = this.artifacts.writeSnapshot(artifactId, markdown, {
       version: true,
       reason: 'restore',
       createdByUserId: userId,
     });
-    this.db
-      .update(artifactVersions)
-      .set({ label: `Restored version ${version}` })
-      .where(and(eq(artifactVersions.artifactId, artifactId), eq(artifactVersions.version, restored.version)))
-      .run();
+    // Only a new version is named. Restoring what the doc already says records
+    // nothing, and must not rename the version that is there.
+    if (restored.version !== before) {
+      this.db
+        .update(artifactVersions)
+        .set({ label: `Restored version ${version}` })
+        .where(and(eq(artifactVersions.artifactId, artifactId), eq(artifactVersions.version, restored.version)))
+        .run();
+    }
     const summary = this.list(artifactId).find((entry) => entry.version === restored.version);
     if (!summary) throw new ApiError('internal_error', 'The restore was not recorded.');
     return summary;

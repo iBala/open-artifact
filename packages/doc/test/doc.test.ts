@@ -27,7 +27,7 @@ describe('safety', () => {
   });
 
   it('allows stored assets and http(s) images only', () => {
-    expect(isSafeImageSrc('/api/assets/abc')).toBe(true);
+    expect(isSafeImageSrc('/api/assets/ast_abc123')).toBe(true);
     expect(isSafeImageSrc('https://cdn.x/a.png')).toBe(true);
     expect(isSafeImageSrc('data:image/png;base64,AAA')).toBe(false);
     expect(isSafeImageSrc('file:///etc/passwd')).toBe(false);

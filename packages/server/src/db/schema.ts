@@ -266,6 +266,13 @@ export const signInCodes = sqliteTable(
     attempts: integer('attempts').notNull().default(0),
     /** Where to send the person after signing in, so a shared link survives login. */
     redirectTo: text('redirect_to'),
+    /**
+     * What the code may be spent on: 'sign_in', or 'reader:<artifact id>' for a
+     * reader proving their address to one link that requires verification. A
+     * code is only ever accepted for its own purpose, so a code sent to read a
+     * doc can never sign anybody in, and asking for one never cancels the other.
+     */
+    purpose: text('purpose').notNull().default('sign_in'),
     createdAt: text('created_at').notNull(),
     expiresAt: text('expires_at').notNull(),
     usedAt: text('used_at'),

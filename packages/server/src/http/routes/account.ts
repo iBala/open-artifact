@@ -32,6 +32,13 @@ export function registerAccountRoutes(app: Hono<AppEnv>, context: AppContext): v
 
     const user = currentUser(c);
     const summary = deleteAccount(database.db, user.id);
+    // Every doc they have open, in any browser, stops at once.
+    context.realtime.disconnectUser(user.id);
+    // Their files' bytes, now that no row points at them. In the background:
+    // closing the account is done, and a sweep that fails is retried by the next.
+    context.assets.sweepOrphans().catch((error: unknown) => {
+      c.get('logger')?.error('assets.sweep_failed', { error: String(error) });
+    });
 
     // Every session went with the account, so the cookie the browser is holding
     // no longer works. Clearing it means the browser stops sending a dead one.

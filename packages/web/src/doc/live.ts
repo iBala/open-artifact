@@ -38,46 +38,54 @@ export function realtimeUrl(): string {
 }
 
 export function useLiveDoc(artifactId: string): LiveDoc | null {
-  const [live, setLive] = useState<{ ydoc: Y.Doc; provider: HocuspocusProvider } | null>(null);
+  const [live, setLive] = useState<{ forId: string; ydoc: Y.Doc; provider: HocuspocusProvider } | null>(null);
   const [status, setStatus] = useState<LiveStatus>('connecting');
   const [synced, setSynced] = useState(false);
   const [writable, setWritable] = useState(false);
 
   useEffect(() => {
+    // Everything this connection reports is about this doc only: once the
+    // reader has moved on, a late word from the old socket changes nothing.
+    let current = true;
     const ydoc = new Y.Doc();
     const provider = new HocuspocusProvider({
       url: realtimeUrl(),
       name: artifactId,
       document: ydoc,
       token: 'session',
-      onAuthenticated: ({ scope }) => setWritable(scope === 'read-write'),
-      onAuthenticationFailed: () => setStatus('refused'),
+      onAuthenticated: ({ scope }) => current && setWritable(scope === 'read-write'),
+      onAuthenticationFailed: () => current && setStatus('refused'),
       onSynced: () => {
+        if (!current) return;
         setSynced(true);
         setStatus('saved');
       },
       onStatus: ({ status: next }) => {
-        if (next === 'disconnected') setStatus((current) => (current === 'refused' ? current : 'offline'));
-        if (next === 'connecting') setStatus((current) => (current === 'refused' ? current : 'connecting'));
+        if (!current) return;
+        if (next === 'disconnected') setStatus((now) => (now === 'refused' ? now : 'offline'));
+        if (next === 'connecting') setStatus((now) => (now === 'refused' ? now : 'connecting'));
       },
       onUnsyncedChanges: ({ number }) => {
-        setStatus((current) =>
-          current === 'refused' || current === 'offline' ? current : number > 0 ? 'saving' : 'saved',
-        );
+        if (!current) return;
+        setStatus((now) => (now === 'refused' || now === 'offline' ? now : number > 0 ? 'saving' : 'saved'));
       },
     });
-    setLive({ ydoc, provider });
+    setLive({ forId: artifactId, ydoc, provider });
     setSynced(false);
+    setWritable(false);
     setStatus('connecting');
 
     return () => {
+      current = false;
       provider.destroy();
       ydoc.destroy();
     };
   }, [artifactId]);
 
-  if (!live) return null;
-  return { ...live, status, synced, writable };
+  // Until the effect above has run for a new doc, the state still holds the
+  // previous one, already destroyed. Never hand that out under the new id.
+  if (!live || live.forId !== artifactId) return null;
+  return { ydoc: live.ydoc, provider: live.provider, status, synced, writable };
 }
 
 /** A steady colour per person, from the accessible set used for carets. */

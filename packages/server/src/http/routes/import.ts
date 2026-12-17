@@ -29,11 +29,15 @@ export function registerImportRoutes(app: Hono<AppEnv>, context: AppContext): vo
     const type = c.req.header('content-type') ?? '';
 
     if (type.startsWith('multipart/form-data')) {
-      const declared = Number(c.req.header('content-length') ?? '0');
-      if (declared > IMPORT_MAX_BYTES + 64 * 1024) {
-        throw new ApiError('payload_too_large', 'Files up to 50 MB can be imported.');
+      // Read under the cap first, chunk by chunk, so a body sent without a
+      // Content-Length (chunked) cannot grow past it; only then parse the form.
+      const raw = await readBytesWithin(c.req.raw, IMPORT_MAX_BYTES + 64 * 1024);
+      let form: FormData;
+      try {
+        form = await new Response(raw as Uint8Array<ArrayBuffer>, { headers: { 'content-type': type } }).formData();
+      } catch {
+        throw new ApiError('validation_failed', 'That upload could not be read. Send the document in a field called "file".');
       }
-      const form = await c.req.formData();
       const file = form.get('file');
       if (!(file instanceof File)) throw new ApiError('validation_failed', 'Send the document in a field called "file".');
       const bytes = new Uint8Array(await file.arrayBuffer());

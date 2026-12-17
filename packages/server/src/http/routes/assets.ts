@@ -11,7 +11,7 @@ import type { AppContext, AppEnv } from '../app.js';
 import { requireUser, currentUser } from '../session.js';
 import { readBytesWithin } from '../body.js';
 import { requireAccess } from '../../artifacts/access.js';
-import { DOWNLOAD_TYPE } from '../../assets/service.js';
+import { DOWNLOAD_TYPE, contentDisposition } from '../../assets/service.js';
 import { readerFacts } from '../reader-pass.js';
 
 export function registerAssetRoutes(app: Hono<AppEnv>, context: AppContext): void {
@@ -33,6 +33,8 @@ export function registerAssetRoutes(app: Hono<AppEnv>, context: AppContext): voi
     const user = currentUser(c);
     const artifact = artifacts.get(c.req.param('id'));
     requireAccess(user, sharing.accessFactsFor(artifact), 'edit');
+    // A locked page takes no changes from anybody, files included.
+    if (artifact.type === 'doc') context.pages.requireUnlocked(artifact.id);
 
     const bytes = await readBytesWithin(c.req.raw, assets.maxBytes);
     // Billed to the owner, whose storage the artifact lives in.
@@ -65,15 +67,14 @@ export function registerAssetRoutes(app: Hono<AppEnv>, context: AppContext): voi
     if (c.req.header('if-none-match') === etag) return c.body(null, 304);
 
     const bytes = await assets.bytesOf(row);
-    const disposition = row.contentType === DOWNLOAD_TYPE ? 'attachment' : 'inline';
-    const filename = row.filename ? `; filename="${row.filename}"` : '';
+    const disposition = contentDisposition(row.contentType === DOWNLOAD_TYPE ? 'attachment' : 'inline', row.filename);
 
     // A standalone ArrayBuffer of exactly these bytes, whatever buffer they sit in.
     const body = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
     return c.body(body, 200, {
       'Content-Type': row.contentType,
       'Content-Length': String(bytes.byteLength),
-      'Content-Disposition': `${disposition}${filename}`,
+      'Content-Disposition': disposition,
       'Cache-Control': 'private, no-cache',
       ETag: etag,
       'X-Content-Type-Options': 'nosniff',

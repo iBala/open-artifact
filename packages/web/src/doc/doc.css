@@ -1690,3 +1690,18 @@
   display: grid;
   place-items: center;
 }
+
+/* A bookmark or image whose address isn't safe to open or show. */
+.oa-bookmark-invalid,
+.oa-bookmark-invalid:hover {
+  cursor: default;
+  background: transparent;
+}
+.oa-image-missing {
+  display: block;
+  padding: 12px 14px;
+  border: 1px dashed var(--doc-border);
+  border-radius: 6px;
+  color: var(--doc-muted);
+  font-size: 13px;
+}

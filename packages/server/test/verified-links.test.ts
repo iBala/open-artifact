@@ -145,6 +145,80 @@ describe('verifying', () => {
   });
 });
 
+describe('reader codes are for reading only', () => {
+  const codeIn = (email: string) => {
+    const match = /\b(\d{3}) (\d{3})\b/.exec(server.mailer.lastTo(email)!.text)!;
+    return `${match[1]}${match[2]}`;
+  };
+
+  it('never signs anybody in, on the web or the command line', async () => {
+    await server.request(`/api/artifacts/by-slug/${doc.slug}/reader/code`, jsonBody({ email: 'jo@supplier.io' }));
+    const code = codeIn('jo@supplier.io');
+
+    const web = await server.request('/api/auth/verify-code', jsonBody({ email: 'jo@supplier.io', code }));
+    expect(web.status).toBe(401);
+    const cli = await server.request('/api/auth/cli-token', jsonBody({ email: 'jo@supplier.io', code }));
+    expect(cli.status).toBe(401);
+
+    // Still good for what it was sent for.
+    const verified = await server.request(
+      `/api/artifacts/by-slug/${doc.slug}/reader/verify`,
+      jsonBody({ email: 'jo@supplier.io', code }),
+    );
+    expect(verified.status).toBe(200);
+  });
+
+  it('does not cancel a sign-in code the same address is waiting on', async () => {
+    await server.request('/api/auth/code', jsonBody({ email: 'jo@supplier.io' }));
+    const signInCode = codeIn('jo@supplier.io');
+    await server.request(`/api/artifacts/by-slug/${doc.slug}/reader/code`, jsonBody({ email: 'jo@supplier.io' }));
+
+    const web = await server.request('/api/auth/verify-code', jsonBody({ email: 'jo@supplier.io', code: signInCode }));
+    expect(web.status).toBe(200);
+  });
+
+  it('a sign-in code does not open a verified link, and one doc\'s code does not open another', async () => {
+    await server.request('/api/auth/code', jsonBody({ email: 'jo@supplier.io' }));
+    const signInCode = codeIn('jo@supplier.io');
+    const withSignIn = await server.request(
+      `/api/artifacts/by-slug/${doc.slug}/reader/verify`,
+      jsonBody({ email: 'jo@supplier.io', code: signInCode }),
+    );
+    expect(withSignIn.status).toBe(401);
+
+    const other = await owner.publish({ type: 'markdown', content: '# Other\n\nAlso secret.' });
+    await owner.as(`/api/artifacts/${other.id}/sharing/public`, put({ isPublic: true }));
+    await owner.as(`/api/artifacts/${other.id}/sharing/verification`, put({ required: true }));
+    await server.request(`/api/artifacts/by-slug/${other.slug}/reader/code`, jsonBody({ email: 'jo@supplier.io' }));
+    const wrongDoc = await server.request(
+      `/api/artifacts/by-slug/${doc.slug}/reader/verify`,
+      jsonBody({ email: 'jo@supplier.io', code: codeIn('jo@supplier.io') }),
+    );
+    expect(wrongDoc.status).toBe(401);
+  });
+});
+
+describe('passes end with the gate', () => {
+  it('stops honouring passes once the link stops being public or verified, even if turned back on', async () => {
+    const cookie = await verifyAsReader('jo@supplier.io');
+    await owner.as(`/api/artifacts/${doc.id}/sharing/public`, put({ isPublic: false }));
+    await owner.as(`/api/artifacts/${doc.id}/sharing/public`, put({ isPublic: true }));
+    expect((await asReader(cookie, `/api/artifacts/by-slug/${doc.slug}`)).status).toBe(403);
+
+    const again = await verifyAsReader('jo@supplier.io');
+    await owner.as(`/api/artifacts/${doc.id}/sharing/verification`, put({ required: false }));
+    await owner.as(`/api/artifacts/${doc.id}/sharing/verification`, put({ required: true }));
+    expect((await asReader(again, `/api/artifacts/by-slug/${doc.slug}`)).status).toBe(403);
+  });
+
+  it('drops passes for addresses a narrower domain limit shuts out', async () => {
+    const cookie = await verifyAsReader('jo@supplier.io');
+    await owner.as(`/api/artifacts/${doc.id}/sharing/verification`, put({ domains: ['acme.com'] }));
+    expect(server.database.db.select().from(readerPasses).all()).toHaveLength(0);
+    expect((await asReader(cookie, `/api/artifacts/by-slug/${doc.slug}`)).status).toBe(403);
+  });
+});
+
 describe('the domain limit', () => {
   beforeEach(async () => {
     await owner.as(`/api/artifacts/${doc.id}/sharing/verification`, put({ domains: ['acme.com', '@Supplier.io'] }));

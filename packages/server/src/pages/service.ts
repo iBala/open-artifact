@@ -6,7 +6,7 @@
  * a backlink or a search hit never reveals a doc the reader cannot open.
  */
 
-import { desc, eq, inArray, isNotNull, like, or } from 'drizzle-orm';
+import { desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import { linkedIdsOf, markdownToDoc } from '@open-artifact/doc';
 import type { Db } from '../db/index.js';
 import { artifacts, docLinks, users, type ArtifactRow, type UserRow } from '../db/schema.js';
@@ -49,9 +49,17 @@ export interface SearchHit extends PageRef {
   snippet: string;
 }
 
-/** How many candidates a search reads before filtering by access. */
-const SEARCH_CANDIDATES = 400;
+/** How many candidates a search reads at a time before filtering by access. */
+const SEARCH_BATCH = 400;
+/** The most candidates one search reads in all, however few the person can open. */
+const SEARCH_SCAN_LIMIT = 4000;
 const SEARCH_RESULTS = 20;
+
+/**
+ * How many docs above a sub-page pass their sharing down to it. Matches the
+ * walk in SharingService; a deeper page would stop inheriting.
+ */
+export const MAX_PAGE_DEPTH = 8;
 
 export class PageService {
   constructor(
@@ -117,7 +125,7 @@ export class PageService {
   }
 
   /** Changes the icon or page settings. Needs edit access; checked by the caller. */
-  update(artifactId: string, input: { icon?: unknown; settings?: unknown }): PageInfo {
+  update(artifactId: string, input: { icon?: unknown; settings?: unknown }, viewer: UserRow | null = null): PageInfo {
     const row = this.row(artifactId);
     const changes: Partial<ArtifactRow> = {};
     if ('icon' in input) {
@@ -148,7 +156,9 @@ export class PageService {
     if (Object.keys(changes).length) {
       this.db.update(artifacts).set(changes).where(eq(artifacts.id, artifactId)).run();
     }
-    return this.info({ id: artifactId }, null);
+    // As the person who made the change sees it: with no viewer, a private
+    // parent, sub-pages and backlinks would all be filtered out.
+    return this.info({ id: artifactId }, viewer);
   }
 
   /** True when the page is locked against edits. */
@@ -156,10 +166,30 @@ export class PageService {
     return parseSettings(this.row(artifactId).pageSettings).locked;
   }
 
+  /**
+   * Refuses a change to a locked page. The live editor makes everyone
+   * read-only on a locked page, owner included; every other way of changing
+   * the doc follows the same rule. Unlocking is a page setting, so whoever may
+   * edit can unlock first.
+   */
+  requireUnlocked(artifactId: string): void {
+    if (this.isLocked(artifactId)) {
+      throw new ApiError('forbidden', 'This page is locked. Unlock it in the page settings before changing it.');
+    }
+  }
+
   /** Makes a sub-page under a doc. Its owner is whoever made it; sharing comes from the parent. */
   createSubPage(parentId: string, author: UserRow, title: string | null): ArtifactRow {
     const parent = this.row(parentId);
     if (parent.type !== 'doc') throw new ApiError('unsupported_type', 'Only a doc can have sub-pages.');
+    // Sharing is inherited from at most MAX_PAGE_DEPTH docs above, so a page
+    // any deeper would quietly lose the access its parents give it.
+    if (this.ancestorCount(parent.id) + 1 > MAX_PAGE_DEPTH) {
+      throw new ApiError(
+        'validation_failed',
+        `Pages nest at most ${MAX_PAGE_DEPTH} deep. Add this page higher up, or link to it instead.`,
+      );
+    }
     const heading = (title ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
     const created = this.artifacts.create({ ownerId: author.id, type: 'doc', content: heading ? `# ${heading}\n` : '' });
     this.db.update(artifacts).set({ parentId: parent.id, updatedAt: nowIso() }).where(eq(artifacts.id, created.id)).run();
@@ -206,20 +236,46 @@ export class PageService {
         .all()
         .map((row) => ({ ...toRef(row), snippet: snippetOf(row, '') }));
     }
+    // LIKE needs ESCAPE named for the backslashes to mean anything: without it
+    // "50%" or "a_b" would match far more than they say.
     const pattern = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-    const candidates = this.db
-      .select()
-      .from(artifacts)
-      .where(or(like(artifacts.title, pattern), like(artifacts.content, pattern)))
-      .orderBy(desc(artifacts.updatedAt))
-      .limit(SEARCH_CANDIDATES)
-      .all();
+    const matches = or(
+      sql`${artifacts.title} LIKE ${pattern} ESCAPE '\\'`,
+      sql`${artifacts.content} LIKE ${pattern} ESCAPE '\\'`,
+    );
+    // Read in batches until there are enough the person can open: the newest
+    // matches may all be other people's, and those must not crowd out theirs.
+    const visible: ArtifactRow[] = [];
+    for (let offset = 0; offset < SEARCH_SCAN_LIMIT && visible.length < SEARCH_RESULTS * 3; offset += SEARCH_BATCH) {
+      const batch = this.db
+        .select()
+        .from(artifacts)
+        .where(matches)
+        .orderBy(desc(artifacts.updatedAt), desc(artifacts.id))
+        .limit(SEARCH_BATCH)
+        .offset(offset)
+        .all();
+      visible.push(...batch.filter((row) => this.canView(row, viewer)));
+      if (batch.length < SEARCH_BATCH) break;
+    }
     const lower = q.toLowerCase();
-    return candidates
-      .filter((row) => this.canView(row, viewer))
+    return visible
       .sort((a, b) => Number(b.title.toLowerCase().includes(lower)) - Number(a.title.toLowerCase().includes(lower)))
       .slice(0, SEARCH_RESULTS)
       .map((row) => ({ ...toRef(row), snippet: snippetOf(row, lower) }));
+  }
+
+  /** How many docs sit above this one. Stops at a loop or past the limit. */
+  private ancestorCount(artifactId: string): number {
+    const seen = new Set([artifactId]);
+    let count = 0;
+    let current = this.db.select({ parentId: artifacts.parentId }).from(artifacts).where(eq(artifacts.id, artifactId)).get();
+    while (current?.parentId && !seen.has(current.parentId) && count <= MAX_PAGE_DEPTH) {
+      seen.add(current.parentId);
+      count += 1;
+      current = this.db.select({ parentId: artifacts.parentId }).from(artifacts).where(eq(artifacts.id, current.parentId)).get();
+    }
+    return count;
   }
 
   private canView(row: ArtifactRow, viewer: UserRow | null): boolean {

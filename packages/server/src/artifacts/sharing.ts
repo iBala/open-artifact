@@ -15,6 +15,7 @@ import {
   artifactDomainShares,
   users,
   verifiedReads,
+  readerPasses,
   type ArtifactShareRow,
 } from '../db/schema.js';
 import { newId } from '../ids.js';
@@ -366,6 +367,10 @@ export class SharingService {
       .set({ isPublic: isPublic ? 1 : 0 })
       .where(eq(artifacts.id, artifactId))
       .run();
+
+    // Reader passes are for the public link. Taking the link down ends them,
+    // so publishing again asks every reader to verify afresh.
+    if (!isPublic) this.db.delete(readerPasses).where(eq(readerPasses.artifactId, artifactId)).run();
 
     // Turning it off again deliberately leaves the deadline alone. Restoring
     // whatever it was before would mean remembering a value the owner cannot

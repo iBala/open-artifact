@@ -14,6 +14,11 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import mammoth from 'mammoth';
 import { ApiError } from '../errors.js';
+import { createLimiter } from './limit.js';
+import { checkDocxArchive } from './zip-guard.js';
+
+/** LibreOffice is heavy: two conversions at a time, a few more waiting. */
+const soffice = createLimiter(2, 8, 'The converter is busy. Try the import again in a minute.');
 
 export type ImportKind = 'docx' | 'legacy' | 'markdown' | 'html' | 'text';
 
@@ -53,6 +58,7 @@ export async function docxToHtml(bytes: Uint8Array): Promise<WordConversion> {
   if (!(bytes[0] === 0x50 && bytes[1] === 0x4b)) {
     throw new ApiError('validation_failed', 'That file is not a Word document (.docx), or it is damaged.');
   }
+  checkDocxArchive(bytes);
   try {
     const result = await mammoth.convertToHtml(
       { buffer: Buffer.from(bytes) },
@@ -90,7 +96,7 @@ export async function legacyToDocx(
     const extension = /\.([a-z0-9]+)$/i.exec(filename)?.[1]?.toLowerCase() ?? 'doc';
     const input = join(dir, `input.${extension}`);
     await writeFile(input, bytes);
-    await new Promise<void>((resolve, reject) => {
+    await soffice.run(() => new Promise<void>((resolve, reject) => {
       execFile(
         sofficePath,
         [
@@ -107,7 +113,7 @@ export async function legacyToDocx(
         { timeout: 60_000, maxBuffer: 1024 * 1024 },
         (error) => (error ? reject(error) : resolve()),
       );
-    });
+    }));
     return new Uint8Array(await readFile(join(dir, 'input.docx')));
   } catch (error) {
     if (error instanceof ApiError) throw error;
@@ -190,10 +196,19 @@ export async function fetchGoogleDoc(
     const bytes = await readCapped(response, maxBytes);
     const disposition = response.headers.get('content-disposition') ?? '';
     const name = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1] ?? /filename="([^"]+)"/i.exec(disposition)?.[1];
-    const title = name ? decodeURIComponent(name).replace(/\.docx$/i, '') : null;
+    const title = name ? safeDecode(name).replace(/\.docx$/i, '') || null : null;
     return { bytes, title };
   }
   throw new ApiError('validation_failed', 'Google Docs redirected too many times.');
+}
+
+/** decodeURIComponent that keeps the raw text when it is malformed, such as a lone '%'. */
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
 }
 
 function privateDoc(): ApiError {

@@ -3,8 +3,8 @@
  *
  * A sensitive doc can be published to the web and still ask each reader to
  * prove their address with a one-time code before anything is sent to them.
- * The code is the same one sign-in uses (same table, same single use, same
- * attempt budget). Proving it does not sign anybody in or make an account: it
+ * The code works like a sign-in code (same single use, same attempt budget)
+ * but is only ever accepted for this one artifact, never to sign in. Proving it does not sign anybody in or make an account: it
  * hands back a reader pass, a cookie good for this one artifact, and records
  * the read so the owner can see who opened it and when.
  *
@@ -63,6 +63,25 @@ export class ReaderService {
     if (input.domains !== undefined) set.verifyDomains = JSON.stringify(cleanDomains(input.domains));
     if (Object.keys(set).length === 0) return;
     this.db.update(artifacts).set(set).where(eq(artifacts.id, artifactId)).run();
+
+    // A pass is good for the gate as it was when it was issued. Turning the
+    // gate off ends every pass, so turning it on again asks everybody afresh;
+    // a narrower domain limit ends the passes it now shuts out.
+    if (input.required === false) {
+      this.endPasses(artifactId);
+    } else if (input.domains !== undefined) {
+      const domains = cleanDomains(input.domains);
+      for (const pass of this.db.select().from(readerPasses).where(eq(readerPasses.artifactId, artifactId)).all()) {
+        if (!isAllowedReader(pass.email, { verifyDomains: domains })) {
+          this.db.delete(readerPasses).where(eq(readerPasses.tokenHash, pass.tokenHash)).run();
+        }
+      }
+    }
+  }
+
+  /** Every reader pass for an artifact stops working. */
+  endPasses(artifactId: string): void {
+    this.db.delete(readerPasses).where(eq(readerPasses.artifactId, artifactId)).run();
   }
 
   setAiEditMode(artifactId: string, mode: unknown): AiEditMode {

@@ -27,7 +27,7 @@ import {
 import { canAccess } from '../artifacts/access.js';
 import type { ArtifactDetail } from '../artifacts/service.js';
 import { artifactYdocs, artifacts as artifactsTable, commentThreads } from '../db/schema.js';
-import { ApiError } from '../errors.js';
+import { ApiError, notFound } from '../errors.js';
 import type { AppContext } from '../http/app.js';
 import { TemplateService } from '../templates/service.js';
 import { nowIso } from '../time.js';
@@ -115,12 +115,19 @@ async function liveDoc(ctx: McpToolContext, artifactId: string): Promise<JSONCon
     state: Buffer.from(Y.encodeStateAsUpdate(document)),
   }));
   const db = context.database.db;
-  const stored = db.select({ id: artifactYdocs.artifactId }).from(artifactYdocs).where(eq(artifactYdocs.artifactId, artifactId)).get();
-  if (!stored) db.insert(artifactYdocs).values({ artifactId, state, updatedAt: nowIso() }).run();
+  // Two first reads can race here; whichever stores first wins, and its ids
+  // are the ones the live server loads.
+  db.insert(artifactYdocs).values({ artifactId, state, updatedAt: nowIso() }).onConflictDoNothing().run();
   return json;
 }
 
 const docJson = (document: Y.Doc): JSONContent => yDocToDoc(document);
+
+function requireOwnFolder(ctx: McpToolContext, folderId: string): void {
+  if (!app(ctx).folders.list(ctx.user.id).folders.some((folder) => folder.id === folderId)) {
+    throw notFound('folder');
+  }
+}
 
 function agentName(ctx: McpToolContext): string {
   return ctx.connection.label || 'Agent';
@@ -190,6 +197,8 @@ const createDoc: McpTool = {
     if ((markdown === undefined) === (templateId === undefined)) {
       throw new ApiError('validation_failed', 'Give either markdown or template_id, not both and not neither.');
     }
+    // Checked before anything is made, so a wrong folder id leaves no stray doc behind.
+    if (folderId !== undefined) requireOwnFolder(ctx, folderId);
     const limited = checkLimit(ctx, 'publish', ctx.config.limits.publishesPerHour);
     if (limited) return limited;
 
@@ -327,6 +336,7 @@ const editDoc: McpTool = {
     if (access === 'read') {
       throw new ApiError('forbidden', 'You can read this doc but not change it. Ask its owner for comment or edit access.');
     }
+    app(ctx).pages.requireUnlocked(artifact.id);
     const mode = optionalArgString(args, 'mode') ?? 'suggest';
     if (mode !== 'suggest' && mode !== 'direct') throw new ApiError('validation_failed', 'mode must be "suggest" or "direct".');
     if (mode === 'direct') {

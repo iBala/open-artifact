@@ -92,7 +92,7 @@ export function registerReaderRoutes(app: Hono<AppEnv>, context: AppContext): vo
     const body = await readJsonObject(c.req.raw, BODY_CAP);
     const email = readers.requireAllowed(requireEmail(body.email), facts.verifyDomains ?? []);
 
-    const { code } = auth.requestSignInCode(email, null);
+    const { code } = auth.requestReaderCode(email, artifact.id);
     const owner = auth.findUserById(artifact.ownerId);
     const content = readerCodeEmail({
       code,
@@ -109,7 +109,7 @@ export function registerReaderRoutes(app: Hono<AppEnv>, context: AppContext): vo
     const { artifact, facts } = gated(c.req.param('slug'));
     const body = await readJsonObject(c.req.raw, BODY_CAP);
     const email = readers.requireAllowed(requireEmail(body.email), facts.verifyDomains ?? []);
-    const proven = auth.verifyEmailCode(email, typeof body.code === 'string' ? body.code : '');
+    const proven = auth.verifyReaderCode(email, typeof body.code === 'string' ? body.code : '', artifact.id);
 
     const pass = readers.issuePass(artifact.id, proven);
     setCookie(c, readerCookieName(artifact.id), pass.token, {

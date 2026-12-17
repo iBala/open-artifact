@@ -13,6 +13,9 @@ import {
 } from 'docx';
 import { googleDocId, fetchGoogleDoc, textToMarkdown } from '../src/import/sources.js';
 import { htmlToMarkdown } from '../src/import/html-to-markdown.js';
+import { checkDocxArchive } from '../src/import/zip-guard.js';
+import { createLimiter } from '../src/import/limit.js';
+import { IMPORT_MAX_BYTES } from '../src/import/service.js';
 import { createTestServer, signIn, jsonBody, type TestServer, type SignedInUser } from './helpers/server.js';
 
 /** The smallest valid PNG: one transparent pixel. */
@@ -117,6 +120,27 @@ describe('importing over HTTP', () => {
     expect(artifact.content).toContain('- [ ] Call Ada');
     const listing = (await (await owner.as('/api/folders')).json()) as { items: { artifactId: string; folderId: string }[] };
     expect(listing.items).toContainEqual(expect.objectContaining({ artifactId: artifact.id, folderId: folder.id }));
+  });
+
+  it('refuses a multipart upload that grows past the cap without saying its length', async () => {
+    const chunk = new Uint8Array(1024 * 1024);
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent > IMPORT_MAX_BYTES + 2 * chunk.byteLength) return controller.close();
+        sent += chunk.byteLength;
+        controller.enqueue(chunk);
+      },
+    });
+    const response = await owner.as('/api/import', {
+      method: 'POST',
+      headers: { 'content-type': 'multipart/form-data; boundary=x' },
+      body,
+      duplex: 'half',
+    } as RequestInit);
+    expect(response.status).toBe(413);
+    // It stopped reading soon after the cap, not at the end of the stream.
+    expect(sent).toBeLessThanOrEqual(IMPORT_MAX_BYTES + 3 * chunk.byteLength);
   });
 
   it('imports HTML safely', async () => {
@@ -229,6 +253,18 @@ describe('Google Docs links', () => {
     await expect(fetchGoogleDoc(ID, 1024, fakeFetch)).rejects.toThrow(/larger/);
   });
 
+  it('keeps a file name with a stray % instead of failing', async () => {
+    const fakeFetch = (async () =>
+      new Response(new Uint8Array([0x50, 0x4b, 1, 2]), {
+        status: 200,
+        headers: {
+          'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          'content-disposition': "attachment; filename*=UTF-8''Growth%20100%.docx",
+        },
+      })) as typeof fetch;
+    expect((await fetchGoogleDoc(ID, 1024, fakeFetch)).title).toBe('Growth%20100%');
+  });
+
   it('returns the bytes and Google\'s file name', async () => {
     const fakeFetch = (async () =>
       new Response(new Uint8Array([0x50, 0x4b, 1, 2]), {
@@ -241,6 +277,50 @@ describe('Google Docs links', () => {
     const result = await fetchGoogleDoc(ID, 1024, fakeFetch);
     expect(result.title).toBe('Roadmap 2027');
     expect(result.bytes.byteLength).toBe(4);
+  });
+});
+
+describe('Word files that unpack too large', () => {
+  /** Offset of the first central directory entry in a ZIP. */
+  const firstCentralEntry = (bytes: Uint8Array) => {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    for (let at = bytes.length - 22; at >= 0; at -= 1) {
+      if (view.getUint32(at, true) === 0x06054b50) return view.getUint32(at + 16, true);
+    }
+    throw new Error('no end record');
+  };
+
+  it('passes an ordinary Word file', async () => {
+    const bytes = await wordFixture();
+    expect(() => checkDocxArchive(bytes)).not.toThrow();
+  });
+
+  it('refuses one whose entries claim more than the limit once unpacked', async () => {
+    const bytes = new Uint8Array(await wordFixture());
+    const entry = firstCentralEntry(bytes);
+    new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).setUint32(entry + 24, 0x7fffffff, true);
+    expect(() => checkDocxArchive(bytes)).toThrow(/unpacks to more/);
+  });
+
+  it('refuses one with too many entries, and one that is not a ZIP at all', async () => {
+    const bytes = await wordFixture();
+    expect(() => checkDocxArchive(bytes, { maxEntries: 2, maxUnpackedBytes: 1e9 })).toThrow(/unpacks to more/);
+    expect(() => checkDocxArchive(new Uint8Array([0x50, 0x4b, 3, 4, 0, 0]))).toThrow(/could not be read/);
+  });
+});
+
+describe('the converter limit', () => {
+  it('runs a few at a time, queues a few, and turns the rest away', async () => {
+    const limit = createLimiter(1, 1, 'busy');
+    let release!: () => void;
+    const first = limit.run(() => new Promise<string>((resolve) => (release = () => resolve('one'))));
+    const second = limit.run(async () => 'two');
+    await expect(limit.run(async () => 'three')).rejects.toThrow('busy');
+    expect(limit.load).toEqual({ running: 1, waiting: 1 });
+    release();
+    expect(await first).toBe('one');
+    expect(await second).toBe('two');
+    expect(limit.load).toEqual({ running: 0, waiting: 0 });
   });
 });
 

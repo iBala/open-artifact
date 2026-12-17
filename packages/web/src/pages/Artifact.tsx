@@ -23,11 +23,11 @@
  */
 
 import { contentFormatOf } from '@open-artifact/shared';
-import { DocEditor } from '../doc/DocEditor';
-import { DocReader } from '../doc/DocReader';
-import { useDocAddons } from '../doc/collab/DocCollab';
+// The editor and its libraries load when a doc opens, not with the app.
+const LiveDocBody = lazy(() => import('../doc/LiveDocBody'));
+const DocReader = lazy(() => import('../doc/DocReader').then((module) => ({ default: module.DocReader })));
 import { useAiStatus } from '../doc/collab/useAiStatus';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   endpoints,
   ApiError,
@@ -505,20 +505,24 @@ function Body({
 }) {
   if (artifact.type === 'doc' && person) {
     return (
-      <div className="oa-scroll min-h-0 flex-1 overflow-y-auto">
-        <LiveDocBody
-          artifact={artifact}
-          person={person}
-          onTitle={onTitle}
-          threads={threads ?? []}
-          activeThreadId={activeThreadId ?? null}
-          revealCount={revealCount ?? 0}
-          canComment={canComment ?? false}
-          isOwner={isArtifactOwner ?? false}
-          onFocusThread={onFocusThread ?? (() => undefined)}
-          onRevealThread={onRevealThread ?? (() => undefined)}
-          onThreadsChanged={onNewThread ?? (() => undefined)}
-        />
+      <div className="oa-scroll min-h-0 flex-1 overflow-y-auto" data-oa-protected="">
+        <Suspense fallback={<DocLoading />}>
+          <LiveDocBody
+            // A new doc starts fresh: its own connection, mode and permissions.
+            key={artifact.id}
+            artifact={artifact}
+            person={person}
+            onTitle={onTitle}
+            threads={threads ?? []}
+            activeThreadId={activeThreadId ?? null}
+            revealCount={revealCount ?? 0}
+            canComment={canComment ?? false}
+            isOwner={isArtifactOwner ?? false}
+            onFocusThread={onFocusThread ?? (() => undefined)}
+            onRevealThread={onRevealThread ?? (() => undefined)}
+            onThreadsChanged={onNewThread ?? (() => undefined)}
+          />
+        </Suspense>
       </div>
     );
   }
@@ -526,14 +530,16 @@ function Body({
   // Somebody reading without an account: the doc's blocks as the server draws them.
   if (artifact.type === 'doc') {
     return (
-      <div className="oa-scroll min-h-0 flex-1 overflow-y-auto">
-        <DocReader slug={slug} artifactId={artifact.id} />
+      <div className="oa-scroll min-h-0 flex-1 overflow-y-auto" data-oa-protected="">
+        <Suspense fallback={<DocLoading />}>
+          <DocReader slug={slug} artifactId={artifact.id} />
+        </Suspense>
       </div>
     );
   }
 
   return (
-    <div className="oa-scroll min-h-0 flex-1 overflow-y-auto">
+    <div className="oa-scroll min-h-0 flex-1 overflow-y-auto" data-oa-protected="">
       {contentFormatOf(artifact.type) === 'markdown' ? (
         <RenderedMarkdown
           slug={slug}
@@ -1279,50 +1285,6 @@ function CommentGlyph() {
 }
 
 /** A doc, live, with everything for working on it together. */
-function LiveDocBody({
-  artifact,
-  person,
-  onTitle,
-  threads,
-  activeThreadId,
-  revealCount,
-  canComment,
-  isOwner,
-  onFocusThread,
-  onRevealThread,
-  onThreadsChanged,
-}: {
-  artifact: SharedArtifact;
-  person: { id: string; name: string };
-  onTitle?: (title: string) => void;
-  threads: CommentThread[];
-  activeThreadId: string | null;
-  revealCount: number;
-  canComment: boolean;
-  isOwner: boolean;
-  onFocusThread: (threadId: string | null) => void;
-  onRevealThread: (threadId: string) => void;
-  onThreadsChanged: () => void;
-}) {
-  const canEdit = artifact.youMay?.edit ?? false;
-  const addons = useDocAddons({
-    artifactId: artifact.id,
-    person,
-    canEdit,
-    canComment,
-    isOwner,
-    threads,
-    activeThreadId,
-    revealCount,
-    onFocusThread,
-    onRevealThread,
-    onThreadsChanged,
-  });
-  return (
-    <DocEditor artifactId={artifact.id} person={person} canEdit={canEdit} onTitle={onTitle} addons={addons} />
-  );
-}
-
 /**
  * The conversation about an artifact.
  *
@@ -1350,14 +1312,31 @@ function useComments(artifactId: string | null, canComment: boolean) {
     reveal: 0,
   });
 
+  // The artifact whose threads are wanted now. A slow answer about the one
+  // somebody just left must not replace the threads of the one they opened.
+  const wanted = useRef(artifactId);
+  wanted.current = artifactId;
+
   const reload = useCallback(() => {
     if (!artifactId) return;
 
     endpoints
       .comments(artifactId)
-      .then((response) => setThreads(response.threads))
-      .catch(() => setThreads([]))
-      .finally(() => setLoading(false));
+      .then((response) => {
+        if (wanted.current === artifactId) setThreads(response.threads);
+      })
+      .catch(() => {
+        if (wanted.current === artifactId) setThreads([]);
+      })
+      .finally(() => {
+        if (wanted.current === artifactId) setLoading(false);
+      });
+  }, [artifactId]);
+
+  // A different artifact starts with no threads, not the last one's.
+  useEffect(() => {
+    setThreads([]);
+    setLoading(true);
   }, [artifactId]);
 
   useEffect(reload, [reload]);
@@ -1455,6 +1434,14 @@ export function useArtifact(slug: string) {
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   return { artifact, setArtifact, missing, expired, gate, retry };
+}
+
+/**
+ * While a doc's code loads: the page's own background and nothing else. It is
+ * usually there before a spinner could even be noticed, so none is shown.
+ */
+function DocLoading() {
+  return <div className="min-h-full" aria-busy="true" />;
 }
 
 function Loading() {

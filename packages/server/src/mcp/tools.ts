@@ -154,6 +154,14 @@ const updateArtifact: McpTool = {
     const baseVersion = requireArgInteger(args, 'base_version');
     const format = optionalFormat(args);
     const title = optionalArgString(args, 'title');
+    // A doc is live: replacing it wholesale would skip the owner's choice
+    // between suggestions and direct edits, and drop its block ids and open
+    // suggestions. Docs change through edit_doc, block by block.
+    if (artifact.type === 'doc') {
+      return errorResult(
+        `"${artifact.title}" is a doc. Change it with edit_doc (read_doc first for its block ids), not update_artifact.`,
+      );
+    }
     requireWithinContentCap(content);
 
     const limited = checkLimit(ctx, 'publish', ctx.config.limits.publishesPerHour);

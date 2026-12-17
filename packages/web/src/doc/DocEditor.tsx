@@ -122,6 +122,9 @@ function LiveEditor({
   // Formatting and blocks are for editing; suggesting proposes words only.
   const formatting = editable && (addons?.formatting ?? true);
   const hooks: DocEditorHooks | undefined = addons?.hooks;
+  // Read by the paste and drop handlers, which are made once per editor.
+  const formattingRef = useRef(formatting);
+  formattingRef.current = formatting;
   const [slash, setSlash] = useState<SlashQuery | null>(null);
   const [emoji, setEmoji] = useState<SlashQuery | null>(null);
   /** The ⌘/ palette, or the menu opened from a block's "+". */
@@ -178,11 +181,16 @@ function LiveEditor({
           spellcheck: 'true',
         },
         handlePaste: (view, event) => {
+          if (!view.editable) return false;
           const files = filesIn(event.clipboardData);
           if (files.length > 0) {
+            if (refuseFiles()) return true;
             uploadRef.current(files);
             return true;
           }
+          // Suggesting proposes words: pasted text goes through as typing does,
+          // so it is marked as a suggestion, not turned into blocks here.
+          if (!formattingRef.current) return false;
           return pasteText(view, event);
         },
         handleKeyDown: (view, event) => {
@@ -206,6 +214,10 @@ function LiveEditor({
         handleDrop: (view, event) => {
           const files = filesIn((event as DragEvent).dataTransfer);
           if (files.length === 0) return false;
+          // Consumed either way, so the browser never opens the dropped file
+          // in place of the doc. Only an editable doc in Editing uploads it.
+          event.preventDefault();
+          if (!view.editable || refuseFiles()) return true;
           const at = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos;
           uploadRef.current(files, at);
           return true;
@@ -224,6 +236,13 @@ function LiveEditor({
   );
   const editorRef = useRef(editor);
   editorRef.current = editor;
+
+  /** Files can't be suggested: say so, rather than adding them unmarked. */
+  function refuseFiles(): boolean {
+    if (formattingRef.current) return false;
+    setNotice('Images and files can’t be suggested. Switch to Editing to add them.');
+    return true;
+  }
 
   /** Markdown or a pasted table becomes blocks; everything else pastes as usual. */
   function pasteText(view: EditorView, event: ClipboardEvent): boolean {
@@ -343,15 +362,19 @@ function LiveEditor({
       endpoints
         .uploadAsset(artifactId, file, file.name)
         .then((asset) => {
+          // The doc may have closed, or shrunk under someone else's edits,
+          // while the file was on its way.
+          if (editor.isDestroyed) return;
           const node =
             as === 'image'
               ? { type: 'image', attrs: { src: asset.url, alt: file.name.replace(/\.[^.]+$/, '') } }
               : { type: as, attrs: { src: asset.url, name: file.name, size: file.size } };
-          if (typeof at === 'number') editor.chain().focus().insertContentAt(at, node).run();
+          if (typeof at === 'number') editor.chain().focus().insertContentAt(clampPos(editor, at), node).run();
           else editor.chain().focus().insertContent(node).run();
           setNotice(null);
         })
         .catch((error: unknown) => {
+          if (editor.isDestroyed) return;
           setNotice(error instanceof ApiError ? error.message : `Could not upload ${file.name}.`);
         });
     }
@@ -406,11 +429,14 @@ function LiveEditor({
     endpoints
       .createSubPage(artifactId, title || undefined)
       .then((child) => {
-        editor.commands.focus(at);
+        if (editor.isDestroyed) return;
+        editor.commands.focus(clampPos(editor, at));
         insertBlock(editor, { type: 'subPage', attrs: { id: child.id, title: child.title } });
         setNotice(null);
       })
-      .catch((error: unknown) => setNotice(error instanceof ApiError ? error.message : 'Could not make the sub-page.'));
+      .catch((error: unknown) => {
+        if (!editor.isDestroyed) setNotice(error instanceof ApiError ? error.message : 'Could not make the sub-page.');
+      });
   };
 
   /** "+" beside a block: a fresh line below it, with the block menu open. */
@@ -541,4 +567,9 @@ function filesIn(data: DataTransfer | null): File[] {
 function floatingAt(editor: { view: { coordsAtPos: (pos: number) => { left: number; bottom: number } } }, at: number) {
   const coords = editor.view.coordsAtPos(at);
   return { position: 'fixed' as const, zIndex: 60, left: coords.left, top: Math.min(coords.bottom + 6, window.innerHeight - 340) };
+}
+
+/** A position remembered before a wait, kept inside the doc as it is now. */
+function clampPos(editor: { state: { doc: { content: { size: number } } } }, at: number): number {
+  return Math.max(0, Math.min(at, editor.state.doc.content.size));
 }

@@ -77,16 +77,10 @@ export class AiService {
     if (!settings.apiKey) {
       throw new ApiError('validation_failed', 'AI is not set up on this instance.');
     }
-    if (this.countSince(startOfMonth()) >= settings.instanceMonthlyLimit) {
-      throw new ApiError('validation_failed', 'This instance has used all of its AI for the month.');
-    }
-    const usedToday = this.countSince(startOfDay(), input.userId);
-    if (usedToday >= settings.userDailyLimit) {
-      throw new ApiError(
-        'validation_failed',
-        `You have used AI ${usedToday} times today, which is this instance's daily limit. It resets at midnight UTC.`,
-      );
-    }
+    // The limits are checked and the call's usage row written in one step,
+    // before the model is called. Checking first and logging afterwards let
+    // calls made at the same moment all see the same count and all go through.
+    const usageId = this.reserve(input, settings);
 
     let result: AiCallResult = { text: '', inputTokens: 0, outputTokens: 0 };
     try {
@@ -101,21 +95,44 @@ export class AiService {
       if (error instanceof ApiError) throw error;
       throw new ApiError('internal_error', 'The AI could not answer just now. Try again in a moment.');
     } finally {
-      // Logged either way: a failed call still counts against the limits.
+      // A failed call still counts against the limits; it keeps its zero tokens.
+      this.db
+        .update(aiUsage)
+        .set({ inputTokens: result.inputTokens, outputTokens: result.outputTokens })
+        .where(eq(aiUsage.id, usageId))
+        .run();
+    }
+  }
+
+  /** Checks both limits and records the call, atomically. Returns the usage row's id. */
+  private reserve(input: AiCallInput, settings: { instanceMonthlyLimit: number; userDailyLimit: number; model: string }): string {
+    return this.db.transaction(() => {
+      if (this.countSince(startOfMonth()) >= settings.instanceMonthlyLimit) {
+        throw new ApiError('validation_failed', 'This instance has used all of its AI for the month.');
+      }
+      const usedToday = this.countSince(startOfDay(), input.userId);
+      if (usedToday >= settings.userDailyLimit) {
+        throw new ApiError(
+          'validation_failed',
+          `You have used AI ${usedToday} times today, which is this instance's daily limit. It resets at midnight UTC.`,
+        );
+      }
+      const id = newId('aiu');
       this.db
         .insert(aiUsage)
         .values({
-          id: newId('aiu'),
+          id,
           userId: input.userId,
           artifactId: input.artifactId ?? null,
           feature: input.feature,
           model: settings.model,
-          inputTokens: result.inputTokens,
-          outputTokens: result.outputTokens,
+          inputTokens: 0,
+          outputTokens: 0,
           createdAt: nowIso(),
         })
         .run();
-    }
+      return id;
+    });
   }
 
   private countSince(since: string, userId?: string): number {

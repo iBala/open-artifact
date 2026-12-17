@@ -135,6 +135,8 @@ export function registerCollabRoutes(app: Hono<AppEnv>, context: AppContext): vo
       comments.setAiState(threadId, 'waiting_agent', user.id);
     } else {
       if (!ai.isAvailable()) throw new ApiError('validation_failed', 'AI is not set up on this instance.');
+      if (artifact.type !== 'doc') throw new ApiError('unsupported_type', 'The AI answers comments on docs only.');
+      // Already being answered: the thread shows that, and asking again changes nothing.
       responder.ask(threadId, user.id);
     }
     return c.json(comments.threadView(threadId));
@@ -162,6 +164,7 @@ export function registerCollabRoutes(app: Hono<AppEnv>, context: AppContext): vo
   app.post('/api/artifacts/:id/suggestions', requireUser, async (c) => {
     const user = currentUser(c);
     const artifact = docFor(c.req.param('id'), 'comment', user);
+    context.pages.requireUnlocked(artifact.id);
     const body = await readJsonObject(c.req.raw, BODY_CAP);
     if (!Array.isArray(body.ops) || body.ops.length === 0 || body.ops.length > MAX_OPS) {
       throw new ApiError('validation_failed', `ops must be a list of 1 to ${MAX_OPS} edits.`);
@@ -214,6 +217,7 @@ export function registerCollabRoutes(app: Hono<AppEnv>, context: AppContext): vo
   app.post('/api/artifacts/:id/versions/:version/restore', requireUser, async (c) => {
     const user = currentUser(c);
     const artifact = docFor(c.req.param('id'), 'edit', user);
+    context.pages.requireUnlocked(artifact.id);
     return c.json(await versions.restore(artifact.id, versionParam(c.req.param('version')), user.id), 201);
   });
 }

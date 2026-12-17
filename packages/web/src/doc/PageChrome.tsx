@@ -12,6 +12,7 @@ import { endpoints, type PageInfo, type PageRef, type PageSettings } from '../ap
 import { Link } from '../router';
 import { EmojiPicker } from './EmojiPicker';
 import { flash } from './views';
+import { safeDecode } from './safe-urls';
 
 // ---------------------------------------------------------------------------
 // The page's info, kept fresh
@@ -338,7 +339,7 @@ export function useBlockAnchor(root: () => HTMLElement | null, ready: boolean) {
   useEffect(() => {
     if (!ready) return;
     const go = () => {
-      const hash = decodeURIComponent(window.location.hash.slice(1));
+      const hash = safeDecode(window.location.hash.slice(1));
       if (!hash.startsWith('b-')) return;
       const id = hash.slice(2);
       const element = root()?.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(id)}"], [id="${CSS.escape(hash)}"]`);

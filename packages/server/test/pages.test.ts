@@ -186,5 +186,8 @@ describe('reading a doc', () => {
     expect(await ok.text()).toContain('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ');
 
     expect((await server.request(`/embed?url=${encodeURIComponent('https://evil.example/x')}`)).status).toBe(404);
+    // A look-alike of Google's host is not Google.
+    expect((await server.request(`/embed?url=${encodeURIComponent('https://google.evil.com/maps/embed?pb=1')}`)).status).toBe(404);
+    expect(await (await server.request(`/embed?url=${encodeURIComponent('https://youtu.be/dQw4w9WgXcQ')}`)).text()).toContain('sandbox="allow-scripts');
   });
 });

@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { sniffType, diskAssetStore } from '../src/assets/service.js';
+import { sniffType, diskAssetStore, contentDisposition } from '../src/assets/service.js';
+import { contextOf } from '../src/http/app.js';
 import {
   createTestServer,
   signIn,
@@ -183,5 +184,84 @@ describe('the disk store', () => {
     expect(readdirSync(join(root, 'ab'))).toEqual(['ab' + 'c'.repeat(62)]);
     expect(await store.get('ab' + 'c'.repeat(62))).toEqual(PNG);
     expect(await store.get('ff' + '0'.repeat(62))).toBeNull();
+  });
+});
+
+describe('names in any script', () => {
+  it('serves a download named in any script, with a plain stand-in for old clients', async () => {
+    const asset = (await (await upload(owner, SVG, 'Résumé – 履歴書.svg')).json()) as Asset;
+    const served = await owner.as(asset.url);
+    expect(served.status).toBe(200);
+    const header = served.headers.get('content-disposition')!;
+    expect(header).toMatch(/^attachment; filename="R_sum_ _ ___\.svg"; filename\*=UTF-8''/);
+    expect(decodeURIComponent(header.split("UTF-8''")[1]!)).toBe('Résumé – 履歴書.svg');
+  });
+
+  it('leaves out the name when there is none', () => {
+    expect(contentDisposition('inline', null)).toBe('inline');
+  });
+});
+
+describe('a locked page', () => {
+  it('takes no new files until it is unlocked', async () => {
+    const doc = await owner.publish({ type: 'doc', content: '# Locked' });
+    const lock = (locked: boolean) =>
+      owner.as(`/api/artifacts/${doc.id}/page`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ settings: { locked } }),
+      });
+    const send = () =>
+      owner.as(`/api/artifacts/${doc.id}/assets?filename=pixel.png`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: PNG,
+      });
+    await lock(true);
+    expect((await send()).status).toBe(403);
+    await lock(false);
+    expect((await send()).status).toBe(201);
+  });
+});
+
+describe('sweeping stored bytes nobody uses', () => {
+  it('removes a file once its artifact is gone, keeps one still in use, and spares one just written', async () => {
+    const shared = await owner.publish({ type: 'markdown', content: '# Also uses it' });
+    await upload(owner, PNG);
+    await owner.as(`/api/artifacts/${shared.id}/assets?filename=same.png`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: PNG,
+    });
+    const alone = new Uint8Array([...PNG, 0]);
+    await upload(owner, alone, 'alone.png');
+    const assets = contextOf(server.app).assets;
+    const later = Date.now() + 60 * 60 * 1000;
+
+    // Nothing is an orphan yet.
+    expect(await assets.sweepOrphans({ now: later })).toBe(0);
+
+    await owner.as(`/api/artifacts/${artifact.id}?confirm=true`, { method: 'DELETE' });
+    // Just deleted, but the bytes were written moments ago: left for now.
+    expect(await assets.sweepOrphans()).toBe(0);
+    // Later, the file only that artifact used goes; the shared one stays.
+    expect(await assets.sweepOrphans({ now: later })).toBe(1);
+    const left = (await (await owner.as(`/api/artifacts/${shared.id}/assets`)).json()) as { assets: Asset[] };
+    expect((await owner.as(left.assets[0]!.url)).status).toBe(200);
+  });
+
+  it('lists and deletes on disk, leaving half-written files alone', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'oa-assets-'));
+    try {
+      const store = diskAssetStore(root);
+      const sha = 'ab' + 'c'.repeat(62);
+      await store.put(sha, PNG);
+      expect((await store.list()).map((file) => file.sha256)).toEqual([sha]);
+      await store.delete(sha);
+      expect(await store.get(sha)).toBeNull();
+      expect(await store.list()).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

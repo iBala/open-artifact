@@ -243,6 +243,13 @@ describe('image sizes', () => {
   it('reads PNG dimensions', () => {
     expect(imageSize(new Uint8Array(PIXEL))).toEqual({ type: 'png', width: 1, height: 1 });
   });
+
+  it('treats an image claiming no size as unreadable, so Word gets no 0 or NaN size', () => {
+    const zero = new Uint8Array(PIXEL);
+    new DataView(zero.buffer).setUint32(16, 0);
+    expect(imageSize(zero)).toBeNull();
+    expect(imageSize(new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0, 0, 0, 0, 0]))).toBeNull();
+  });
 });
 
 describe('plain Markdown for the rest of the doc blocks', () => {

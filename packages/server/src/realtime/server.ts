@@ -11,12 +11,15 @@
  * route: you need view access to connect, and anybody without edit access is
  * read-only on the server, so a modified client still cannot write. Changing
  * who can reach a doc drops its connections, and each one comes back under the
- * new rules or not at all.
+ * new rules or not at all. Every open connection is also re-checked on a timer
+ * and whenever sharing changes anywhere: a session signed out or revoked, an
+ * account closed, a link that expired, or access lost through a parent page
+ * all end the connection, not only the next one.
  */
 
 import type { IncomingMessage, Server as HttpServer } from 'node:http';
 import type { Duplex } from 'node:stream';
-import { Hocuspocus } from '@hocuspocus/server';
+import { Hocuspocus, type Connection } from '@hocuspocus/server';
 import { WebSocketServer } from 'ws';
 import * as Y from 'yjs';
 import { eq } from 'drizzle-orm';
@@ -53,6 +56,16 @@ export const REALTIME_PATH = '/realtime';
 /** How long a doc stays quiet before its state becomes a version in history. */
 export const IDLE_VERSION_MS = 2 * 60 * 1000;
 
+/** How often every open connection is re-checked against current access. */
+export const REVALIDATE_MS = 30 * 1000;
+
+/**
+ * An edit this small is still let through when the owner is over their storage
+ * allowance: typing and deleting keep working, so they can bring the doc back
+ * under, but pasting a chapter in does not.
+ */
+export const SMALL_EDIT_BYTES = 1024;
+
 interface ConnectionContext {
   user: UserRow | null;
   /**
@@ -62,13 +75,24 @@ interface ConnectionContext {
   suggestOnly?: boolean;
   /** The upgrade request's cookies, for a verified reader's pass. */
   cookies?: string;
+  /** The session cookie the socket opened with, re-checked while it stays open. */
+  sessionToken?: string | null;
 }
 
 export interface Realtime {
   /** Takes over websocket upgrades to /realtime on this HTTP server. */
   attach(server: HttpServer): void;
-  /** Drops every connection to a doc so each reconnects under current access. */
+  /**
+   * Drops every connection to a doc so each reconnects under current access,
+   * and re-checks every other open connection, since sub-pages inherit sharing.
+   */
   reauthorize(artifactId: string): void;
+  /** Ends every live connection a person has: their account closed. */
+  disconnectUser(userId: string): void;
+  /** Ends the live connections opened with one session cookie: signed out. */
+  disconnectSession(sessionToken: string): void;
+  /** Re-checks every open connection now; ends any that lost access or changed role. */
+  revalidate(): void;
   /** Writes every pending change now. Called before the process exits. */
   flush(): Promise<void>;
   close(): Promise<void>;
@@ -109,14 +133,103 @@ export function createRealtime(options: {
   isLocked?: (artifactId: string) => boolean;
   baseUrl: string;
   logger: Logger;
+  /**
+   * The largest a doc's live Yjs state may grow. The state carries history as
+   * well as text, so this is a few times maxArtifactBytes rather than equal to
+   * it. An update that would take it past this is refused, and the doc as it
+   * was stays.
+   */
+  maxStateBytes?: number;
   /** Overridable for tests. */
   idleVersionMs?: number;
   storeDebounceMs?: number;
+  revalidateMs?: number;
 }): Realtime {
   const { db, artifacts, sharing, auth, comments, logger } = options;
   const idleVersionMs = options.idleVersionMs ?? IDLE_VERSION_MS;
   const allowedOrigin = new URL(options.baseUrl).origin;
   const idleTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Bytes of each open doc's state as last stored, plus what was let in since. */
+  const docSizes = new Map<string, number>();
+  /** Open docs whose owner is over their storage allowance, as of the last store. */
+  const overQuota = new Set<string>();
+
+  /**
+   * What a person may do on a doc right now: null for nothing, else whether
+   * their connection is read-only and whether it may write suggestions only.
+   * The one rule for opening a socket and for keeping one open.
+   */
+  function accessFor(
+    artifactId: string,
+    user: UserRow | null,
+    cookies: string | undefined,
+  ): { readOnly: boolean; suggestOnly: boolean } | null {
+    let artifact;
+    try {
+      artifact = artifacts.get(artifactId);
+    } catch {
+      return null; // Deleted, or never existed.
+    }
+    const facts = sharing.accessFactsFor(artifact);
+    if (facts.isPublic && facts.requireVerification && options.readers) {
+      facts.verifiedReaderEmail = options.readers.emailForPass(
+        artifact.id,
+        cookieValue(cookies, readerCookieName(artifact.id)) ?? undefined,
+      );
+    }
+    if (artifact.type !== 'doc' || !canAccess(user, facts, 'view')) return null;
+    // Enforced by the server: a read-only connection's updates are dropped.
+    // A commenter may write suggestions only, checked update by update.
+    const canEdit = canAccess(user, facts, 'edit');
+    const suggestOnly = !canEdit && canAccess(user, facts, 'comment');
+    const locked = options.isLocked?.(artifact.id) ?? false;
+    return { readOnly: locked || (!canEdit && !suggestOnly), suggestOnly: !locked && suggestOnly };
+  }
+
+  function end(connection: Connection<ConnectionContext>, reason: string): void {
+    connection.close({ code: 4403, reason });
+  }
+
+  function openConnections(): Connection<ConnectionContext>[] {
+    const found: Connection<ConnectionContext>[] = [];
+    for (const document of hocuspocus.documents.values()) {
+      for (const connection of document.getConnections()) found.push(connection as Connection<ConnectionContext>);
+    }
+    return found;
+  }
+
+  function revalidate(): void {
+    for (const connection of openConnections()) {
+      const context = connection.context;
+      if (!context) continue;
+      // The session it opened with must still be good, and still be the same
+      // person: signed out, revoked, expired or the account closed all end it.
+      const user = context.sessionToken ? auth.sessionUser(context.sessionToken) : null;
+      if (context.user && user?.id !== context.user.id) {
+        end(connection, 'signed_out');
+        continue;
+      }
+      const now = accessFor(connection.document.name, context.user, context.cookies);
+      if (!now) {
+        end(connection, 'no_access');
+        continue;
+      }
+      // A different role means a different kind of connection: it comes back
+      // as what it now is, read-only, suggesting or editing.
+      if (now.readOnly !== connection.readOnly || now.suggestOnly !== Boolean(context.suggestOnly)) {
+        end(connection, 'access_changed');
+      }
+    }
+  }
+
+  const revalidateTimer = setInterval(() => {
+    try {
+      revalidate();
+    } catch (error) {
+      logger.error('realtime.revalidate_failed', { error: String(error) });
+    }
+  }, options.revalidateMs ?? REVALIDATE_MS);
+  revalidateTimer.unref?.();
 
   /** Records a version once a doc has been quiet for a while. */
   function scheduleVersion(artifactId: string): void {
@@ -152,13 +265,22 @@ export function createRealtime(options: {
       logger.info('realtime.sanitized', { artifactId, ...report });
     }
 
+    // Stored whatever its size: what people already typed is never thrown
+    // away here. Growth past the limits is refused as it arrives (beforeSync).
     const state = Buffer.from(Y.encodeStateAsUpdate(document));
     db.insert(artifactYdocs)
       .values({ artifactId, state, updatedAt: nowIso() })
       .onConflictDoUpdate({ target: artifactYdocs.artifactId, set: { state, updatedAt: nowIso() } })
       .run();
+    docSizes.set(artifactId, state.byteLength);
 
-    artifacts.writeSnapshot(artifactId, docToMarkdown(clean), { version: false });
+    const written = artifacts.writeSnapshot(artifactId, docToMarkdown(clean), { version: false });
+    try {
+      artifacts.requireStorage(written.ownerId, 0);
+      overQuota.delete(artifactId);
+    } catch {
+      overQuota.add(artifactId);
+    }
     // Block ids are stable, so this only notices blocks that were deleted (or restored).
     comments.relocateBlocks(artifactId, new Set(blockIdsOf(clean)));
     scheduleVersion(artifactId);
@@ -171,36 +293,46 @@ export function createRealtime(options: {
     quiet: true,
 
     async onAuthenticate({ documentName, context, connectionConfig }) {
-      const artifact = artifacts.get(documentName); // Throws for an unknown id.
-      const facts = sharing.accessFactsFor(artifact);
-      if (facts.isPublic && facts.requireVerification && options.readers) {
-        facts.verifiedReaderEmail = options.readers.emailForPass(
-          artifact.id,
-          cookieValue(context.cookies, readerCookieName(artifact.id)) ?? undefined,
-        );
-      }
-      if (artifact.type !== 'doc' || !canAccess(context.user, facts, 'view')) {
-        // The same answer whether it does not exist or is not theirs.
-        throw new Error('not_found');
-      }
-      // Enforced by the server: a read-only connection's updates are dropped.
-      // A commenter may write suggestions only, checked update by update below.
-      const canEdit = canAccess(context.user, facts, 'edit');
-      const canSuggest = !canEdit && canAccess(context.user, facts, 'comment');
-      connectionConfig.readOnly = !canEdit && !canSuggest;
-      context.suggestOnly = canSuggest;
-      if (options.isLocked?.(artifact.id)) connectionConfig.readOnly = true;
+      const access = accessFor(documentName, context.user, context.cookies);
+      // The same answer whether it does not exist or is not theirs.
+      if (!access) throw new Error('not_found');
+      connectionConfig.readOnly = access.readOnly;
+      context.suggestOnly = access.suggestOnly;
       return context;
     },
 
-    async beforeSync({ context, document, type, payload }) {
+    async beforeSync({ context, document, documentName, connection, type, payload }) {
       // Sync step 2 and updates carry changes; step 1 only asks for them.
-      if (!context.suggestOnly || type === 0 || !context.user) return;
-      const problem = checkSuggestOnlyUpdate(document, payload, context.user.id);
-      if (problem) {
-        // Closing refuses the update before it is applied to anybody's copy.
-        throw Object.assign(new Error(problem), { code: 4403, reason: 'suggest_only' });
+      if (type === 0 || connection.readOnly || payload.byteLength === 0) return;
+
+      // Size first: a doc may not grow past the instance's limit, and an owner
+      // over their allowance may only make small edits. Refused updates never
+      // reach anybody's copy; the doc as stored is untouched.
+      const size = (docSizes.get(documentName) ?? 0) + payload.byteLength;
+      if (options.maxStateBytes !== undefined && size > options.maxStateBytes) {
+        throw Object.assign(new Error('This doc is as large as this instance allows.'), {
+          code: 4413,
+          reason: 'too_large',
+        });
       }
+      if (overQuota.has(documentName) && payload.byteLength > SMALL_EDIT_BYTES) {
+        throw Object.assign(new Error("The doc's owner is out of storage on this instance."), {
+          code: 4413,
+          reason: 'over_quota',
+        });
+      }
+
+      if (context.suggestOnly && context.user) {
+        const problem = checkSuggestOnlyUpdate(document, payload, {
+          id: context.user.id,
+          name: context.user.displayName ?? context.user.email,
+        });
+        if (problem) {
+          // Closing refuses the update before it is applied to anybody's copy.
+          throw Object.assign(new Error(problem), { code: 4403, reason: 'suggest_only' });
+        }
+      }
+      docSizes.set(documentName, size);
     },
 
     async onLoadDocument({ documentName, document }) {
@@ -211,6 +343,7 @@ export function createRealtime(options: {
         .get();
       if (stored) {
         Y.applyUpdate(document, new Uint8Array(stored.state));
+        docSizes.set(documentName, stored.state.byteLength);
         return document;
       }
       // First time live: seed it from the Markdown it was created with.
@@ -221,6 +354,11 @@ export function createRealtime(options: {
 
     async onStoreDocument({ documentName, document }) {
       store(documentName, document);
+    },
+
+    async afterUnloadDocument({ documentName }) {
+      docSizes.delete(documentName);
+      overQuota.delete(documentName);
     },
   });
 
@@ -247,7 +385,11 @@ export function createRealtime(options: {
         if (typeof value === 'string') headers.set(key, value);
       }
       const fetchRequest = new Request(url, { headers });
-      const connection = hocuspocus.handleConnection(ws, fetchRequest, { user, cookies: request.headers.cookie });
+      const connection = hocuspocus.handleConnection(ws, fetchRequest, {
+        user,
+        cookies: request.headers.cookie,
+        sessionToken: token,
+      });
       // Hocuspocus 4 leaves the socket to us: hand it every message and the close.
       ws.binaryType = 'nodebuffer';
       ws.on('message', (data: Buffer) => {
@@ -351,7 +493,21 @@ export function createRealtime(options: {
     },
     reauthorize(artifactId) {
       hocuspocus.closeConnections(artifactId);
+      // Sub-pages inherit sharing, and a deleted parent takes that with it, so
+      // anybody else open anywhere is checked again under the new rules.
+      revalidate();
     },
+    disconnectUser(userId) {
+      for (const connection of openConnections()) {
+        if (connection.context?.user?.id === userId) end(connection, 'signed_out');
+      }
+    },
+    disconnectSession(sessionToken) {
+      for (const connection of openConnections()) {
+        if (connection.context?.sessionToken === sessionToken) end(connection, 'signed_out');
+      }
+    },
+    revalidate,
     async flush() {
       // Store every open doc now, synchronously, rather than wait for the
       // debounced stores, which would land after this returns.
@@ -369,6 +525,7 @@ export function createRealtime(options: {
       idleTimers.clear();
     },
     async close() {
+      clearInterval(revalidateTimer);
       await this.flush();
       hocuspocus.closeConnections();
       for (const client of sockets.clients) client.terminate();

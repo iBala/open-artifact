@@ -12,7 +12,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile, access } from 'node:fs/promises';
+import { mkdir, readFile, rename, writeFile, access, readdir, stat, unlink, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { Db } from '../db/index.js';
@@ -25,7 +25,12 @@ import { ApiError, notFound } from '../errors.js';
 export interface AssetStore {
   put(sha256: string, bytes: Uint8Array): Promise<void>;
   get(sha256: string): Promise<Uint8Array | null>;
+  /** Every stored hash, with when it was written, for sweeping orphans. */
+  list(): Promise<{ sha256: string; writtenAt: number }[]>;
+  delete(sha256: string): Promise<void>;
 }
+
+const SHA256 = /^[0-9a-f]{64}$/;
 
 export function diskAssetStore(root: string): AssetStore {
   const pathOf = (sha256: string) => join(root, sha256.slice(0, 2), sha256);
@@ -34,7 +39,11 @@ export function diskAssetStore(root: string): AssetStore {
       const path = pathOf(sha256);
       try {
         await access(path);
-        return; // Already stored: same hash, same bytes.
+        // Already stored: same hash, same bytes. Marked as just written, so a
+        // sweep running now treats it as arriving and leaves it for its row.
+        const now = new Date();
+        await utimes(path, now, now).catch(() => undefined);
+        return;
       } catch {
         // Not there yet.
       }
@@ -52,20 +61,55 @@ export function diskAssetStore(root: string): AssetStore {
         return null;
       }
     },
+    async list() {
+      const found: { sha256: string; writtenAt: number }[] = [];
+      let shards: string[];
+      try {
+        shards = await readdir(root);
+      } catch {
+        return found; // Nothing stored yet.
+      }
+      for (const shard of shards) {
+        if (!/^[0-9a-f]{2}$/.test(shard)) continue;
+        for (const name of await readdir(join(root, shard)).catch(() => [] as string[])) {
+          if (!SHA256.test(name)) continue; // Temporary files and strangers are left alone.
+          const info = await stat(join(root, shard, name)).catch(() => null);
+          if (info) found.push({ sha256: name, writtenAt: info.mtimeMs });
+        }
+      }
+      return found;
+    },
+    async delete(sha256) {
+      if (!SHA256.test(sha256)) return;
+      await unlink(pathOf(sha256)).catch(() => undefined);
+    },
   };
 }
 
 export function memoryAssetStore(): AssetStore {
-  const files = new Map<string, Uint8Array>();
+  const files = new Map<string, { bytes: Uint8Array; writtenAt: number }>();
   return {
     async put(sha256, bytes) {
-      files.set(sha256, bytes);
+      files.set(sha256, { bytes, writtenAt: Date.now() });
     },
     async get(sha256) {
-      return files.get(sha256) ?? null;
+      return files.get(sha256)?.bytes ?? null;
+    },
+    async list() {
+      return [...files].map(([sha256, file]) => ({ sha256, writtenAt: file.writtenAt }));
+    },
+    async delete(sha256) {
+      files.delete(sha256);
     },
   };
 }
+
+/**
+ * How old a stored file must be before a sweep may take it. An upload writes
+ * the bytes a moment before its row, so a file with no row yet may simply be
+ * one that is arriving.
+ */
+export const ORPHAN_GRACE_MS = 10 * 60 * 1000;
 
 /**
  * Types served inline, each recognised by its leading bytes. SVG is not here on
@@ -178,6 +222,34 @@ export class AssetService {
       .reduce((total, row) => total + row.bytes, 0);
   }
 
+  /**
+   * Deletes stored bytes that no asset row points at any more. Rows go with
+   * their artifact (and an account takes its artifacts with it); the bytes are
+   * shared by hash, so they can only go once nothing uses them. Returns how many
+   * files were removed.
+   */
+  async sweepOrphans(options: { graceMs?: number; now?: number } = {}): Promise<number> {
+    const cutoff = (options.now ?? Date.now()) - (options.graceMs ?? ORPHAN_GRACE_MS);
+    const used = new Set(
+      this.db
+        .selectDistinct({ sha256: assets.sha256 })
+        .from(assets)
+        .all()
+        .map((row) => row.sha256),
+    );
+    let removed = 0;
+    for (const file of await this.store.list()) {
+      if (used.has(file.sha256) || file.writtenAt > cutoff) continue;
+      // Checked again just before deleting: an upload of the same bytes may
+      // have landed its row while the list was being read.
+      const stillUsed = this.db.select({ id: assets.id }).from(assets).where(eq(assets.sha256, file.sha256)).get();
+      if (stillUsed) continue;
+      await this.store.delete(file.sha256);
+      removed += 1;
+    }
+    return removed;
+  }
+
   /** True if this asset belongs to this artifact, for embedding checks. */
   belongsTo(assetId: string, artifactId: string): boolean {
     return (
@@ -209,6 +281,20 @@ function toView(row: AssetRow): AssetView {
     url: assetUrl(row.id),
     createdAt: row.createdAt,
   };
+}
+
+/**
+ * The Content-Disposition header for a download. Header values must be plain
+ * ASCII, so the quoted name is an ASCII stand-in and the real one, in any
+ * script, goes in filename* (RFC 6266 / RFC 5987), which every browser prefers.
+ */
+export function contentDisposition(kind: 'inline' | 'attachment', filename: string | null): string {
+  if (!filename) return kind;
+  const ascii = [...filename]
+    .map((char) => (char.charCodeAt(0) >= 0x20 && char.charCodeAt(0) < 0x7f && char !== '"' && char !== '\\' ? char : '_'))
+    .join('');
+  const encoded = encodeURIComponent(filename).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `${kind}; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }
 
 /**

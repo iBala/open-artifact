@@ -1,10 +1,10 @@
 export { docExtensions, BlockId, BLOCK_TYPES, HIGHLIGHT_COLORS, type DocExtensionOptions } from './extensions.js';
 export { CALLOUT_COLORS, TEXT_COLORS } from './blocks.js';
-export { embedFor, EMBED_PROVIDERS, EMBED_FRAME_HOSTS, parseAttrs, formatAttrs, type EmbedTarget } from './directives.js';
+export { embedFor, isFramableEmbedSrc, EMBED_PROVIDERS, EMBED_FRAME_HOSTS, parseAttrs, formatAttrs, type EmbedTarget } from './directives.js';
 export { docToHtml, embedPagePath, headingsOf, linkedIdsOf, subPageIdsOf, type Heading, type RenderOptions } from './render.js';
 export { emojiList, emojiFor, searchEmoji, type EmojiEntry } from './emoji.js';
 export { newBlockId, ensureBlockIds, blockIdsOf, BLOCK_ID_PATTERN } from './ids.js';
-export { isSafeHref, isSafeImageSrc, isSafeMediaSrc, sanitizeDoc, SAFE_LINK_PROTOCOLS, ARTIFACT_ID_PATTERN, type SanitizeReport } from './safety.js';
+export { isSafeHref, isSafeImageSrc, isSafeMediaSrc, isStoredAssetSrc, isFramablePdfSrc, sanitizeDoc, SAFE_LINK_PROTOCOLS, ARTIFACT_ID_PATTERN, type SanitizeReport } from './safety.js';
 export { getDocSchema, docNodeFromJSON, emptyDoc } from './schema.js';
 export {
   parseMarkdown,

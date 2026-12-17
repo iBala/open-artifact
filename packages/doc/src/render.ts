@@ -11,7 +11,7 @@ import type { JSONContent } from '@tiptap/core';
 import katex from 'katex';
 import { createLowlight, common } from 'lowlight';
 import { embedFor } from './directives.js';
-import { isSafeHref, isSafeImageSrc, isSafeMediaSrc, ARTIFACT_ID_PATTERN } from './safety.js';
+import { isSafeHref, isSafeImageSrc, isSafeMediaSrc, isFramablePdfSrc, ARTIFACT_ID_PATTERN } from './safety.js';
 import { resolveSuggestions } from './markdown.js';
 
 export interface RenderOptions {
@@ -131,8 +131,11 @@ export function docToHtml(json: JSONContent, options: RenderOptions = {}): strin
           break;
         case 'link':
           if (isSafeHref(a.href)) {
-            const external = /^https?:/i.test(String(a.href));
-            html = `<a href="${escape(String(a.href))}"${external ? ' rel="noopener noreferrer nofollow"' : ''}>${html}</a>`;
+            // Trimmed first: " https://x" is still an outside link, and must
+            // still get rel and the leaving page.
+            const href = String(a.href).trim();
+            const external = /^https?:/i.test(href);
+            html = `<a href="${escape(href)}"${external ? ' rel="noopener noreferrer nofollow"' : ''}>${html}</a>`;
           }
           break;
         default:
@@ -229,7 +232,8 @@ export function docToHtml(json: JSONContent, options: RenderOptions = {}): strin
       case 'callout':
         return `<div class="oa-callout" data-color="${escape(String(a.color ?? 'blue'))}"><span class="oa-callout-emoji" aria-hidden="true">${escape(String(a.emoji ?? '💡'))}</span><div class="oa-callout-body">${children(node)}</div></div>`;
       case 'toggle': {
-        const level = Number(a.level ?? 0);
+        const raw = Math.trunc(Number(a.level ?? 0));
+        const level = Number.isFinite(raw) && raw >= 1 && raw <= 3 ? raw : 0;
         const title = escape(String(a.title ?? ''));
         const summary = level > 0 ? `<h${level} id="${anchorOf(node, `h-${headingIndex++}`)}">${title}</h${level}>` : title;
         return `<details class="oa-toggle" open><summary>${summary}</summary><div class="oa-toggle-body">${children(node)}</div></details>`;
@@ -279,7 +283,16 @@ export function docToHtml(json: JSONContent, options: RenderOptions = {}): strin
         const caption = a.caption ? `<figcaption>${escape(String(a.caption))}</figcaption>` : '';
         if (node.type === 'video') return `<figure class="oa-media"><video src="${src}" controls preload="metadata"></video>${caption}</figure>`;
         if (node.type === 'audio') return `<figure class="oa-media"><audio src="${src}" controls preload="metadata"></audio>${caption}</figure>`;
-        if (node.type === 'pdf') return `<figure class="oa-media oa-pdf"><iframe src="${src}" title="${name}" loading="lazy"></iframe>${caption}</figure>`;
+        if (node.type === 'pdf') {
+          // Only our own stored PDFs go in a frame; anywhere else is a link.
+          if (!isFramablePdfSrc(a.src)) {
+            return `<figure class="oa-media"><a class="oa-file" href="${src}" rel="noopener noreferrer nofollow"><span aria-hidden="true">📄</span> ${name}</a>${caption}</figure>`;
+          }
+          // No sandbox attribute: Chrome refuses to show a PDF in a sandboxed
+          // frame. The source is our own asset route, which serves the file
+          // with its sniffed type, so nothing foreign runs in this frame.
+          return `<figure class="oa-media oa-pdf"><iframe src="${src}" title="${name}" loading="lazy" referrerpolicy="no-referrer"></iframe>${caption}</figure>`;
+        }
         return `<a class="oa-file" href="${src}" download="${name}"><span aria-hidden="true">📎</span> ${name}</a>`;
       }
       case 'blockMath':

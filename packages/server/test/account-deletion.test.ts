@@ -28,6 +28,14 @@ import {
   oauthClients,
   oauthCodes,
   oauthRefreshTokens,
+  folders,
+  folderItems,
+  templates,
+  commentReactions,
+  readerPasses,
+  verifiedReads,
+  assets,
+  aiUsage,
 } from '../src/db/schema.js';
 import { newId } from '../src/ids.js';
 import { nowIso } from '../src/time.js';
@@ -241,6 +249,66 @@ beforeEach(async () => {
       clientId: 'oac_test',
       createdAt: nowIso(),
     })
+    .run();
+
+  // Docs-era rows that name a person. The row is soft-deleted, so no foreign
+  // key fires for any of them: each has to be reached by hand.
+  const folderId = newId('fld');
+  db.insert(folders).values({ id: folderId, userId: leaver.id, name: 'Mine', createdAt: nowIso(), updatedAt: nowIso() }).run();
+  db.insert(folderItems)
+    .values({ id: newId('fli'), userId: leaver.id, folderId, artifactId: colleaguesDesignDoc.id, createdAt: nowIso() })
+    .run();
+  db.insert(templates)
+    .values({
+      id: newId('tpl'),
+      ownerId: leaver.id,
+      category: 'personal',
+      title: 'My letter',
+      body: '# Letter',
+      createdAt: nowIso(),
+      updatedAt: nowIso(),
+    })
+    .run();
+  db.insert(commentReactions)
+    .values({ id: newId('rct'), commentId: colleaguesReplyId, userId: leaver.id, emoji: '👍', createdAt: nowIso() })
+    .run();
+  db.insert(readerPasses)
+    .values({
+      tokenHash: 'pass-hash-leaver',
+      artifactId: colleaguesDesignDoc.id,
+      email: 'leaver@example.com',
+      createdAt: nowIso(),
+      expiresAt: '2999-01-01T00:00:00.000Z',
+    })
+    .run();
+  db.insert(verifiedReads)
+    .values({
+      id: newId('vrd'),
+      artifactId: colleaguesDesignDoc.id,
+      email: 'leaver@example.com',
+      verifiedAt: nowIso(),
+      lastOpenedAt: nowIso(),
+      openCount: 1,
+    })
+    .run();
+  db.insert(assets)
+    .values({
+      id: newId('ast'),
+      artifactId: colleaguesDesignDoc.id,
+      uploadedByUserId: leaver.id,
+      contentType: 'image/png',
+      bytes: 4,
+      sha256: 'a'.repeat(64),
+      createdAt: nowIso(),
+    })
+    .run();
+  db.update(artifactVersions)
+    .set({ createdByUserId: leaver.id })
+    .where(eq(artifactVersions.artifactId, colleaguesDesignDoc.id))
+    .run();
+  db.update(commentThreads).set({ aiForUserId: leaver.id }).where(eq(commentThreads.id, leaversThreadId)).run();
+  db.insert(aiUsage)
+    .values({ id: newId('aiu'), userId: leaver.id, feature: 'comment', model: 'test', createdAt: nowIso() })
     .run();
 
   // A code they asked for and never typed back. Last, so no later sign-in
@@ -549,6 +617,14 @@ describe('nothing anywhere still points at them', () => {
         'access_requests.requested_by_user_id',
         'notifications.user_id',
         'notifications.actor_user_id',
+        'folders.user_id',
+        'folder_items.user_id',
+        'templates.owner_id',
+        'comment_reactions.user_id',
+        'assets.uploaded_by_user_id',
+        'artifact_versions.created_by_user_id',
+        'comment_threads.ai_for_user_id',
+        'ai_usage.user_id',
       ]),
     );
     expect(rowsHolding('leaver@example.com')).toEqual(
@@ -558,6 +634,8 @@ describe('nothing anywhere still points at them', () => {
         'sign_in_codes.email',
         'comment_mentions.email',
         'access_requests.email',
+        'reader_passes.email',
+        'verified_reads.email',
       ]),
     );
   });

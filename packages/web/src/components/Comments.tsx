@@ -115,7 +115,7 @@ export function CommentsPanel({
   useEffect(() => {
     if (revealCount <= revealed.current || !activeThreadId) return;
 
-    const card = list.current?.querySelector(`[data-oa-thread="${activeThreadId}"]`);
+    const card = list.current?.querySelector(`[data-oa-thread="${CSS.escape(activeThreadId)}"]`);
     if (!card) return;
 
     revealed.current = revealCount;

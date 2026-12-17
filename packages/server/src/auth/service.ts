@@ -192,6 +192,23 @@ export class AuthService {
    * the code from the older email and being told it is wrong.
    */
   requestSignInCode(email: string, redirectTo?: string | null): { code: string; expiresAt: string } {
+    return this.issueEmailCode(email, SIGN_IN_PURPOSE, redirectTo ?? null);
+  }
+
+  /**
+   * A code that proves an address to one link that requires verification, and
+   * nothing else. It cannot sign anybody in, and asking for one leaves any
+   * sign-in code outstanding for the address alone.
+   */
+  requestReaderCode(email: string, artifactId: string): { code: string; expiresAt: string } {
+    return this.issueEmailCode(email, readerPurpose(artifactId), null);
+  }
+
+  private issueEmailCode(
+    email: string,
+    purpose: string,
+    redirectTo: string | null,
+  ): { code: string; expiresAt: string } {
     const address = normaliseEmail(email);
     const code = generateSignInCode();
     const expiresAt = minutesFromNow(SIGN_IN_CODE_MINUTES);
@@ -200,7 +217,9 @@ export class AuthService {
     this.db
       .update(signInCodes)
       .set({ usedAt: timestamp })
-      .where(and(eq(signInCodes.email, address), isNull(signInCodes.usedAt)))
+      .where(
+        and(eq(signInCodes.email, address), eq(signInCodes.purpose, purpose), isNull(signInCodes.usedAt)),
+      )
       .run();
 
     this.db
@@ -210,7 +229,8 @@ export class AuthService {
         email: address,
         codeHash: hashSignInCode(this.sessionSecret, address, code),
         attempts: 0,
-        redirectTo: redirectTo ?? null,
+        redirectTo,
+        purpose,
         createdAt: timestamp,
         expiresAt,
       })
@@ -259,22 +279,27 @@ export class AuthService {
     email: string,
     code: string,
   ): { user: UserRow; isNewAccount: boolean; redirectTo: string | null } {
-    const record = this.spendEmailCode(email, code);
+    const record = this.spendEmailCode(email, code, SIGN_IN_PURPOSE);
     const { user, isNewAccount } = this.findOrCreateUser(record.email, { verified: true });
     return { user, isNewAccount, redirectTo: record.redirectTo };
   }
 
   /**
-   * Proves somebody holds an address, by an emailed code, without signing them
-   * in or creating an account. For readers of a link that requires verification.
-   * The same code, the same single use and the same attempt budget as sign-in.
+   * Proves somebody holds an address, by a code from requestReaderCode for this
+   * same artifact, without signing them in or creating an account. The same
+   * single use and the same attempt budget as sign-in; a sign-in code, or one
+   * sent for another artifact, is not accepted.
    */
-  verifyEmailCode(email: string, code: string): string {
-    return this.spendEmailCode(email, code).email;
+  verifyReaderCode(email: string, code: string, artifactId: string): string {
+    return this.spendEmailCode(email, code, readerPurpose(artifactId)).email;
   }
 
   /** Checks and burns a code, or throws the one sentence every failure gets. */
-  private spendEmailCode(email: string, code: string): { email: string; redirectTo: string | null } {
+  private spendEmailCode(
+    email: string,
+    code: string,
+    purpose: string,
+  ): { email: string; redirectTo: string | null } {
     const address = normaliseEmail(email);
 
     // See the note above: one sentence for every failure.
@@ -292,7 +317,9 @@ export class AuthService {
     const record = this.db
       .select()
       .from(signInCodes)
-      .where(and(eq(signInCodes.email, address), isNull(signInCodes.usedAt)))
+      .where(
+        and(eq(signInCodes.email, address), eq(signInCodes.purpose, purpose), isNull(signInCodes.usedAt)),
+      )
       .orderBy(desc(signInCodes.createdAt))
       .get();
 
@@ -500,6 +527,22 @@ export class AuthService {
       .run();
 
     return user;
+  }
+
+  /**
+   * Who a session cookie still belongs to, or null, without counting it as a
+   * visit. For re-checking long-lived connections: a socket open for hours is
+   * not somebody coming back every minute.
+   */
+  sessionUser(token: string): UserRow | null {
+    const session = this.db
+      .select()
+      .from(authSessions)
+      .where(eq(authSessions.tokenHash, hashToken(token)))
+      .get();
+    if (!session || session.revokedAt !== null || session.expiresAt <= nowIso()) return null;
+    const user = this.findUserById(session.userId);
+    return user && user.deletedAt === null ? user : null;
   }
 
   revokeSession(token: string): void {
@@ -821,6 +864,14 @@ export class AuthService {
       )
       .run();
   }
+}
+
+/** What an ordinary emailed code is for. */
+const SIGN_IN_PURPOSE = 'sign_in';
+
+/** What a code for one link that requires verification is for. */
+function readerPurpose(artifactId: string): string {
+  return `reader:${artifactId}`;
 }
 
 function daysFromNow(days: number): string {

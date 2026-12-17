@@ -11,10 +11,16 @@
  *
  *   goes    their artifacts and everything hanging off them, their sessions and
  *           CLI tokens, their sign-in codes, their notifications, every share
- *           that named them, and every mention of them.
- *   forgets their comments and threads on other people's artifacts, and other
- *           people's notifications that they caused. Those keep their shape and
- *           lose the name.
+ *           that named them, every mention of them, their folders, their own
+ *           templates, their reactions, and their reader passes and reads of
+ *           other people's verified links.
+ *   forgets their comments and threads on other people's artifacts, other
+ *           people's notifications that they caused, files they uploaded to
+ *           other people's docs, versions credited to them, and their AI usage.
+ *           Those keep their shape and lose the name.
+ *
+ * The row is soft-deleted, so no foreign key ever fires for it: every table
+ * that names a person has to be listed here by hand.
  *
  * Everything happens in one transaction. A half-deleted account is worse than a
  * whole one: some of it would be gone and the person would still be signed in.
@@ -39,6 +45,15 @@ import {
   commentMentions,
   accessRequests,
   notifications,
+  folders,
+  folderItems,
+  templates,
+  commentReactions,
+  readerPasses,
+  verifiedReads,
+  assets,
+  artifactVersions,
+  aiUsage,
 } from '../db/schema.js';
 import { nowIso } from '../time.js';
 import { ApiError } from '../errors.js';
@@ -197,6 +212,33 @@ export function deleteAccount(db: Db, userId: string): AccountDeletionSummary {
       .set({ resolvedByUserId: null })
       .where(eq(commentThreads.resolvedByUserId, userId))
       .run();
+
+    // Their own filing and their own templates are nobody else's business.
+    tx.delete(folderItems).where(eq(folderItems.userId, userId)).run();
+    tx.delete(folders).where(eq(folders.userId, userId)).run();
+    tx.delete(templates).where(eq(templates.ownerId, userId)).run();
+    tx.delete(commentReactions).where(eq(commentReactions.userId, userId)).run();
+
+    // Proof they read somebody else's verified link: a pass still in a browser
+    // somewhere, and the owner's record of the read. Both are held by address.
+    tx.delete(readerPasses).where(eq(readerPasses.email, email)).run();
+    tx.delete(verifiedReads).where(eq(verifiedReads.email, email)).run();
+
+    // Their contributions to other people's docs stay, unattributed: a file they
+    // uploaded is part of somebody else's page, a version is part of its history.
+    tx.update(assets).set({ uploadedByUserId: null }).where(eq(assets.uploadedByUserId, userId)).run();
+    tx
+      .update(artifactVersions)
+      .set({ createdByUserId: null })
+      .where(eq(artifactVersions.createdByUserId, userId))
+      .run();
+    tx
+      .update(commentThreads)
+      .set({ aiForUserId: null })
+      .where(eq(commentThreads.aiForUserId, userId))
+      .run();
+    // Usage stays counted against the instance, but no longer says whose it was.
+    tx.update(aiUsage).set({ userId: null }).where(eq(aiUsage.userId, userId)).run();
 
     // Last, the person. The row lives on so the comments above have something to
     // point at, holding nothing that says who it was. emailVerified goes back to

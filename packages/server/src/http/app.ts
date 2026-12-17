@@ -207,6 +207,9 @@ export function createApp({
     comments,
     baseUrl: config.baseUrl,
     logger,
+    // The live state keeps edit history, so it runs a few times larger than
+    // the doc's text: allow four times the artifact limit, up to 16 MB.
+    maxStateBytes: Math.min(16 * 1024 * 1024, config.maxArtifactBytes * 4),
   });
 
   context.responder = new CommentResponder({
@@ -214,6 +217,8 @@ export function createApp({
     comments,
     realtime: context.realtime,
     logger,
+    artifactType: (id) => context.artifacts.get(id).type,
+    isLocked: (id) => context.pages.isLocked(id),
   });
   context.versions = new VersionService(database.db, context.artifacts, context.realtime);
   context.templates = new TemplateService({ db: database.db, artifacts: context.artifacts, ai: () => context.ai });
