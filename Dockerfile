@@ -84,14 +84,25 @@ WORKDIR /app
 # Two converters for docs. LibreOffice (Writer only, headless) turns .doc, .odt
 # and .rtf into .docx for import; Chromium prints docs to PDF for export. Both
 # are optional: without them the server says so and the app falls back (save
-# as .docx first; the browser's own Print). Together they add roughly 500 MB.
-RUN apt-get update \
- && apt-get install -y --no-install-recommends \
-      libreoffice-writer-nogui fonts-dejavu-core fonts-liberation2 \
-      chromium fonts-noto-color-emoji \
- && rm -rf /var/lib/apt/lists/*
-ENV SOFFICE_PATH=/usr/bin/soffice
-ENV CHROMIUM_PATH=/usr/bin/chromium
+# as .docx first; the browser's own Print). Together they add about 2 GB
+# unpacked, so a small server can build without them by passing it empty:
+#   docker build --build-arg WITH_CONVERTERS= .
+# Empty, not 0: the ENV lines below can only test whether it is set.
+ARG WITH_CONVERTERS=1
+RUN case "$WITH_CONVERTERS" in 1|"") ;; \
+      *) echo "WITH_CONVERTERS must be 1 or empty, got: $WITH_CONVERTERS" >&2; exit 1 ;; \
+    esac \
+ && if [ "$WITH_CONVERTERS" = "1" ]; then \
+      apt-get update \
+      && apt-get install -y --no-install-recommends \
+           libreoffice-writer-nogui fonts-dejavu-core fonts-liberation2 \
+           chromium fonts-noto-color-emoji \
+      && rm -rf /var/lib/apt/lists/*; \
+    fi
+# An empty path is read as "not installed", so the slim image advertises
+# neither converter instead of failing when someone uses one.
+ENV SOFFICE_PATH=${WITH_CONVERTERS:+/usr/bin/soffice}
+ENV CHROMIUM_PATH=${WITH_CONVERTERS:+/usr/bin/chromium}
 
 # Nothing here runs as root. A process that only needs to read its own code and
 # write one database file has no business being able to do more.
