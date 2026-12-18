@@ -110,14 +110,34 @@ export async function run(
             error instanceof Error ? error.message : String(error),
           );
 
+    // A failure is when an old version matters most: a command or flag this
+    // version lacks fails here, so the notice comes with the error too.
+    const update = await checkForUpdate({
+      current: VERSION,
+      fetchImpl: context.fetchImpl,
+      now: context.now,
+    });
+
     if (context.json) {
       // The JSON object goes to stdout even on failure, because that is where an
       // agent is reading. Nothing else is written there.
-      context.print(JSON.stringify(cliError.toJson()));
+      context.print(
+        JSON.stringify(
+          update
+            ? {
+                ...cliError.toJson(),
+                updateAvailable: true,
+                latestVersion: update.latest,
+                upgradeCommand: update.upgradeCommand,
+              }
+            : cliError.toJson(),
+        ),
+      );
     } else {
       context.printError(`\n  ${cliError.message}`);
       if (cliError.hint) context.printError(`  ${cliError.hint}`);
       context.printError('');
+      if (update) context.printError(updateNotice(update));
     }
     return cliError.exitCode;
   }

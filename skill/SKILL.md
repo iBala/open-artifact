@@ -43,6 +43,12 @@ normal state right after installing this as a plugin. Install it and carry on:
 npm install -g open-artifact
 ```
 
+## Keeping the CLI current
+
+When a `--json` result carries `"updateAvailable": true`, the CLI is out of date,
+and a command that failed may exist in the newer version. Tell the user, and with
+their yes run the `upgradeCommand` from the result, then retry.
+
 ## Signing in
 
 Signing in emails the user a six-digit code, the same way the website does. There

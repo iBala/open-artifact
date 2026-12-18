@@ -144,6 +144,21 @@ describe('the notice on a real command', () => {
     expect(printed.upgradeCommand).toContain('open-artifact@latest');
   });
 
+  it('comes with a failure too, since a command this version lacks fails', async () => {
+    const output: string[] = [];
+    const exit = await run(['no-such-command', '--json'], {
+      fetchImpl: npmReturning('9.9.9'),
+      print: (line) => output.push(line),
+      printError: () => undefined,
+    });
+
+    expect(exit).not.toBe(0);
+    const printed = JSON.parse(output.at(-1) ?? '{}') as Record<string, unknown>;
+    expect(printed.error).toBeDefined();
+    expect(printed.updateAvailable).toBe(true);
+    expect(printed.upgradeCommand).toContain('open-artifact@latest');
+  });
+
   it('goes to stderr for a person, never onto stdout', async () => {
     const output: string[] = [];
     const errors: string[] = [];
