@@ -8,8 +8,9 @@
  * reads and writes the same document. These only draw them in the browser.
  */
 
+import { withBase } from '../base-path';
 import { flash } from './flash';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   NodeViewContent,
   NodeViewWrapper,
@@ -180,7 +181,7 @@ function EmbedView({ node }: NodeViewProps) {
     <NodeViewWrapper className="oa-embed-block" contentEditable={false} data-drag-handle="">
       <div className="oa-embed" style={{ ['--ratio' as string]: `${(target.aspect * 100).toFixed(2)}%` }}>
         <iframe
-          src={embedPagePath(url)}
+          src={withBase(embedPagePath(url))}
           title={target.provider}
           loading="lazy"
           sandbox="allow-scripts allow-same-origin allow-popups allow-presentation allow-forms"
@@ -242,13 +243,16 @@ function hostOf(url: string): string {
 // ---------------------------------------------------------------------------
 
 /** Title and address of a doc, fetched once per id and shared between cards. */
-const known = new Map<string, Promise<{ slug: string; title: string } | null>>();
+const known = new Map<string, Promise<{ slug: string; title: string; type: string } | null>>();
+
+/** A dashboard in a doc draws live, read-only; its code loads only when one is embedded. */
+const EmbeddedDashboard = lazy(() => import('../dashboard/page/EmbeddedDashboard'));
 function lookUp(id: string) {
   let found = known.get(id);
   if (!found) {
     found = endpoints
       .artifactById(id)
-      .then((artifact) => ({ slug: artifact.slug, title: artifact.title }))
+      .then((artifact) => ({ slug: artifact.slug, title: artifact.title, type: artifact.type }))
       .catch(() => null);
     known.set(id, found);
   }
@@ -256,7 +260,7 @@ function lookUp(id: string) {
 }
 
 function useLinked(id: string, fallbackTitle: string | null) {
-  const [linked, setLinked] = useState<{ slug: string; title: string } | null | undefined>(undefined);
+  const [linked, setLinked] = useState<{ slug: string; title: string; type: string } | null | undefined>(undefined);
   useEffect(() => {
     let live = true;
     if (!id) setLinked(null);
@@ -279,7 +283,7 @@ function DocLinkView({ node }: NodeViewProps) {
       <a
         className={`oa-doclink${linked ? '' : ' oa-doclink-missing'}`}
         data-kind={node.type.name}
-        href={to}
+        href={to && withBase(to)}
         onClick={(event) => {
           if (!to || event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
           event.preventDefault();
@@ -303,14 +307,18 @@ function ArtifactEmbedView({ node, updateAttributes, editor }: NodeViewProps) {
   const linkedPath = linked ? artifactPath(linked.slug) : null;
   return (
     <NodeViewWrapper className="oa-artifact-embed" contentEditable={false}>
-      {contentPath ? (
+      {linked?.type === 'dashboard' ? (
+        <Suspense fallback={<p className="oa-embed-missing">Loading…</p>}>
+          <EmbeddedDashboard artifactId={id} slug={linked.slug} title={linked.title} live height={height} />
+        </Suspense>
+      ) : contentPath ? (
         <iframe src={contentPath} title={title} style={{ height }} sandbox="allow-scripts allow-popups allow-forms" loading="lazy" />
       ) : (
         <p className="oa-embed-missing">{linked === undefined ? 'Loading…' : 'This artifact isn’t available to you.'}</p>
       )}
       <div className="oa-embed-caption">
         <span aria-hidden="true">⧉</span>
-        {linkedPath ? <a href={linkedPath}>{title}</a> : <span>{title}</span>}
+        {linkedPath ? <a href={withBase(linkedPath)}>{title}</a> : <span>{title}</span>}
         {editor.isEditable && (
           <span className="oa-embed-size">
             <button type="button" onClick={() => updateAttributes({ height: Math.max(200, height - 120) })} aria-label="Shorter">
@@ -338,10 +346,10 @@ function MediaView({ node, updateAttributes, editor }: NodeViewProps) {
   let body: ReactNode;
   switch (node.type.name) {
     case 'video':
-      body = <video src={src} controls preload="metadata" />;
+      body = <video src={withBase(src)} controls preload="metadata" />;
       break;
     case 'audio':
-      body = <audio src={src} controls preload="metadata" />;
+      body = <audio src={withBase(src)} controls preload="metadata" />;
       break;
     case 'pdf':
       // Only this instance's own files are framed (no sandbox attribute: Chrome
@@ -358,12 +366,12 @@ function MediaView({ node, updateAttributes, editor }: NodeViewProps) {
           </NodeViewWrapper>
         );
       }
-      body = <iframe className="oa-pdf" src={src} title={name} loading="lazy" referrerPolicy="no-referrer" />;
+      body = <iframe className="oa-pdf" src={withBase(src)} title={name} loading="lazy" referrerPolicy="no-referrer" />;
       break;
     default:
       return (
         <NodeViewWrapper className="oa-file-block" contentEditable={false}>
-          <a className="oa-file" href={src} download={name}>
+          <a className="oa-file" href={withBase(src)} download={name}>
             <span aria-hidden="true">📎</span> {name}
             {node.attrs.size ? <span className="oa-file-size">{formatSize(Number(node.attrs.size))}</span> : null}
           </a>

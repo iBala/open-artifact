@@ -10,6 +10,7 @@
  * so.
  */
 
+import { appFetch } from './transport';
 import type { ShareRole } from '@open-artifact/shared';
 import type {
   CommentThread,
@@ -155,8 +156,7 @@ export interface ExpiredLink {
 }
 
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(path, {
-    credentials: 'same-origin',
+  const response = await appFetch(path, {
     ...init,
     headers: {
       ...(init.body ? { 'Content-Type': 'application/json' } : {}),
@@ -210,7 +210,9 @@ export type CommentPositionInput =
   | { headingId: string | null; snippet: string; occurrence: number }
   | { elementId: string | null; path: string }
   /** A doc: a block, and optionally a range of its text in characters. */
-  | { blockId: string; from?: number | null; to?: number | null };
+  | { blockId: string; from?: number | null; to?: number | null }
+  /** A dashboard: a widget, and optionally one data point of it by its key. */
+  | { widgetId: string; key?: string };
 
 export interface AiStatus {
   available: boolean;
@@ -320,6 +322,119 @@ export interface SharingState {
   };
   /** What connected agents may do to this doc. */
   aiEditMode: 'suggest' | 'direct';
+  /** The artifact's workspace, and the role everybody in it gets (null: not shared with it). */
+  workspace?: { id: string; name: string; role: ShareRole | null; allowPublic: boolean; members: number | null };
+}
+
+// ---------------------------------------------------------------------------
+// Workspaces, webhooks and host apps
+// ---------------------------------------------------------------------------
+
+export interface WorkspaceView {
+  id: string;
+  name: string;
+  isDefault: boolean;
+  allowPublic: boolean;
+  role: 'member' | 'admin';
+}
+
+export interface WorkspaceListing {
+  current: string | null;
+  canSwitch: boolean;
+  workspaces: WorkspaceView[];
+}
+
+export const WEBHOOK_EVENTS = [
+  'artifact.created',
+  'artifact.updated',
+  'artifact.deleted',
+  'comment.created',
+  'comment.mentioned',
+  'share.changed',
+  'data.refreshed',
+  'dashboard.updated',
+  'dashboard.refreshed',
+] as const;
+
+export interface WebhookEndpointView {
+  id: string;
+  workspaceId: string;
+  url: string;
+  events: string[];
+  active: boolean;
+  description: string | null;
+  hostId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WebhookDeliveryView {
+  id: string;
+  endpointId: string;
+  eventId: string;
+  eventType: string;
+  status: 'pending' | 'delivered' | 'failed';
+  attempts: number;
+  lastStatus: number | null;
+  lastError: string | null;
+  nextAttemptAt: string;
+  createdAt: string;
+  deliveredAt: string | null;
+  payload: unknown;
+}
+
+export interface WebhookInput {
+  url?: string;
+  events?: string[];
+  active?: boolean;
+  description?: string | null;
+}
+
+export type HostRole = 'member' | 'admin';
+
+export interface HostView {
+  hostId: string;
+  name: string;
+  jwksUrl: string | null;
+  publicKey: string | null;
+  hasHs256Secret: boolean;
+  allowedWorkspaces: string[];
+  allowedOrigins: string[];
+  dataEndpoint: string | null;
+  scopes: string[];
+  roleMap: Record<string, HostRole>;
+  disabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface HostRegistry {
+  hosts: HostView[];
+  scopes: string[];
+  workspaces: { id: string; name: string }[];
+  allowHs256: boolean;
+  audiences: { clientAssertion: string; launch: string; hostApi: string };
+}
+
+export interface HostInput {
+  hostId?: string;
+  name?: string;
+  jwksUrl?: string | null;
+  publicKey?: string | null;
+  hs256Secret?: string | null;
+  allowedWorkspaces?: string[];
+  allowedOrigins?: string[];
+  dataEndpoint?: string | null;
+  scopes?: string[];
+  roleMap?: Record<string, HostRole>;
+  disabled?: boolean;
+}
+
+export interface SigningKeyView {
+  kid: string;
+  createdAt: string;
+  retiredAt: string | null;
+  current: boolean;
 }
 
 /** Somebody who verified their email to read a protected link. */
@@ -416,9 +531,9 @@ export const endpoints = {
 
   /** Uploads a file to an artifact you can edit. The type is worked out from its bytes. */
   uploadAsset: async (artifactId: string, file: Blob, filename: string): Promise<AssetView> => {
-    const response = await fetch(
+    const response = await appFetch(
       `/api/artifacts/${artifactId}/assets?filename=${encodeURIComponent(filename)}`,
-      { method: 'POST', credentials: 'same-origin', body: file },
+      { method: 'POST', body: file },
     );
     if (!response.ok) {
       let failure: ApiFailure = { code: 'unknown', message: `Upload failed (${response.status}).` };
@@ -597,6 +712,62 @@ export const endpoints = {
   saveAiSettings: (
     change: Partial<{ apiKey: string | null; model: string; userDailyLimit: number; instanceMonthlyLimit: number }>,
   ) => api<AiSettingsView>('/api/admin/ai', { method: 'PUT', body: JSON.stringify(change) }),
+
+  // --- Workspaces ---
+  workspaces: () => api<WorkspaceListing>('/api/workspaces'),
+  switchWorkspace: (workspaceId: string) =>
+    api<{ current: string; workspaces: WorkspaceView[] }>('/api/workspaces/current', {
+      method: 'PUT',
+      body: JSON.stringify({ workspaceId }),
+    }),
+  shareWithWorkspace: (artifactId: string, role: ShareRole | null) =>
+    api<SharingState>(`/api/artifacts/${artifactId}/sharing/workspace`, {
+      method: 'PUT',
+      body: JSON.stringify({ role }),
+    }),
+  shareCandidates: (artifactId: string, q = '') =>
+    api<{ people: { email: string; name: string | null }[] }>(
+      `/api/artifacts/${artifactId}/sharing/candidates?q=${encodeURIComponent(q)}`,
+    ),
+
+  // --- Workspace webhooks (workspace admins) ---
+  webhooks: (workspaceId: string) =>
+    api<{ endpoints: WebhookEndpointView[] }>(`/api/workspaces/${workspaceId}/webhooks`),
+  createWebhook: (workspaceId: string, input: WebhookInput) =>
+    api<{ endpoint: WebhookEndpointView; secret: string }>(`/api/workspaces/${workspaceId}/webhooks`, post(input)),
+  updateWebhook: (workspaceId: string, endpointId: string, input: WebhookInput) =>
+    api<WebhookEndpointView>(`/api/workspaces/${workspaceId}/webhooks/${endpointId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    }),
+  deleteWebhook: (workspaceId: string, endpointId: string) =>
+    api<void>(`/api/workspaces/${workspaceId}/webhooks/${endpointId}`, { method: 'DELETE' }),
+  rotateWebhookSecret: (workspaceId: string, endpointId: string) =>
+    api<{ endpoint: WebhookEndpointView; secret: string }>(
+      `/api/workspaces/${workspaceId}/webhooks/${endpointId}/rotate-secret`,
+      { method: 'POST' },
+    ),
+  webhookDeliveries: (workspaceId: string, options: { endpointId?: string; limit?: number } = {}) => {
+    const query = new URLSearchParams();
+    if (options.endpointId) query.set('endpointId', options.endpointId);
+    if (options.limit) query.set('limit', String(options.limit));
+    const suffix = query.toString() ? `?${query}` : '';
+    return api<{ deliveries: WebhookDeliveryView[] }>(`/api/workspaces/${workspaceId}/webhooks/deliveries${suffix}`);
+  },
+  retryWebhookDelivery: (workspaceId: string, deliveryId: string) =>
+    api<WebhookDeliveryView>(`/api/workspaces/${workspaceId}/webhooks/deliveries/${deliveryId}/retry`, {
+      method: 'POST',
+    }),
+
+  // --- Host apps (instance admins) ---
+  hosts: () => api<HostRegistry>('/api/admin/hosts'),
+  createHost: (input: HostInput) => api<HostView>('/api/admin/hosts', post(input)),
+  updateHost: (hostId: string, input: HostInput) =>
+    api<HostView>(`/api/admin/hosts/${encodeURIComponent(hostId)}`, { method: 'PATCH', body: JSON.stringify(input) }),
+  deleteHost: (hostId: string) => api<void>(`/api/admin/hosts/${encodeURIComponent(hostId)}`, { method: 'DELETE' }),
+  signingKeys: () => api<{ keys: SigningKeyView[] }>('/api/admin/signing-keys'),
+  rotateSigningKey: () =>
+    api<{ kid: string; retired: string[]; keys: SigningKeyView[] }>('/api/admin/signing-keys/rotate', { method: 'POST' }),
 
   // --- Version history ---
   versions: (artifactId: string) =>

@@ -6,6 +6,8 @@
  * any address becomes a link, a frame or an image.
  */
 
+import { withBase } from '../base-path';
+
 const ASSET_PATH = /^\/api\/assets\/[\w-]{4,64}$/;
 const SLUG = /^[A-Za-z0-9_-]{8,64}$/;
 
@@ -26,15 +28,15 @@ export function isAssetPath(src: unknown): src is string {
   return typeof src === 'string' && ASSET_PATH.test(src);
 }
 
-/** An image address to show: a stored file or an http(s) address. */
+/** An image address to show: a stored file (under the base path) or an http(s) address. */
 export function imageSrc(src: unknown): string | null {
-  if (isAssetPath(src)) return src;
+  if (isAssetPath(src)) return withBase(src);
   return webUrl(src);
 }
 
 /** The path of an artifact's own content, or null when the slug isn't one. */
 export function artifactContentPath(slug: unknown): string | null {
-  return typeof slug === 'string' && SLUG.test(slug) ? `/a/${encodeURIComponent(slug)}/content` : null;
+  return typeof slug === 'string' && SLUG.test(slug) ? withBase(`/a/${encodeURIComponent(slug)}/content`) : null;
 }
 
 /** The path of an artifact's page, or null when the slug isn't one. */

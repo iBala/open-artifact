@@ -130,16 +130,17 @@ describe('a locked page', () => {
     const responder = new CommentResponder({
       ai: ctx().ai,
       comments: ctx().comments,
-      realtime: {
-        ...ctx().realtime,
-        transact: async () => {
-          suggested.push('called');
-          return { ok: true };
-        },
-      } as never,
+      realtime: ctx().realtime,
       logger: ctx().logger,
       artifactType: () => 'doc',
       isLocked: (id) => ctx().pages.isLocked(id),
+      kernel: () => ({
+        applyBatch: async () => {
+          suggested.push('called');
+          throw new Error('not expected');
+        },
+      }),
+      callerFor: () => ({ user: null, workspace: null, scopes: [], via: 'session' }) as never,
     });
     const thread = (await (
       await owner.as(`/api/artifacts/${doc.id}/comments`, jsonBody({ body: 'Tighten this', position: { blockId: goal } }))

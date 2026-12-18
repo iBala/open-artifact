@@ -12,6 +12,12 @@
  * is a statement of intent that the code is checked against.
  */
 
+import type { ZodType } from 'zod';
+import { jsonSchemaOf } from '../schema/zod.js';
+import { DOC_OPS_REQUEST_DOCUMENTED } from '../schema/requests.js';
+import { DASHBOARD_API_OPERATIONS } from '../dashboards/openapi.js';
+import { WORKSPACE_API_OPERATIONS } from '../workspaces/openapi.js';
+
 export const OPENAPI_VERSION = '3.1.0';
 
 interface Operation {
@@ -20,6 +26,8 @@ interface Operation {
   /** Whether a credential is required. Checked against the routes by a test. */
   auth: 'required' | 'optional' | 'none';
   responses: Record<string, string>;
+  /** The JSON body, from the same Zod schema the route validates with. */
+  requestBody?: ZodType;
 }
 
 /**
@@ -29,6 +37,11 @@ interface Operation {
  * compare them without translating.
  */
 export const API_OPERATIONS: Record<string, Operation> = {
+  // Dashboards: the REST twins of the dashboard MCP tools (dashboards/openapi.ts).
+  ...DASHBOARD_API_OPERATIONS,
+  // Workspaces, host apps and workspace webhooks (workspaces/openapi.ts).
+  ...WORKSPACE_API_OPERATIONS,
+
   'GET /api/docs': {
     summary: 'This document',
     description: 'The API described in OpenAPI form, pointed at this instance.',
@@ -511,10 +524,11 @@ export const API_OPERATIONS: Record<string, Operation> = {
   'POST /api/artifacts/:id/ops': {
     summary: 'Edit a doc by block',
     description:
-      'Body: { ops, mode?, ifRevision?, threadId? }. Ops: insert, replace, update, setText, move, delete, by block id (see the doc_guide MCP tool). The batch lands whole or not at all. mode "suggest" (default) needs comment access; "direct" needs edit access, and with an API token also needs the owner to allow agents to edit directly.',
+      'Body: { ops, mode?, ifRevision?, threadId?, idempotency_key?, dry_run? }. Ops: insert, replace, update, setText, move, delete, by block id (see the doc_guide MCP tool). The batch lands whole or not at all. mode "suggest" (default) needs comment access; "direct" needs edit access, and with an API token also needs the owner to allow agents to edit directly. The same key sent again answers what the first call did; dry_run checks the batch without changing anything.',
     auth: 'required',
+    requestBody: DOC_OPS_REQUEST_DOCUMENTED,
     responses: {
-      '200': '{ ok, applied, suggestionIds, revision }',
+      '200': '{ ok, applied, suggestionIds, revision, created, summary, mode, dryRun, replayed }',
       '400': 'A bad op, with errors naming each one and what to do',
       '401': 'Not signed in',
       '403': 'Not allowed to change it, or not directly',
@@ -1040,6 +1054,9 @@ export function buildOpenApiDocument(baseUrl: string): Record<string, unknown> {
       ...(operation.auth === 'required' ? { security: [{ bearerAuth: [] }, { sessionCookie: [] }] } : {}),
       ...(operation.auth === 'none' ? { security: [] } : {}),
       parameters: parametersFor(path),
+      ...(operation.requestBody
+        ? { requestBody: { required: true, content: { 'application/json': { schema: jsonSchemaOf(operation.requestBody) } } } }
+        : {}),
       responses: Object.fromEntries(
         Object.entries(operation.responses).map(([status, description]) => [
           status,

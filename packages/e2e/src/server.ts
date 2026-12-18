@@ -9,7 +9,7 @@ import type { Server as HttpServer } from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AddressInfo } from 'node:net';
+import type { AddressInfo, Socket } from 'node:net';
 import { loadConfig } from '@open-artifact/server/config';
 import { openDatabase } from '@open-artifact/server/db';
 import { createApp, realtimeOf } from '@open-artifact/server/http/app';
@@ -33,7 +33,12 @@ export interface PublishedArtifact {
 }
 
 export interface RunningServer {
+  /** Where the app lives: the origin, plus the base path when there is one. */
   baseUrl: string;
+  /** The origin alone, e.g. http://127.0.0.1:4310. */
+  origin: string;
+  /** OA_BASE_PATH for this run: '' at the root, or E2E_BASE_PATH. */
+  basePath: string;
   /** The session cookie of the person these tests act as, as "name=value". */
   sessionCookie: string;
   /** Just the secret half of it, for tests that check it cannot be stolen. */
@@ -63,7 +68,14 @@ export interface RunningServer {
   stop: () => Promise<void>;
 }
 
-export async function startServer(): Promise<RunningServer> {
+/**
+ * The whole suite runs twice: at the root, and under a base path
+ * (E2E_BASE_PATH=/artifacts, DASHBOARDS_PRD.md §7). Specs build every address
+ * from server.baseUrl, so they need no change between the two runs.
+ */
+export const E2E_BASE_PATH = process.env.E2E_BASE_PATH ?? '';
+
+export async function startServer(options: { adminEmails?: string[] } = {}): Promise<RunningServer> {
   const directory = mkdtempSync(join(tmpdir(), 'open-artifact-e2e-'));
 
   // Port 0 asks the operating system for any free port, so parallel tests never
@@ -77,10 +89,13 @@ export async function startServer(): Promise<RunningServer> {
   const port = (listener.address() as AddressInfo).port;
   await new Promise<void>((resolve) => listener.close(() => resolve()));
 
-  const baseUrl = `http://127.0.0.1:${port}`;
+  const origin = `http://127.0.0.1:${port}`;
+  const baseUrl = `${origin}${E2E_BASE_PATH}`;
   const config = loadConfig({
     NODE_ENV: 'test',
-    BASE_URL: baseUrl,
+    BASE_URL: origin,
+    ...(E2E_BASE_PATH ? { OA_BASE_PATH: E2E_BASE_PATH } : {}),
+    ...(options.adminEmails ? { ADMIN_EMAILS: options.adminEmails.join(',') } : {}),
     SESSION_SECRET: 'e2e-session-secret-long-enough-to-pass',
     SIGNUP_MODE: 'open',
     DATABASE_PATH: join(directory, 'e2e.db'),
@@ -97,6 +112,13 @@ export async function startServer(): Promise<RunningServer> {
     );
   });
   realtimeOf(app).attach(server as HttpServer);
+  // Every socket, upgraded ones included: closeAllConnections does not see a
+  // socket a WebSocket took over, and server.close() would wait on it for ever.
+  const sockets = new Set<Socket>();
+  server.on('connection', (socket: Socket) => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+  });
 
   // Sign somebody in through the real flow, reading the code out of the mailer.
   const sessionCookie = await signInThroughTheRealFlow(baseUrl, mailer);
@@ -109,6 +131,8 @@ export async function startServer(): Promise<RunningServer> {
 
   return {
     baseUrl,
+    origin,
+    basePath: E2E_BASE_PATH,
     sessionCookie,
     sessionValue: sessionCookie.split('=').slice(1).join('='),
     as,
@@ -183,7 +207,10 @@ export async function startServer(): Promise<RunningServer> {
       // for every one of them before it calls back. That is a hang, not a
       // shutdown: the test that just finished holds the connection, so nothing
       // will ever close it. Drop them first, then close.
+      // Live docs still waiting to be written go to disk first.
+      await realtimeOf(app).close();
       (server as { closeAllConnections?: () => void }).closeAllConnections?.();
+      for (const socket of sockets) socket.destroy();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       database.close();
       rmSync(directory, { recursive: true, force: true });

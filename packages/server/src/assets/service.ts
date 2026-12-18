@@ -11,7 +11,6 @@
  * is served as a download.
  */
 
-import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile, access, readdir, stat, unlink, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
 import { and, eq, inArray } from 'drizzle-orm';
@@ -20,15 +19,10 @@ import { artifacts, assets, type AssetRow } from '../db/schema.js';
 import { newId } from '../ids.js';
 import { nowIso } from '../time.js';
 import { ApiError, notFound } from '../errors.js';
+import { BLOB_GRACE_MS, BlobService, type BlobStore } from '../blobs/service.js';
 
 /** Where bytes live. On disk in production, in memory for tests. */
-export interface AssetStore {
-  put(sha256: string, bytes: Uint8Array): Promise<void>;
-  get(sha256: string): Promise<Uint8Array | null>;
-  /** Every stored hash, with when it was written, for sweeping orphans. */
-  list(): Promise<{ sha256: string; writtenAt: number }[]>;
-  delete(sha256: string): Promise<void>;
-}
+export type AssetStore = BlobStore;
 
 const SHA256 = /^[0-9a-f]{64}$/;
 
@@ -109,7 +103,7 @@ export function memoryAssetStore(): AssetStore {
  * the bytes a moment before its row, so a file with no row yet may simply be
  * one that is arriving.
  */
-export const ORPHAN_GRACE_MS = 10 * 60 * 1000;
+export const ORPHAN_GRACE_MS = BLOB_GRACE_MS;
 
 /**
  * Types served inline, each recognised by its leading bytes. SVG is not here on
@@ -150,11 +144,14 @@ export class AssetService {
   private readonly db: Db;
   private readonly store: AssetStore;
   private readonly maxAssetBytes: number;
+  /** The blob store and its references, shared with every other kind of stored bytes. */
+  readonly blobs: BlobService;
 
   constructor(options: { db: Db; store: AssetStore; maxAssetBytes: number }) {
     this.db = options.db;
     this.store = options.store;
     this.maxAssetBytes = options.maxAssetBytes;
+    this.blobs = new BlobService(options.db, options.store);
   }
 
   get maxBytes(): number {
@@ -170,20 +167,21 @@ export class AssetService {
     if (input.bytes.byteLength === 0) {
       throw new ApiError('validation_failed', 'The file is empty.');
     }
-    const sha256 = createHash('sha256').update(input.bytes).digest('hex');
-    await this.store.put(sha256, input.bytes);
+    const contentType = sniffType(input.bytes);
+    const sha256 = await this.blobs.put(input.bytes, contentType);
 
     const row: AssetRow = {
       id: newId('ast'),
       artifactId: input.artifactId,
       uploadedByUserId: input.uploadedByUserId,
-      contentType: sniffType(input.bytes),
+      contentType,
       bytes: input.bytes.byteLength,
       sha256,
       filename: cleanFilename(input.filename),
       createdAt: nowIso(),
     };
     this.db.insert(assets).values(row).run();
+    this.blobs.reference(sha256, { artifactId: input.artifactId, kind: 'asset', refId: row.id });
     return toView(row);
   }
 
@@ -223,31 +221,13 @@ export class AssetService {
   }
 
   /**
-   * Deletes stored bytes that no asset row points at any more. Rows go with
-   * their artifact (and an account takes its artifacts with it); the bytes are
-   * shared by hash, so they can only go once nothing uses them. Returns how many
-   * files were removed.
+   * Deletes stored bytes that nothing retained uses any more (see
+   * blobs/service.ts). Rows go with their artifact (and an account takes its
+   * artifacts with it); the bytes are shared by hash, so they can only go once
+   * nothing uses them. Returns how many files were removed.
    */
   async sweepOrphans(options: { graceMs?: number; now?: number } = {}): Promise<number> {
-    const cutoff = (options.now ?? Date.now()) - (options.graceMs ?? ORPHAN_GRACE_MS);
-    const used = new Set(
-      this.db
-        .selectDistinct({ sha256: assets.sha256 })
-        .from(assets)
-        .all()
-        .map((row) => row.sha256),
-    );
-    let removed = 0;
-    for (const file of await this.store.list()) {
-      if (used.has(file.sha256) || file.writtenAt > cutoff) continue;
-      // Checked again just before deleting: an upload of the same bytes may
-      // have landed its row while the list was being read.
-      const stillUsed = this.db.select({ id: assets.id }).from(assets).where(eq(assets.sha256, file.sha256)).get();
-      if (stillUsed) continue;
-      await this.store.delete(file.sha256);
-      removed += 1;
-    }
-    return removed;
+    return (await this.blobs.sweep(options)).removed;
   }
 
   /** True if this asset belongs to this artifact, for embedding checks. */

@@ -24,6 +24,7 @@
  * a third party the ability to act as them — clarity matters more than polish.
  */
 
+import { publicPath } from '../base-path.js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { Context, Hono } from 'hono';
 import type { AppContext, AppEnv } from '../app.js';
@@ -32,6 +33,7 @@ import { addressOf } from '../rate-limit.js';
 import { readSessionCookie } from '../cookies.js';
 import { escapeHtml } from '../../render/escape.js';
 import { OAuthError } from '../../auth/oauth.js';
+import { HostAuthError } from '../../hosts/service.js';
 
 /** A registration or token body is tiny; anything larger is not a real client. */
 const OAUTH_BODY_CAP_BYTES = 64 * 1024;
@@ -171,7 +173,7 @@ export function registerOAuthRoutes(app: Hono<AppEnv>, context: AppContext): voi
     const user = c.get('user');
     if (!user) {
       const back = `/oauth/authorize?${params.toString()}`;
-      return c.redirect(`/login?redirectTo=${encodeURIComponent(back)}`, 302);
+      return c.redirect(publicPath(config.basePath, `/login?redirectTo=${encodeURIComponent(back)}`), 302);
     }
 
     const csrf = consentToken(c, config.sessionSecret, auth);
@@ -184,6 +186,7 @@ export function registerOAuthRoutes(app: Hono<AppEnv>, context: AppContext): voi
         clientName: client.clientName,
         email: user.email,
         instanceHost: hostOf(baseUrl),
+        action: publicPath(config.basePath, '/oauth/authorize'),
         request,
         csrf,
       }),
@@ -261,6 +264,35 @@ export function registerOAuthRoutes(app: Hono<AppEnv>, context: AppContext): voi
     const form = await readForm(c);
     const grantType = form.get('grant_type');
 
+    // A host's backend, always for one of its people (DASHBOARDS_PRD.md §4):
+    // private_key_jwt client authentication (RFC 7523) naming sub and wid.
+    if (grantType === 'client_credentials') {
+      try {
+        const issued = await context.hosts.clientCredentials({
+          assertionType: form.get('client_assertion_type'),
+          assertion: form.get('client_assertion'),
+          clientId: form.get('client_id'),
+          scope: form.get('scope'),
+        });
+        c.header('Cache-Control', 'no-store');
+        return c.json({
+          access_token: issued.accessToken,
+          token_type: 'Bearer',
+          expires_in: issued.expiresIn,
+          scope: issued.scope,
+        });
+      } catch (error) {
+        if (error instanceof HostAuthError) {
+          c.header('Cache-Control', 'no-store');
+          return c.json(
+            { error: error.oauth, error_description: error.message, reason: error.reason },
+            error.oauth === 'invalid_client' ? 401 : 400,
+          );
+        }
+        throw error;
+      }
+    }
+
     try {
       let issued;
       if (grantType === 'authorization_code') {
@@ -278,7 +310,7 @@ export function registerOAuthRoutes(app: Hono<AppEnv>, context: AppContext): voi
       } else {
         return oauthErrorJson(
           c,
-          new OAuthError('unsupported_grant_type', 'grant_type must be authorization_code or refresh_token.'),
+          new OAuthError('unsupported_grant_type', 'grant_type must be authorization_code, refresh_token or client_credentials.'),
         );
       }
 
@@ -412,6 +444,8 @@ function consentPage(input: {
   clientName: string;
   email: string;
   instanceHost: string;
+  /** Where the form posts: /oauth/authorize under the base path. */
+  action: string;
   request: AuthorizeParams;
   csrf: string;
 }): string {
@@ -454,7 +488,7 @@ function consentPage(input: {
     access away at once.
   </p>
 
-  <form method="post" action="/oauth/authorize">
+  <form method="post" action="${escapeHtml(input.action)}">
     ${hidden('client_id', input.request.clientId)}
     ${hidden('redirect_uri', input.request.redirectUri)}
     ${hidden('response_type', input.request.responseType)}

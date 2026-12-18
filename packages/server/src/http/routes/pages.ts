@@ -3,9 +3,11 @@
  * sidebar's page tree and search.
  */
 
+import { actorOf } from '../../events/bus.js';
 import type { Hono } from 'hono';
 import type { AppContext, AppEnv } from '../app.js';
-import { requireUser, currentUser } from '../session.js';
+import { driverFor } from '../../types/registry.js';
+import { requireUser, currentUser, currentCaller, callerOf } from '../session.js';
 import { readJsonObject } from '../body.js';
 import { requireAccess } from '../../artifacts/access.js';
 import { ApiError } from '../../errors.js';
@@ -26,31 +28,36 @@ export function registerPageRoutes(app: Hono<AppEnv>, context: AppContext): void
 
   app.patch('/api/artifacts/:id/page', requireUser, async (c) => {
     const artifact = artifacts.get(c.req.param('id'));
-    requireAccess(currentUser(c), sharing.accessFactsFor(artifact), 'edit');
-    if (artifact.type !== 'doc') throw new ApiError('unsupported_type', 'Only a doc has page settings.');
+    requireAccess(currentCaller(c), sharing.accessFactsFor(artifact), 'edit');
+    if (!driverFor(artifact.type).pages) throw new ApiError('unsupported_type', 'Only a doc has page settings.');
     const body = await readJsonObject(c.req.raw, BODY_CAP);
     const wasLocked = pages.isLocked(artifact.id);
-    const info = pages.update(artifact.id, body, currentUser(c));
-    // Locking or unlocking changes who may write, so open editors reconnect under it.
-    if (info.settings.locked !== wasLocked) context.realtime.reauthorize(artifact.id);
-    return c.json(info);
+    // Locking or unlocking changes who may write, so open editors reconnect
+    // under it: share.changed, recorded with the change.
+    const updated = context.events.atomically((record) => {
+      const info = pages.update(artifact.id, body, currentUser(c));
+      if (info.settings.locked !== wasLocked) record('share.changed', { artifactId: artifact.id, change: 'lock' }, actorOf(callerOf(c)));
+      return info;
+    });
+    updated.dispatch();
+    return c.json(updated.result);
   });
 
   app.post('/api/artifacts/:id/subpages', requireUser, async (c) => {
     const parent = artifacts.get(c.req.param('id'));
-    requireAccess(currentUser(c), sharing.accessFactsFor(parent), 'edit');
+    requireAccess(currentCaller(c), sharing.accessFactsFor(parent), 'edit');
     const body = await readJsonObject(c.req.raw, BODY_CAP);
     if (body.title !== undefined && typeof body.title !== 'string') {
       throw new ApiError('validation_failed', 'title must be text.');
     }
-    const child = pages.createSubPage(parent.id, currentUser(c), (body.title as string | undefined) ?? null);
+    const child = pages.createSubPage(parent.id, currentUser(c), (body.title as string | undefined) ?? null, actorOf(callerOf(c)));
     return c.json(
       { id: child.id, slug: child.slug, title: child.title, type: child.type, icon: child.icon, url: `${config.baseUrl}/a/${child.slug}` },
       201,
     );
   });
 
-  app.get('/api/page-tree', requireUser, (c) => c.json({ children: pages.tree(currentUser(c)) }));
+  app.get('/api/page-tree', requireUser, (c) => c.json({ children: pages.tree(currentUser(c), callerOf(c).workspace?.id) }));
 
   /**
    * One embed, framed by a page of our own. The app only ever frames its own
@@ -74,5 +81,7 @@ export function registerPageRoutes(app: Hono<AppEnv>, context: AppContext): void
     });
   });
 
-  app.get('/api/search', requireUser, (c) => c.json({ results: pages.search(currentUser(c), c.req.query('q') ?? '') }));
+  app.get('/api/search', requireUser, (c) =>
+    c.json({ results: pages.search(currentUser(c), c.req.query('q') ?? '', callerOf(c).workspace?.id) }),
+  );
 }

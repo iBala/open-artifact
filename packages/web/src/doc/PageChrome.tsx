@@ -13,6 +13,7 @@ import { Link } from '../router';
 import { EmojiPicker } from './EmojiPicker';
 import { flash } from './flash';
 import { safeDecode } from './safe-urls';
+import { viewOf } from '../types/registry';
 
 // ---------------------------------------------------------------------------
 // The page's info, kept fresh
@@ -325,7 +326,7 @@ export function Backlinks({ links }: { links: PageRef[] }) {
         {links.map((link) => (
           <li key={link.id}>
             <Link to={`/a/${link.slug}`} className="oa-backlink">
-              <span aria-hidden="true">{link.icon ?? (link.type === 'doc' ? '▤' : '⧉')}</span> {link.title}
+              <span aria-hidden="true">{link.icon ?? viewOf(link.type).icon}</span> {link.title}
             </Link>
           </li>
         ))}

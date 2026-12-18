@@ -8,7 +8,7 @@
 
 import type { Hono } from 'hono';
 import type { AppContext, AppEnv } from '../app.js';
-import { requireUser, currentUser } from '../session.js';
+import { requireUser, currentUser, callerOf } from '../session.js';
 import { readJsonObject } from '../body.js';
 import { requireAccess } from '../../artifacts/access.js';
 import { ApiError } from '../../errors.js';
@@ -19,11 +19,16 @@ const FOLDER_BODY_CAP = 16 * 1024;
 export function registerFolderRoutes(app: Hono<AppEnv>, context: AppContext): void {
   const { folders, artifacts, sharing } = context;
 
-  app.get('/api/folders', requireUser, (c) => c.json(folders.list(currentUser(c).id)));
+  // Each workspace has its own folders; these are the ones in the caller's.
+  app.get('/api/folders', requireUser, (c) => c.json(folders.list(currentUser(c).id, callerOf(c).workspace?.id)));
 
   app.post('/api/folders', requireUser, async (c) => {
     const body = await readJsonObject(c.req.raw, FOLDER_BODY_CAP);
-    return c.json(folders.create(currentUser(c).id, body), 201);
+    const workspaceId = callerOf(c).workspace?.id;
+    return c.json(
+      workspaceId ? folders.create(currentUser(c).id, body, workspaceId) : folders.create(currentUser(c).id, body),
+      201,
+    );
   });
 
   app.patch('/api/folders/:id', requireUser, async (c) => {
@@ -40,7 +45,7 @@ export function registerFolderRoutes(app: Hono<AppEnv>, context: AppContext): vo
   app.put('/api/artifacts/:id/folder', requireUser, async (c) => {
     const user = currentUser(c);
     const artifact = artifacts.get(c.req.param('id'));
-    requireAccess(user, sharing.accessFactsFor(artifact), 'view');
+    requireAccess(callerOf(c), sharing.accessFactsFor(artifact), 'view');
 
     const body = await readJsonObject(c.req.raw, FOLDER_BODY_CAP);
     if (body.folderId !== null && typeof body.folderId !== 'string') {

@@ -20,16 +20,23 @@ import { EXPIRY_PRESETS, parseExpiry, isExpired } from '@open-artifact/shared';
 import { endpoints, ApiError, type SharedArtifact, type SharingState } from '../api.js';
 import { Button, TextInput, Badge, Spinner, ErrorNote, Divider, Dialog } from './primitives.js';
 import { VerificationCard, AiModeRow, Switch } from './share/ProtectedLink.js';
+import { viewOf } from '../types/registry';
 
 export function ShareDialog({
   artifact,
   open,
   onClose,
   onChanged,
+  publicBlockedReason = null,
 }: {
   artifact: SharedArtifact;
   open: boolean;
   onClose: () => void;
+  /**
+   * Why this artifact cannot be made public, when its content says so (a
+   * sensitive dashboard). The switch stays usable to turn public off.
+   */
+  publicBlockedReason?: string | null;
   /**
    * So the bar's own badges keep up with this panel. Both of them: making an
    * artifact public also shortens its deadline, server-side, so a callback that
@@ -43,11 +50,13 @@ export function ShareDialog({
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [candidates, setCandidates] = useState<{ email: string; name: string | null }[]>([]);
 
   useEffect(() => {
     if (!open) return;
     setProblem(null);
     endpoints.sharing(artifact.id).then(setState).catch(() => setProblem('Could not load sharing.'));
+    endpoints.shareCandidates(artifact.id).then((found) => setCandidates(found.people), () => setCandidates([]));
   }, [open, artifact.id]);
 
   /** One field, two meanings. An @ makes it a person; anything else is a domain. */
@@ -107,7 +116,11 @@ export function ShareDialog({
   }
 
   const nobodyElse =
-    state !== null && !state.isPublic && state.people.length === 0 && state.domains.length === 0;
+    state !== null &&
+    !state.isPublic &&
+    state.people.length === 0 &&
+    state.domains.length === 0 &&
+    !state.workspace?.role;
 
   return (
     <Dialog
@@ -133,12 +146,22 @@ export function ShareDialog({
           onChange={(event) => setEntry(event.target.value)}
           placeholder="Email address, or a domain like example.com"
           aria-label="Share with an email address or a domain"
+          list={candidates.length > 0 ? `share-candidates-${artifact.id}` : undefined}
           disabled={busy}
         />
         <RolePicker value={role} onChange={setRole} disabled={busy} label="Role for who you are adding" />
         <Button type="submit" tone="primary" busy={busy} disabled={!entry.trim()}>
           Share
         </Button>
+        {candidates.length > 0 && (
+          <datalist id={`share-candidates-${artifact.id}`}>
+            {candidates.map((person) => (
+              <option key={person.email} value={person.email}>
+                {person.name ?? undefined}
+              </option>
+            ))}
+          </datalist>
+        )}
       </form>
 
       {problem && (
@@ -185,12 +208,22 @@ export function ShareDialog({
               ))}
             </ul>
 
+            {state.workspace && (
+              <WorkspaceRow
+                name={state.workspace.name}
+                members={state.workspace.members}
+                role={state.workspace.role}
+                disabled={busy}
+                onRole={(next) => void run(endpoints.shareWithWorkspace(artifact.id, next))}
+              />
+            )}
+
             <Divider className="my-3" />
 
             <label className="flex cursor-pointer items-start gap-2.5">
               <Switch
                 checked={state.isPublic}
-                disabled={busy}
+                disabled={busy || (!!publicBlockedReason && !state.isPublic)}
                 onChange={(next) => void togglePublic(next)}
               />
               <span className="flex-1">
@@ -198,7 +231,9 @@ export function ShareDialog({
                   Anybody with the link
                 </span>
                 <span className="mt-0.5 block text-[12px] leading-relaxed text-ink-3">
-                  {state.isPublic && state.verification.required
+                  {publicBlockedReason && !state.isPublic
+                    ? publicBlockedReason
+                    : state.isPublic && state.verification.required
                     ? 'Anyone who has the link can read this once they confirm their email. Only the people above can comment.'
                     : state.isPublic
                     ? 'Anyone who has the link can read this without signing in. Only the people above can comment.'
@@ -222,7 +257,7 @@ export function ShareDialog({
               </>
             )}
 
-            {artifact.type === 'doc' && (
+            {viewOf(artifact.type).ai && (
               <>
                 <Divider className="my-3" />
                 <AiModeRow artifactId={artifact.id} mode={state.aiEditMode} disabled={busy} run={run} />
@@ -341,6 +376,52 @@ function describeDeadline(expiresAt: string | null, gone: boolean): string {
   return withinADay
     ? `${when} — under a day away. Everybody but you loses access then.`
     : `${when}. Everybody but you loses access then.`;
+}
+
+/** Everybody in the artifact's workspace, with one role or none. */
+function WorkspaceRow({
+  name,
+  members,
+  role,
+  disabled,
+  onRole,
+}: {
+  name: string;
+  members: number | null;
+  role: ShareRole | null;
+  disabled: boolean;
+  onRole: (role: ShareRole | null) => void;
+}) {
+  return (
+    <div className="flex items-center gap-2 rounded-[--radius-sm] px-0.5 py-1.5">
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[13px] text-ink">Everyone in {name}</span>
+        {members !== null && (
+          <span className="block text-[12px] text-ink-3">
+            {members === 1 ? '1 member' : `${members} members`}
+          </span>
+        )}
+      </span>
+      <select
+        value={role ?? ''}
+        disabled={disabled}
+        aria-label={`What everyone in ${name} can do`}
+        onChange={(event) => onRole(event.target.value === '' ? null : (event.target.value as ShareRole))}
+        className={[
+          'h-7 shrink-0 rounded-[--radius] border border-line bg-surface px-1.5',
+          'text-[12px] text-ink transition-colors duration-100',
+          'hover:border-ink-3 focus:border-accent disabled:opacity-50',
+        ].join(' ')}
+      >
+        <option value="">No access</option>
+        {SHARE_ROLES.map((option) => (
+          <option key={option} value={option}>
+            {ROLE_LABEL[option]}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
 }
 
 const ROLE_LABEL: Record<ShareRole, string> = {

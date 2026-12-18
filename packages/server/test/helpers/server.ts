@@ -3,6 +3,7 @@
  * leaving the process, and no shared state between tests.
  */
 
+import type { WebhookEndpointSource } from '../../src/events/webhooks.js';
 import type { ModelClientFactory } from '../../src/ai/model.js';
 import type { Hono } from 'hono';
 import { loadConfig, type Config } from '../../src/config.js';
@@ -50,7 +51,16 @@ function createFakeGoogleClient(): FakeGoogleClient {
 
 export function createTestServer(
   env: Record<string, string | undefined> = {},
-  options: { serveWebApp?: boolean; aiClient?: ModelClientFactory } = {},
+  options: {
+    serveWebApp?: boolean;
+    aiClient?: ModelClientFactory;
+    webhookEndpoints?: WebhookEndpointSource;
+    /** Send events to workspace webhook endpoints, as the real server does. */
+    workspaceWebhookSource?: boolean;
+    webhookFetch?: typeof fetch;
+    /** Stands in for the network when a host's JWKS is fetched. */
+    hostFetch?: typeof fetch;
+  } = {},
 ): TestServer {
   const config = loadConfig({
     BASE_URL: TEST_BASE_URL,
@@ -82,6 +92,10 @@ export function createTestServer(
     google,
     serveWebApp: options.serveWebApp ?? false,
     ...(options.aiClient ? { aiClient: options.aiClient } : {}),
+    ...(options.webhookEndpoints ? { webhookEndpoints: options.webhookEndpoints } : {}),
+    ...(options.webhookFetch ? { webhookFetch: options.webhookFetch } : {}),
+    ...(options.workspaceWebhookSource ? { workspaceWebhookSource: true } : {}),
+    ...(options.hostFetch ? { hostFetch: options.hostFetch } : {}),
   });
 
   const request = (path: string, init?: RequestInit) =>

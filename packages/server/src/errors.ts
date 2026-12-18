@@ -33,6 +33,12 @@ export const ERROR_CODES = {
   rate_limited: 429,
   /** Something went wrong on the server. */
   internal_error: 500,
+  /** A per-viewer dashboard dataset: its rows come for each viewer from the pull protocol, never from storage. */
+  per_viewer_dataset: 409,
+  /** A dashboard dataset version whose rows expired. Refresh to load current data. */
+  dataset_expired: 410,
+  /** A pull refresh failed: the host did not answer, or answered wrongly. The last data stays; the UI says "Couldn't refresh". */
+  refresh_failed: 502,
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_CODES;

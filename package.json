@@ -9,10 +9,10 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "pnpm --filter @open-artifact/shared build && pnpm --filter @open-artifact/doc build && pnpm --filter @open-artifact/web build",
+    "build": "pnpm --filter @open-artifact/shared build && pnpm --filter @open-artifact/doc build && pnpm --filter @open-artifact/dashboard build && pnpm --filter @open-artifact/web build",
     "test": "pnpm -r test",
     "lint": "eslint .",
-    "typecheck": "pnpm --filter @open-artifact/shared build && pnpm --filter @open-artifact/doc build && pnpm -r typecheck"
+    "typecheck": "pnpm --filter @open-artifact/shared build && pnpm --filter @open-artifact/doc build && pnpm --filter @open-artifact/dashboard build && pnpm -r typecheck"
   },
   "devDependencies": {
     "@eslint/js": "^9.17.0",

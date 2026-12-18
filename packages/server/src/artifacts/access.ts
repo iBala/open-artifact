@@ -20,6 +20,11 @@
  *   Nobody but the owner can ever change sharing, delete, or replace the
  *     content wholesale through the API.
  *   Once the link expires, everybody but the owner loses all of the above.
+ *   Everything above needs membership of the artifact's workspace. Somebody
+ *     who is not a member is a stranger to it, whoever they are: they can read
+ *     it only if it is public, like anybody else. A host caller is pinned to
+ *     its one workspace and is a stranger everywhere else.
+ *   Shared with its workspace: every member gets that role.
  *
  * The one that surprises people: commenting on a public artifact needs an
  * explicit share. Public means the world can read it, and a comment box open to
@@ -31,6 +36,7 @@ import { isExpired, strongerRole, DEFAULT_SHARE_ROLE, type ShareRole } from '@op
 import { notFound, linkExpired, ApiError } from '../errors.js';
 import { nowIso } from '../time.js';
 import { domainOf } from '../auth/email-address.js';
+import { isCaller, typeAllows, type Caller, type KindVerb, type Scope } from '../auth/caller.js';
 
 /** What somebody is trying to do. */
 export type ArtifactAction =
@@ -45,6 +51,48 @@ export type ArtifactAction =
 
 /** Whoever is asking. Null means nobody is signed in. */
 export type Principal = UserRow | null;
+
+/**
+ * Who is asking, as the access layer accepts it: a full Caller (preferred: its
+ * scopes narrow what the person may do), or a bare user for internal callers
+ * that act as the person with every ability (the live server, background jobs).
+ */
+export type Subject = Caller | Principal;
+
+/** The scope a credential needs for each action, on top of the person's access. */
+export const SCOPE_FOR_ACTION: Record<ArtifactAction, Scope> = {
+  view: 'artifacts:read',
+  comment: 'comments:write',
+  edit: 'artifacts:write',
+  manage: 'artifacts:write',
+};
+
+function principalOf(subject: Subject): Principal {
+  return isCaller(subject) ? subject.user : subject;
+}
+
+/** The kind-of-artifact verb each action needs from a host's grants. */
+const VERB_FOR_ACTION: Record<ArtifactAction, KindVerb> = {
+  view: 'read',
+  comment: 'read',
+  edit: 'write',
+  manage: 'write',
+};
+
+/**
+ * Who the person is to this artifact once workspaces are taken into account:
+ * themselves when they are a member of its workspace (and, for a host
+ * caller, when it is the workspace the host token was issued for), and a
+ * stranger (null) otherwise. The one place membership is checked.
+ */
+function effectivePrincipal(subject: Subject, artifact: ArtifactAccessFacts): Principal {
+  const principal = principalOf(subject);
+  if (!principal) return null;
+  const workspace = artifact.workspace;
+  if (!workspace) return principal;
+  if (isCaller(subject) && subject.via === 'host' && subject.workspace?.id !== workspace.id) return null;
+  return workspace.isMember(principal.id) ? principal : null;
+}
 
 /** What the artifact says about who can reach it. */
 export interface ArtifactAccessFacts {
@@ -72,12 +120,26 @@ export interface ArtifactAccessFacts {
    * other path treats a verified-only link as closed.
    */
   verifiedReaderEmail?: string | null;
+  /** The artifact's type, for a host caller's per-kind grants. */
+  type?: string;
+  /**
+   * The artifact's workspace: who belongs to it, and the role a share with
+   * the whole workspace carries (null when it is not shared that way). Absent
+   * only in tests of the rules above it.
+   */
+  workspace?: {
+    id: string;
+    isMember: (userId: string) => boolean;
+    role: ShareRole | null;
+  };
 }
 
 export type AccessReason =
   | 'owner'
   | 'shared-with-you'
   | 'shared-with-your-domain'
+  /** Shared with every member of the artifact's workspace. */
+  | 'shared-with-your-workspace'
   | 'public'
   /** A public link that requires email verification, and the reader has not. */
   | 'needs-verification'
@@ -93,8 +155,8 @@ export type AccessReason =
  * expired link or not, so the answer never confirms that an artifact exists to
  * somebody who was never given it.
  */
-export function accessReason(principal: Principal, artifact: ArtifactAccessFacts): AccessReason {
-  const reason = reasonIgnoringExpiry(principal, artifact);
+export function accessReason(subject: Subject, artifact: ArtifactAccessFacts): AccessReason {
+  const reason = reasonIgnoringExpiry(effectivePrincipal(subject, artifact), artifact);
 
   // The owner is never locked out of their own document. Expiry withdraws a
   // link; it does not destroy what the link pointed at.
@@ -119,6 +181,8 @@ function reasonIgnoringExpiry(principal: Principal, artifact: ArtifactAccessFact
     if (verified && artifact.sharedDomains.includes(domainOf(email))) {
       return 'shared-with-your-domain';
     }
+    // Reaching here means they are a member (effectivePrincipal).
+    if (verified && artifact.workspace?.role) return 'shared-with-your-workspace';
   }
 
   if (artifact.isPublic) {
@@ -143,7 +207,8 @@ export function isAllowedReader(email: string, artifact: Pick<ArtifactAccessFact
  * is not a share and gets null here; callers check 'owner' first. Ignores
  * expiry, so use it only after accessReason has let them in.
  */
-export function shareRoleOf(principal: Principal, artifact: ArtifactAccessFacts): ShareRole | null {
+export function shareRoleOf(subject: Subject, artifact: ArtifactAccessFacts): ShareRole | null {
+  const principal = effectivePrincipal(subject, artifact);
   if (!principal || principal.deletedAt || principal.emailVerified !== 1) return null;
   const email = principal.email.toLowerCase();
   const domain = domainOf(email);
@@ -154,14 +219,19 @@ export function shareRoleOf(principal: Principal, artifact: ArtifactAccessFacts)
   const byDomain = artifact.sharedDomains.includes(domain)
     ? (artifact.roles?.domains?.[domain] ?? DEFAULT_SHARE_ROLE)
     : null;
-  return strongerRole(byEmail, byDomain);
+  return strongerRole(strongerRole(byEmail, byDomain), artifact.workspace?.role ?? null);
 }
 
 export function canAccess(
-  principal: Principal,
+  subject: Subject,
   artifact: ArtifactAccessFacts,
   action: ArtifactAction,
 ): boolean {
+  // The credential's scopes narrow the person's access; they never widen it.
+  if (isCaller(subject) && !subject.scopes.has(SCOPE_FOR_ACTION[action])) return false;
+  // A host's grants are per kind of artifact: dashboards, docs.
+  if (isCaller(subject) && !typeAllows(subject, artifact.type, VERB_FOR_ACTION[action])) return false;
+  const principal = subject;
   const reason = accessReason(principal, artifact);
 
   switch (action) {
@@ -175,7 +245,9 @@ export function canAccess(
     case 'edit': {
       if (reason === 'owner') return true;
       // A passer-by on a public artifact has no share, so no role.
-      if (reason !== 'shared-with-you' && reason !== 'shared-with-your-domain') return false;
+      if (reason !== 'shared-with-you' && reason !== 'shared-with-your-domain' && reason !== 'shared-with-your-workspace') {
+        return false;
+      }
       const role = shareRoleOf(principal, artifact);
       return action === 'edit' ? role === 'editor' : role === 'commenter' || role === 'editor';
     }
@@ -198,13 +270,26 @@ export function canAccess(
  * already, because accessReason resolves them to 'no-access' otherwise.
  */
 export function requireAccess(
-  principal: Principal,
+  subject: Subject,
   artifact: ArtifactAccessFacts,
   action: ArtifactAction,
 ): void {
-  if (canAccess(principal, artifact, action)) return;
+  if (canAccess(subject, artifact, action)) return;
 
-  const reason = accessReason(principal, artifact);
+  const reason = accessReason(subject, artifact);
+  // The person could do it; this credential may not. Saying so is safe: they
+  // can already see the artifact.
+  if (isCaller(subject) && !subject.scopes.has(SCOPE_FOR_ACTION[action]) && canAccess(subject.user, artifact, 'view')) {
+    throw new ApiError('forbidden', `This credential is not allowed to do that (it lacks the ${SCOPE_FOR_ACTION[action]} scope).`);
+  }
+  if (
+    isCaller(subject) &&
+    subject.typeGrants &&
+    !typeAllows(subject, artifact.type, VERB_FOR_ACTION[action]) &&
+    canAccess({ ...subject, typeGrants: undefined }, artifact, 'view')
+  ) {
+    throw new ApiError('forbidden', `This credential is not allowed to do that to a ${artifact.type ?? 'artifact'}.`);
+  }
   if (reason === 'expired') throw linkExpired(artifact.expiresAt);
   // The link is public, so saying it exists gives nothing away. What it holds
   // stays on the server until the reader verifies.

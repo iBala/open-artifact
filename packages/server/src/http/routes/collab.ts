@@ -6,11 +6,12 @@
  */
 
 import type { Hono } from 'hono';
-import { applyOps, docToMarkdown, type DocOp } from '@open-artifact/doc';
+import { docToMarkdown } from '@open-artifact/doc';
 import type { AppContext, AppEnv } from '../app.js';
-import { requireUser, currentUser } from '../session.js';
+import { driverFor } from '../../types/registry.js';
+import { requireUser, currentUser, currentCaller, callerOf } from '../session.js';
 import { readJsonObject } from '../body.js';
-import { requireAccess } from '../../artifacts/access.js';
+import { type Subject, requireAccess } from '../../artifacts/access.js';
 import { ApiError, notFound } from '../../errors.js';
 import { ASK_ACTIONS, ASK_SYSTEM, askPrompt, cleanAskResult } from '../../ai/prompts.js';
 import type { UserRow } from '../../db/schema.js';
@@ -26,9 +27,9 @@ export function registerCollabRoutes(app: Hono<AppEnv>, context: AppContext): vo
   const isAdmin = (user: UserRow | undefined) =>
     !!user && config.adminEmails.includes(user.email.toLowerCase());
 
-  function docFor(id: string, action: 'view' | 'comment' | 'edit', user: UserRow | null) {
+  function docFor(id: string, action: 'view' | 'comment' | 'edit', subject: Subject) {
     const artifact = artifacts.get(id);
-    requireAccess(user, sharing.accessFactsFor(artifact), action);
+    requireAccess(subject, sharing.accessFactsFor(artifact), action);
     if (artifact.type !== 'doc') {
       throw new ApiError('unsupported_type', 'This works on docs only.');
     }
@@ -49,7 +50,7 @@ export function registerCollabRoutes(app: Hono<AppEnv>, context: AppContext): vo
   /** Ask AI in the editor: one quick action or free text, on a selection. */
   app.post('/api/artifacts/:id/ai/ask', requireUser, aiLimit, async (c) => {
     const user = currentUser(c);
-    const artifact = docFor(c.req.param('id'), 'comment', user);
+    const artifact = docFor(c.req.param('id'), 'comment', callerOf(c));
     const body = await readJsonObject(c.req.raw, BODY_CAP);
 
     const action = typeof body.action === 'string' ? body.action : 'custom';
@@ -128,14 +129,14 @@ export function registerCollabRoutes(app: Hono<AppEnv>, context: AppContext): vo
     const user = currentUser(c);
     const threadId = c.req.param('threadId');
     const artifact = artifacts.get(comments.artifactIdFor(threadId));
-    requireAccess(user, sharing.accessFactsFor(artifact), 'comment');
+    requireAccess(callerOf(c), sharing.accessFactsFor(artifact), 'comment');
     const body = await readJsonObject(c.req.raw, 4096);
 
     if (body.to === 'agent') {
       comments.setAiState(threadId, 'waiting_agent', user.id);
     } else {
       if (!ai.isAvailable()) throw new ApiError('validation_failed', 'AI is not set up on this instance.');
-      if (artifact.type !== 'doc') throw new ApiError('unsupported_type', 'The AI answers comments on docs only.');
+      if (!driverFor(artifact.type).aiComments) throw new ApiError('unsupported_type', 'The AI answers comments on docs and dashboards only.');
       // Already being answered: the thread shows that, and asking again changes nothing.
       responder.ask(threadId, user.id);
     }
@@ -146,7 +147,7 @@ export function registerCollabRoutes(app: Hono<AppEnv>, context: AppContext): vo
     const user = currentUser(c);
     const commentId = c.req.param('commentId');
     const artifact = artifacts.get(comments.artifactIdForComment(commentId));
-    requireAccess(user, sharing.accessFactsFor(artifact), 'comment');
+    requireAccess(callerOf(c), sharing.accessFactsFor(artifact), 'comment');
     const body = await readJsonObject(c.req.raw, 1024);
     if (typeof body.emoji !== 'string') throw new ApiError('validation_failed', 'emoji is required.');
     return c.json({ reactions: comments.react(commentId, user, body.emoji, body.on !== false) });
@@ -162,8 +163,8 @@ export function registerCollabRoutes(app: Hono<AppEnv>, context: AppContext): vo
    * the doc directly through here.
    */
   app.post('/api/artifacts/:id/suggestions', requireUser, async (c) => {
-    const user = currentUser(c);
-    const artifact = docFor(c.req.param('id'), 'comment', user);
+    const caller = currentCaller(c);
+    const artifact = docFor(c.req.param('id'), 'comment', caller);
     context.pages.requireUnlocked(artifact.id);
     const body = await readJsonObject(c.req.raw, BODY_CAP);
     if (!Array.isArray(body.ops) || body.ops.length === 0 || body.ops.length > MAX_OPS) {
@@ -171,19 +172,12 @@ export function registerCollabRoutes(app: Hono<AppEnv>, context: AppContext): vo
     }
     const threadId = typeof body.threadId === 'string' ? body.threadId : undefined;
     if (threadId && comments.artifactIdFor(threadId) !== artifact.id) throw notFound('comment thread');
-    const outcome = await realtime.transact(artifact.id, (document) =>
-      applyOps(document, body.ops as DocOp[], {
-        mode: 'suggest',
-        author: { id: user.id, kind: 'user', name: user.displayName ?? user.email },
-        ...(threadId ? { threadId } : {}),
-      }),
-    );
-    if (!outcome.ok) {
-      throw new ApiError('validation_failed', outcome.errors.map((error) => error.message).join(' '), {
-        errors: outcome.errors,
-      });
-    }
-    return c.json(outcome);
+    // The ops kernel (types/kernel.ts), always in suggest mode.
+    const result = await context.kernel.applyBatch(artifact.id, caller, body.ops, {
+      mode: 'suggest',
+      ...(threadId ? { thread_id: threadId } : {}),
+    });
+    return c.json({ ...result, errors: [] });
   });
 
   // -------------------------------------------------------------------------
@@ -191,17 +185,17 @@ export function registerCollabRoutes(app: Hono<AppEnv>, context: AppContext): vo
   // -------------------------------------------------------------------------
 
   app.get('/api/artifacts/:id/versions', (c) => {
-    const artifact = docFor(c.req.param('id'), 'view', c.get('user') ?? null);
+    const artifact = docFor(c.req.param('id'), 'view', callerOf(c));
     return c.json({ versions: versions.list(artifact.id) });
   });
 
   app.get('/api/artifacts/:id/versions/:version', (c) => {
-    const artifact = docFor(c.req.param('id'), 'view', c.get('user') ?? null);
+    const artifact = docFor(c.req.param('id'), 'view', callerOf(c));
     return c.json(versions.content(artifact.id, versionParam(c.req.param('version'))));
   });
 
   app.get('/api/artifacts/:id/versions/:from/diff/:to', (c) => {
-    const artifact = docFor(c.req.param('id'), 'view', c.get('user') ?? null);
+    const artifact = docFor(c.req.param('id'), 'view', callerOf(c));
     return c.json(
       versions.diff(artifact.id, versionParam(c.req.param('from')), versionParam(c.req.param('to'))),
     );
@@ -209,14 +203,14 @@ export function registerCollabRoutes(app: Hono<AppEnv>, context: AppContext): vo
 
   app.post('/api/artifacts/:id/versions', requireUser, async (c) => {
     const user = currentUser(c);
-    const artifact = docFor(c.req.param('id'), 'edit', user);
+    const artifact = docFor(c.req.param('id'), 'edit', callerOf(c));
     const body = await readJsonObject(c.req.raw, 4096);
     return c.json(versions.save(artifact.id, user.id, body.label), 201);
   });
 
   app.post('/api/artifacts/:id/versions/:version/restore', requireUser, async (c) => {
     const user = currentUser(c);
-    const artifact = docFor(c.req.param('id'), 'edit', user);
+    const artifact = docFor(c.req.param('id'), 'edit', callerOf(c));
     context.pages.requireUnlocked(artifact.id);
     return c.json(await versions.restore(artifact.id, versionParam(c.req.param('version')), user.id), 201);
   });

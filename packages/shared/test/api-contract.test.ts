@@ -24,6 +24,9 @@ describe('the error codes clients branch on', () => {
       'version_conflict',
       'rate_limited',
       'internal_error',
+      'per_viewer_dataset',
+      'dataset_expired',
+      'refresh_failed',
     ]);
   });
 

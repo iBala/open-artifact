@@ -104,6 +104,21 @@ describe('the handshake', () => {
       'create_from_template',
       'list_folders',
       'file_artifact',
+      'dashboard_guide',
+      'create_dashboard',
+      'read_dashboard',
+      'read_dataset',
+      'edit_dashboard',
+      'put_dataset',
+      'refresh',
+      'pull_dataset',
+      'find_dashboards',
+      'list_dashboard_versions',
+      'restore_dashboard_version',
+      'label_dashboard_version',
+      'duplicate_dashboard',
+      'delete_dashboard',
+      'compose_dashboard',
     ]);
   });
 });

@@ -23,6 +23,7 @@ import {
   type UserRow,
   type ApiTokenRow,
   type McpConnectionRow,
+  type AuthSessionRow,
 } from '../db/schema.js';
 import { newId } from '../ids.js';
 import { nowIso } from '../time.js';
@@ -431,6 +432,7 @@ export class AuthService {
       createdAt: timestamp,
       updatedAt: timestamp,
       deletedAt: null,
+      hostId: null,
     };
     this.db.insert(users).values(user).run();
     if (options.verified) this.onEmailVerified(user.id, user.email);
@@ -507,6 +509,14 @@ export class AuthService {
 
   /** Returns the signed-in person for a session cookie, or null. */
   authenticateSession(token: string): UserRow | null {
+    return this.authenticateSessionDetail(token)?.user ?? null;
+  }
+
+  /**
+   * The person and the session row for a session cookie, or null. The row says
+   * which workspace the browser works in, and which host opened it, if any.
+   */
+  authenticateSessionDetail(token: string): { user: UserRow; session: AuthSessionRow } | null {
     const session = this.db
       .select()
       .from(authSessions)
@@ -526,7 +536,12 @@ export class AuthService {
       .where(eq(authSessions.id, session.id))
       .run();
 
-    return user;
+    return { user, session };
+  }
+
+  /** Points a browser session at a workspace (the switcher). */
+  setSessionWorkspace(token: string, workspaceId: string): void {
+    this.db.update(authSessions).set({ workspaceId }).where(eq(authSessions.tokenHash, hashToken(token))).run();
   }
 
   /**

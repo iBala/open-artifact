@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { endpoints, type SearchHit } from '../api';
 import { useRouter } from '../router';
 import './search.css';
+import { viewOf } from '../types/registry';
 
 /** Opens the palette from anywhere, such as the sidebar's Search row. */
 export function openSearch(): void {
@@ -108,7 +109,7 @@ export function SearchPalette() {
                 onClick={() => go(hit)}
               >
                 <span className="oa-search-icon" aria-hidden="true">
-                  {hit.icon ?? (hit.type === 'doc' ? '▤' : hit.type === 'html' ? '⧉' : '¶')}
+                  {hit.icon ?? viewOf(hit.type).icon}
                 </span>
                 <span className="oa-search-text">
                   <span className="oa-search-title">{hit.title}</span>

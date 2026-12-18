@@ -17,6 +17,7 @@ import {
   type CommandGroup,
 } from './commands';
 import { BlockIcon } from './icons';
+import { viewOf } from '../types/registry';
 
 /** Where a floating menu sits: below the caret, or above it when there is no room. */
 export function useFloatingStyle(anchor: { left: number; top: number; bottom: number }, deps: unknown[]): {
@@ -238,7 +239,7 @@ export function InsertPrompt({
         .then(({ results }) => {
           if (!live) return;
           const wanted = results.filter(
-            (hit) => hit.id !== currentId && (need.block === 'docLink' ? true : hit.type !== 'doc'),
+            (hit) => hit.id !== currentId && (need.block === 'docLink' ? true : !viewOf(hit.type).live || viewOf(hit.type).embeddable === true),
           );
           setHits(wanted);
           setActive(0);
@@ -359,10 +360,10 @@ export function InsertPrompt({
               onClick={() => pickDoc(hit)}
             >
               <span className="oa-menu-icon" aria-hidden="true">
-                {hit.icon ?? (hit.type === 'doc' ? '▤' : '⧉')}
+                {hit.icon ?? viewOf(hit.type).icon}
               </span>
               <span className="oa-menu-name">{hit.title}</span>
-              <span className="oa-menu-key">{hit.type === 'doc' ? 'Doc' : hit.type.toUpperCase()}</span>
+              <span className="oa-menu-key">{viewOf(hit.type).label}</span>
             </button>
           ))}
         </div>

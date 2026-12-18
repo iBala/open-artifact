@@ -82,6 +82,14 @@ email domains. `open` lets anyone in. Every setting is explained in
 `deploy/env.example`, and the server refuses to boot with a clear message if
 something is missing or contradictory.
 
+### Inside another product
+
+Set `OA_BASE_PATH` (for example `/artifacts`) to serve every route under a path
+of a host app's own domain, with no rebuild. Dashboards and docs can then be
+framed at `/artifacts/embed/:id` and driven over `postMessage`.
+[docs/embedding.md](docs/embedding.md) covers the proxy setup, sign-in,
+registering a host and the message protocol.
+
 ## Connect your agent
 
 Three ways in, depending on the assistant.

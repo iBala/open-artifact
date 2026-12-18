@@ -6,6 +6,7 @@
  * can read, against a dependency that would need keeping current for years.
  */
 
+import { stripBase, withBase } from './base-path';
 import { useState, useEffect, useCallback, createContext, useContext } from 'react';
 
 interface Route {
@@ -19,9 +20,13 @@ interface RouterValue extends Route {
 
 const RouterContext = createContext<RouterValue | null>(null);
 
+/*
+ * Screens are named by app paths (/a/slug). Under OA_BASE_PATH the address bar
+ * carries the base in front; it is taken off reading and put back writing.
+ */
 function currentRoute(): Route {
   return {
-    path: window.location.pathname,
+    path: stripBase(window.location.pathname),
     search: new URLSearchParams(window.location.search),
   };
 }
@@ -36,8 +41,8 @@ export function Router({ children }: { children: React.ReactNode }) {
   }, []);
 
   const navigate = useCallback((to: string, options: { replace?: boolean } = {}) => {
-    if (options.replace) window.history.replaceState(null, '', to);
-    else window.history.pushState(null, '', to);
+    if (options.replace) window.history.replaceState(null, '', withBase(to));
+    else window.history.pushState(null, '', withBase(to));
     setRoute(currentRoute());
     // A new screen starts at the top. Browsers restore scroll on back, which is
     // right, but a forward navigation landing halfway down a page is not.
@@ -73,7 +78,7 @@ export function Link({
 
   return (
     <a
-      href={to}
+      href={withBase(to)}
       className={className}
       onClick={(event) => {
         if (event.defaultPrevented) return;

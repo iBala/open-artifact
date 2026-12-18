@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "test": "playwright test",
+    "test:base-path": "E2E_BASE_PATH=/artifacts playwright test",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "install-browsers": "playwright install --with-deps chromium"
   },

@@ -7,9 +7,12 @@
  * suggestions on the doc linked to the thread.
  */
 
-import { applyOps, docToMarkdown, type DocOp } from '@open-artifact/doc';
+import { findDriver } from '../types/registry.js';
+import { docToMarkdown, type DocOp } from '@open-artifact/doc';
 import type { CommentService, ThreadView } from '../comments/service.js';
 import type { Realtime } from '../realtime/server.js';
+import type { Caller } from '../auth/caller.js';
+import type { OpsKernel } from '../types/kernel.js';
 import type { Logger } from '../logging.js';
 import { ApiError } from '../errors.js';
 import type { AiService } from './service.js';
@@ -39,10 +42,23 @@ export class CommentResponder {
       comments: CommentService;
       realtime: Realtime;
       logger: Logger;
-      /** The artifact's type. The AI answers on docs only. */
+      /** The artifact's type. The AI answers where the driver allows (docs, dashboards). */
       artifactType?: (artifactId: string) => string;
       /** True when the doc's page is locked; the AI then answers without suggesting. */
       isLocked?: (artifactId: string) => boolean;
+      /**
+       * Answers a thread on a dashboard (dashboards/composer.ts): places any
+       * change it asked for and returns the reply to post.
+       */
+      answerOnDashboard?: (thread: ThreadView, askedBy: string, options: { locked: boolean }) => Promise<string>;
+      /**
+       * The ops kernel the AI's suggestions go through, as the person who
+       * asked (their access is checked) but credited to the AI. Without it,
+       * or without the asker, the AI answers and suggests nothing.
+       */
+      kernel?: () => Pick<OpsKernel, 'applyBatch'>;
+      /** The caller a change asked for by this person is checked as. */
+      callerFor?: (userId: string) => Caller | null;
     },
   ) {}
 
@@ -53,9 +69,10 @@ export class CommentResponder {
   ask(threadId: string, askedBy: string): boolean {
     if (this.inFlight.has(threadId)) return false;
     const artifactId = this.deps.comments.artifactIdFor(threadId);
-    // The AI reads the live doc. Any other kind of artifact has none, and
-    // reading one as a doc would store a stray doc state for it.
-    if (this.deps.artifactType && this.deps.artifactType(artifactId) !== 'doc') return false;
+    // The AI reads the live doc, or a dashboard's structure. Any other kind of
+    // artifact has neither, and reading one as a doc would store a stray doc state for it.
+    const type = this.deps.artifactType?.(artifactId);
+    if (type !== undefined && !findDriver(type)?.aiComments) return false;
     this.inFlight.add(threadId);
     this.deps.comments.setAiState(threadId, 'asked');
     const job = this.answer(threadId, askedBy).finally(() => {
@@ -81,6 +98,12 @@ export class CommentResponder {
     }
 
     try {
+      if (this.deps.answerOnDashboard && this.deps.artifactType?.(thread.artifactId) === 'dashboard') {
+        const reply = await this.deps.answerOnDashboard(thread, askedBy, { locked: this.deps.isLocked?.(thread.artifactId) ?? false });
+        comments.postAs(threadId, { kind: 'ai' }, reply.slice(0, 9000));
+        comments.setAiState(threadId, 'answered');
+        return;
+      }
       const doc = realtime.readDoc(thread.artifactId);
       const prompt = commentPrompt({
         docMarkdown: docToMarkdown(doc, { withIds: true }),
@@ -113,7 +136,7 @@ export class CommentResponder {
       if (answer.ops.length > 0 && this.deps.isLocked?.(thread.artifactId)) {
         reply += `\n\nThe page is locked, so I did not suggest the change in the doc.`;
       } else if (answer.ops.length > 0) {
-        const placed = await this.suggest(thread.artifactId, threadId, answer.ops as DocOp[]);
+        const placed = await this.suggest(thread.artifactId, threadId, askedBy, answer.ops as DocOp[]);
         if (placed) reply += `\n\nI suggested the change in the doc. Accept or reject it there.`;
         else reply += `\n\nI could not place the change in the doc, so nothing was suggested.`;
       }
@@ -133,17 +156,19 @@ export class CommentResponder {
     }
   }
 
-  private async suggest(artifactId: string, threadId: string, ops: DocOp[]): Promise<boolean> {
+  private async suggest(artifactId: string, threadId: string, askedBy: string, ops: DocOp[]): Promise<boolean> {
+    const kernel = this.deps.kernel?.();
+    const caller = this.deps.callerFor?.(askedBy) ?? null;
+    if (!kernel || !caller) return false;
     try {
-      const outcome = await this.deps.realtime.transact(artifactId, (document) =>
-        applyOps(document, ops, { mode: 'suggest', author: AI_AUTHOR, threadId }),
-      );
-      if (!outcome.ok) {
-        this.deps.logger.info('ai.ops_refused', { artifactId, errors: outcome.errors });
-      }
-      return outcome.ok;
+      await kernel.applyBatch(artifactId, caller, ops, { mode: 'suggest', thread_id: threadId, author: AI_AUTHOR });
+      return true;
     } catch (error) {
-      this.deps.logger.error('ai.ops_failed', { artifactId, error: String(error) });
+      if (error instanceof ApiError) {
+        this.deps.logger.info('ai.ops_refused', { artifactId, code: error.code, errors: error.details?.errors });
+      } else {
+        this.deps.logger.error('ai.ops_failed', { artifactId, error: String(error) });
+      }
       return false;
     }
   }

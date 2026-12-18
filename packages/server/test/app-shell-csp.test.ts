@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { inlineScriptHashes } from '../src/http/routes/web-app.js';
-import { createTestServer, type TestServer } from './helpers/server.js';
+import { createTestServer, signIn, type TestServer } from './helpers/server.js';
 
 /**
  * The policy on the app's own document.
@@ -136,3 +136,49 @@ describe.runIf(built)('the policy a browser is given', () => {
     expect(header).not.toContain("frame-src 'self'");
   });
 });
+
+// ---------------------------------------------------------------------------
+// Clickjacking: no other site frames a page of this instance
+// ---------------------------------------------------------------------------
+
+describe('frame-ancestors on every HTML response', () => {
+  let server: TestServer;
+  beforeEach(() => {
+    server = createTestServer({ SIGNUP_MODE: 'open' }, { serveWebApp: built });
+  });
+  afterEach(() => server.close());
+
+  const framing = async (path: string) => {
+    const response = await server.request(path);
+    return { policy: response.headers.get('content-security-policy') ?? '', xfo: response.headers.get('x-frame-options'), type: response.headers.get('content-type') ?? '' };
+  };
+
+  it.runIf(built)('is on the app shell, on every screen', async () => {
+    for (const path of ['/', '/a/some-slug', '/settings']) expect((await framing(path)).policy).toContain("frame-ancestors 'self'");
+  });
+
+  it('is on the pages the server writes itself: consent, legal, leaving', async () => {
+    for (const path of ['/privacy', '/terms', '/leaving?to=https%3A%2F%2Fexample.com', '/oauth/authorize?client_id=nobody']) {
+      const { policy, xfo, type } = await framing(path);
+      expect(type, path).toContain('text/html');
+      expect(policy, path).toContain("frame-ancestors 'self'");
+      expect(xfo, path).toBe('SAMEORIGIN');
+    }
+  });
+
+  it("keeps an artifact's content policy, same-origin frames only", async () => {
+    const owner = await signIn(server, 'owner@example.com');
+    const page = await owner.publish({ type: 'html', content: '<p>Hi</p>' });
+    const response = await owner.as(`/a/${page.slug}/content`);
+    const policy = response.headers.get('content-security-policy') ?? '';
+    expect(policy).toContain('sandbox');
+    expect(policy).toContain("frame-ancestors 'self'");
+    expect(response.headers.get('x-frame-options')).toBe('SAMEORIGIN');
+  });
+
+  it('leaves JSON alone', async () => {
+    const response = await server.request('/api/docs');
+    expect(response.headers.get('content-security-policy')).toBeNull();
+  });
+});
+

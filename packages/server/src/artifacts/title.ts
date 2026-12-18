@@ -8,6 +8,7 @@
  */
 
 import { contentFormatOf, type ArtifactType } from '@open-artifact/shared';
+import { findDriver } from '../types/registry.js';
 
 export const MAX_TITLE_LENGTH = 200;
 export const FALLBACK_TITLE = 'Untitled artifact';
@@ -16,11 +17,11 @@ export function deriveTitle(type: ArtifactType, content: string): string {
   const raw =
     contentFormatOf(type) === 'html' ? titleFromHtml(content) : titleFromMarkdown(content);
   const title = normaliseTitle(raw);
-  // A doc is written in the app, where "Untitled" is what an empty page says.
-  return type === 'doc' && title === FALLBACK_TITLE ? DOC_FALLBACK_TITLE : title;
+  // A type written in the app (a doc) says what an empty page says there.
+  return title === FALLBACK_TITLE ? (findDriver(type)?.fallbackTitle ?? title) : title;
 }
 
-export const DOC_FALLBACK_TITLE = 'Untitled';
+export { DOC_FALLBACK_TITLE } from '../types/doc-driver.js';
 
 function titleFromHtml(content: string): string | null {
   const titleTag = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(content);

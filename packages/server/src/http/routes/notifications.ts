@@ -5,7 +5,8 @@
 import type { Hono } from 'hono';
 import type { AppContext, AppEnv } from '../app.js';
 import { ApiError } from '../../errors.js';
-import { requireUser, currentUser } from '../session.js';
+import { actorOf } from '../../events/bus.js';
+import { requireUser, currentUser, currentCaller, callerOf } from '../session.js';
 import { requireAccess, accessReason } from '../../artifacts/access.js';
 
 export function registerNotificationRoutes(app: Hono<AppEnv>, context: AppContext): void {
@@ -14,9 +15,10 @@ export function registerNotificationRoutes(app: Hono<AppEnv>, context: AppContex
   /** Everything waiting for me, newest first. */
   app.get('/api/notifications', requireUser, (c) => {
     const user = currentUser(c);
+    const workspaceId = callerOf(c).workspace?.id;
     return c.json({
-      notifications: notifications.list(user.id),
-      unread: notifications.unreadCount(user.id),
+      notifications: notifications.list(user.id, 50, workspaceId),
+      unread: notifications.unreadCount(user.id, workspaceId),
     });
   });
 
@@ -42,7 +44,7 @@ export function registerNotificationRoutes(app: Hono<AppEnv>, context: AppContex
   app.get('/api/artifacts/:id/mention-candidates', requireUser, (c) => {
     const artifact = artifacts.get(c.req.param('id'));
     const facts = sharing.accessFactsFor(artifact);
-    requireAccess(currentUser(c), facts, 'comment');
+    requireAccess(currentCaller(c), facts, 'comment');
 
     return c.json({
       candidates: notifications.mentionCandidates(artifact.id, facts.sharedEmails),
@@ -115,7 +117,18 @@ export function registerNotificationRoutes(app: Hono<AppEnv>, context: AppContex
       // a share row behind an expired deadline is still a closed door.
       sharing.reviveIfExpired(artifact.id);
 
-      const { share, isNew } = sharing.shareWithEmail(artifact.id, decided.email, user.id);
+      // The share and its share.changed event land together; the person is
+      // told in the app and anything held for them goes out (subscribers).
+      const shared = context.events.atomically((record) => {
+        const made = sharing.shareWithEmail(artifact.id, decided.email, user.id);
+        record(
+          'share.changed',
+          { artifactId: artifact.id, change: 'person', person: { email: made.share.email, userId: made.share.userId, isNew: made.isNew } },
+          actorOf(callerOf(c)),
+        );
+        return made;
+      });
+      const { share, isNew } = shared.result;
 
       if (isNew && share.notifiedAt === null) {
         const { sharedArtifactEmail } = await import('../../mail/templates.js');
@@ -135,6 +148,7 @@ export function registerNotificationRoutes(app: Hono<AppEnv>, context: AppContex
         });
         sharing.markNotified(share.id);
       }
+      shared.dispatch();
     }
 
     void comments;

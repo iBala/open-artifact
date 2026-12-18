@@ -6,7 +6,8 @@
  * a backlink or a search hit never reveals a doc the reader cannot open.
  */
 
-import { desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
+import { driverFor, findDriver } from '../types/registry.js';
+import { and, desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import { linkedIdsOf, markdownToDoc } from '@open-artifact/doc';
 import type { Db } from '../db/index.js';
 import { artifacts, docLinks, users, type ArtifactRow, type UserRow } from '../db/schema.js';
@@ -14,6 +15,7 @@ import type { ArtifactService } from '../artifacts/service.js';
 import type { SharingService } from '../artifacts/sharing.js';
 import { canAccess } from '../artifacts/access.js';
 import { ApiError } from '../errors.js';
+import type { EventActor } from '../events/bus.js';
 import { nowIso } from '../time.js';
 
 export interface PageSettings {
@@ -179,9 +181,9 @@ export class PageService {
   }
 
   /** Makes a sub-page under a doc. Its owner is whoever made it; sharing comes from the parent. */
-  createSubPage(parentId: string, author: UserRow, title: string | null): ArtifactRow {
+  createSubPage(parentId: string, author: UserRow, title: string | null, actor?: EventActor): ArtifactRow {
     const parent = this.row(parentId);
-    if (parent.type !== 'doc') throw new ApiError('unsupported_type', 'Only a doc can have sub-pages.');
+    if (!driverFor(parent.type).pages) throw new ApiError('unsupported_type', 'Only a doc can have sub-pages.');
     // Sharing is inherited from at most MAX_PAGE_DEPTH docs above, so a page
     // any deeper would quietly lose the access its parents give it.
     if (this.ancestorCount(parent.id) + 1 > MAX_PAGE_DEPTH) {
@@ -191,7 +193,14 @@ export class PageService {
       );
     }
     const heading = (title ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
-    const created = this.artifacts.create({ ownerId: author.id, type: 'doc', content: heading ? `# ${heading}\n` : '' });
+    // A sub-page lives in its parent's workspace, whoever writes it.
+    const created = this.artifacts.create({
+      ownerId: author.id,
+      type: 'doc',
+      content: heading ? `# ${heading}\n` : '',
+      workspaceId: parent.workspaceId,
+      ...(actor ? { actor } : {}),
+    });
     this.db.update(artifacts).set({ parentId: parent.id, updatedAt: nowIso() }).where(eq(artifacts.id, created.id)).run();
     return this.row(created.id);
   }
@@ -200,7 +209,7 @@ export class PageService {
    * Sub-pages the person can open, grouped by parent, for nesting in the
    * sidebar. Only parents the person can open are listed.
    */
-  tree(viewer: UserRow): Record<string, PageRef[]> {
+  tree(viewer: UserRow, workspaceId?: string | null): Record<string, PageRef[]> {
     const children = this.db
       .select()
       .from(artifacts)
@@ -212,6 +221,7 @@ export class PageService {
     const parentVisible = new Map<string, boolean>();
     for (const child of children) {
       const parentId = child.parentId!;
+      if (workspaceId && child.workspaceId !== workspaceId) continue;
       if (!parentVisible.has(parentId)) {
         const parent = this.db.select().from(artifacts).where(eq(artifacts.id, parentId)).get();
         parentVisible.set(parentId, parent ? this.canView(parent, viewer) : false);
@@ -223,14 +233,16 @@ export class PageService {
   }
 
   /** Titles and text of what the person can open. */
-  search(viewer: UserRow, query: string): SearchHit[] {
+  search(viewer: UserRow, query: string, workspaceId?: string | null): SearchHit[] {
     const q = query.replace(/\s+/g, ' ').trim().slice(0, 100);
+    // Search covers one workspace: the one the caller is working in.
+    const inWorkspace = workspaceId ? eq(artifacts.workspaceId, workspaceId) : undefined;
     if (q.length < 1) {
       // Nothing typed yet: what the person can open, most recently changed first.
       return this.db
         .select()
         .from(artifacts)
-        .where(eq(artifacts.ownerId, viewer.id))
+        .where(inWorkspace ? and(eq(artifacts.ownerId, viewer.id), inWorkspace) : eq(artifacts.ownerId, viewer.id))
         .orderBy(desc(artifacts.updatedAt))
         .limit(SEARCH_RESULTS)
         .all()
@@ -250,7 +262,7 @@ export class PageService {
       const batch = this.db
         .select()
         .from(artifacts)
-        .where(matches)
+        .where(inWorkspace ? and(matches, inWorkspace) : matches)
         .orderBy(desc(artifacts.updatedAt), desc(artifacts.id))
         .limit(SEARCH_BATCH)
         .offset(offset)
@@ -315,7 +327,7 @@ function toRef(row: ArtifactRow): PageRef {
 
 function snippetOf(row: ArtifactRow, lower: string): string {
   // Markdown and directive syntax read as noise in a result list.
-  const text = row.type === 'html' ? row.content.replace(/<[^>]*>/g, ' ') : row.content;
+  const text = findDriver(row.type)?.contentFormat === 'html' ? row.content.replace(/<[^>]*>/g, ' ') : row.content;
   const plain = text
     .replace(/<!--[\s\S]*?-->/g, ' ')
     .replace(/^:{2,}\w*(\{[^\n]*\})?$/gm, ' ')

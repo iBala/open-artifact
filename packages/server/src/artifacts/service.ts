@@ -21,6 +21,8 @@ import { newId, newSlug } from '../ids.js';
 import { nowIso } from '../time.js';
 import { ApiError, notFound } from '../errors.js';
 import { deriveTitle } from './title.js';
+import { driverFor } from '../types/registry.js';
+import { SYSTEM_ACTOR, type EventActor, type EventBus } from '../events/bus.js';
 
 export interface CreateArtifactInput {
   ownerId: string;
@@ -33,6 +35,13 @@ export interface CreateArtifactInput {
    * find and edit its own work. Null, or left out, for the CLI and the web.
    */
   connectionId?: string | null;
+  /**
+   * The workspace it belongs to. Left out: the owner's default workspace (see
+   * workspaceFor), so callers that predate workspaces keep working.
+   */
+  workspaceId?: string | null;
+  /** Who made it, for its event (actorOf(caller)). Left out: the owner. */
+  actor?: EventActor;
 }
 
 export interface UpdateArtifactInput {
@@ -41,6 +50,8 @@ export interface UpdateArtifactInput {
   title?: string | undefined;
   /** The version the caller last saw. Anything else means someone got there first. */
   baseVersion: number;
+  /** Who made the change, for its event (actorOf(caller)). Left out: the owner. */
+  actor?: EventActor;
 }
 
 export interface ArtifactSummary {
@@ -83,12 +94,18 @@ export class ArtifactService {
    */
   onDocReplaced: ((artifactId: string, content: string) => void) | null = null;
 
+
   /**
-   * Called whenever a doc's text is written, however it got there (created,
-   * replaced, or snapshotted from the live document). Keeps derived data such
-   * as backlinks in step.
+   * Where changes are announced (artifact.created, .updated, .deleted). Durable
+   * subscribers (the webhook outbox) write inside the change's own transaction.
    */
-  onDocWritten: ((artifactId: string, content: string) => void) | null = null;
+  events: EventBus | null = null;
+
+  /**
+   * The workspace a new artifact lands in when the caller names none: the
+   * owner's default. Set by the app; without it, the instance default.
+   */
+  workspaceFor: ((ownerId: string) => string | null) | null = null;
 
   private readonly db: Db;
   private readonly markdownPublishesAsDoc: boolean;
@@ -178,7 +195,7 @@ export class ArtifactService {
     const asked = this.requireType(input.type);
     const type = asked === 'markdown' && this.markdownPublishesAsDoc ? 'doc' : asked;
     // A new doc may start blank; text types need something to show.
-    const content = this.requireContent(input.content, { allowEmpty: type === 'doc' });
+    const content = this.requireContent(input.content, { allowEmpty: driverFor(type).allowsEmptyContent });
     const explicitTitle = normaliseGivenTitle(input.title);
     this.requireRoom(input.ownerId, Buffer.byteLength(content, 'utf8'));
 
@@ -199,9 +216,10 @@ export class ArtifactService {
       expiresAt: null,
       createdAt: timestamp,
       updatedAt: timestamp,
+      workspaceId: input.workspaceId ?? this.workspaceFor?.(input.ownerId) ?? 'wsp_default',
     };
 
-    this.db.transaction((tx) => {
+    const event = this.db.transaction((tx) => {
       tx.insert(artifacts).values(row).run();
       tx.insert(artifactVersions)
         .values({
@@ -214,27 +232,28 @@ export class ArtifactService {
           createdAt: timestamp,
         })
         .run();
+      return this.events?.record(tx, 'artifact.created', { artifactId: row.id, type: row.type, ownerId: row.ownerId }, input.actor ?? ownerActor(row.ownerId));
     });
 
-    if (row.type === 'doc') this.onDocWritten?.(row.id, row.content);
+    if (event) this.events?.dispatch(event);
     return toDetail(row as ArtifactRow);
   }
 
   update(id: string, input: UpdateArtifactInput): ArtifactDetail {
     const existing = this.requireRow(id);
     const type = input.type === undefined ? existing.type : this.requireType(input.type);
-    if ((existing.type === 'doc') !== (type === 'doc')) {
+    if (driverFor(existing.type).live !== driverFor(type).live) {
       // A doc's source of truth is its live document, not this text. Turning one
       // into the other would orphan comments and the live state, so it is a
       // separate, explicit conversion rather than a side effect of an update.
       throw new ApiError(
         'unsupported_type',
-        existing.type === 'doc'
+        driverFor(existing.type).live
           ? 'This is a doc. Send Markdown without changing the type, or create a new artifact for HTML.'
           : 'An existing artifact cannot become a doc by updating it. Create a new doc instead.',
       );
     }
-    const content = this.requireContent(input.content, { allowEmpty: type === 'doc' });
+    const content = this.requireContent(input.content, { allowEmpty: driverFor(type).allowsEmptyContent });
     const explicitTitle = normaliseGivenTitle(input.title);
 
     if (!Number.isInteger(input.baseVersion)) {
@@ -262,7 +281,7 @@ export class ArtifactService {
     const version = existing.currentVersion + 1;
     const timestamp = nowIso();
 
-    this.db.transaction((tx) => {
+    const event = this.db.transaction((tx) => {
       tx.update(artifacts)
         .set({
           type,
@@ -288,12 +307,13 @@ export class ArtifactService {
           createdAt: timestamp,
         })
         .run();
+      return this.events?.record(tx, 'artifact.updated', { artifactId: id, type, version, versioned: true }, input.actor ?? ownerActor(existing.ownerId));
     });
 
-    if (type === 'doc') {
+    if (driverFor(type).live) {
       this.onDocReplaced?.(id, content);
-      this.onDocWritten?.(id, content);
     }
+    if (event) this.events?.dispatch(event);
     return this.get(id);
   }
 
@@ -319,13 +339,15 @@ export class ArtifactService {
       reason?: string;
       /** The person a version is credited to, if any. */
       createdByUserId?: string | null;
+      /** Who made the change, for its event. Left out: the person credited, or the server. */
+      actor?: EventActor;
     },
   ): ArtifactDetail {
     const existing = this.requireRow(id);
-    if (existing.type !== 'doc') {
+    if (!driverFor(existing.type).live) {
       throw new ApiError('unsupported_type', 'Only a doc has a live snapshot.');
     }
-    const title = existing.titleIsExplicit === 1 ? existing.title : deriveTitle('doc', content);
+    const title = existing.titleIsExplicit === 1 ? existing.title : deriveTitle(existing.type as ArtifactType, content);
     const unchanged = content === existing.content && title === existing.title;
 
     // A version is due when the text differs from the last one recorded, not
@@ -338,12 +360,11 @@ export class ArtifactService {
     const versionDue =
       options.version && (lastRecorded?.content !== content || lastRecorded?.title !== title);
     if (unchanged && !versionDue) return toDetail(existing);
-    if (!unchanged) this.onDocWritten?.(id, content);
 
     const timestamp = nowIso();
     const version = versionDue ? existing.currentVersion + 1 : existing.currentVersion;
 
-    this.db.transaction((tx) => {
+    const event = this.db.transaction((tx) => {
       tx.update(artifacts)
         .set({ content, title, currentVersion: version, updatedAt: unchanged ? existing.updatedAt : timestamp })
         .where(eq(artifacts.id, id))
@@ -354,7 +375,7 @@ export class ArtifactService {
             id: newId('ver'),
             artifactId: id,
             version,
-            type: 'doc',
+            type: existing.type,
             title,
             content,
             createdAt: timestamp,
@@ -363,7 +384,14 @@ export class ArtifactService {
           })
           .run();
       }
+      return this.events?.record(
+        tx,
+        'artifact.updated',
+        { artifactId: id, type: existing.type, version, versioned: version !== existing.currentVersion },
+        options.actor ?? (options.createdByUserId ? { userId: options.createdByUserId, via: 'session' } : SYSTEM_ACTOR),
+      );
     });
+    if (event) this.events?.dispatch(event);
     return this.get(id);
   }
 
@@ -379,15 +407,20 @@ export class ArtifactService {
     return toDetail(row);
   }
 
-  /** Everything this person published, newest change first. */
-  listOwnedBy(ownerId: string): ArtifactSummary[] {
+  /** Everything this person published, newest change first; in one workspace when given. */
+  listOwnedBy(ownerId: string, workspaceId?: string | null): ArtifactSummary[] {
     return this.db
       .select()
       .from(artifacts)
-      .where(eq(artifacts.ownerId, ownerId))
+      .where(workspaceId ? and(eq(artifacts.ownerId, ownerId), eq(artifacts.workspaceId, workspaceId)) : eq(artifacts.ownerId, ownerId))
       .orderBy(desc(artifacts.updatedAt))
       .all()
       .map(toSummary);
+  }
+
+  /** The workspace an artifact belongs to, or null when there is no such artifact. */
+  workspaceOf(id: string): string | null {
+    return this.db.select({ id: artifacts.workspaceId }).from(artifacts).where(eq(artifacts.id, id)).get()?.id ?? null;
   }
 
   /** Everything one MCP connection published, newest change first. */
@@ -480,10 +513,23 @@ export class ArtifactService {
     return new Set(rows.map((row) => row.artifactId));
   }
 
-  delete(id: string): void {
+  /** actor: who deleted it, for its event (actorOf(caller)). Left out: the owner. */
+  delete(id: string, actor?: EventActor): void {
     const existing = this.requireRow(id);
     // Version rows and any stars go with it: the foreign keys cascade.
-    this.db.delete(artifacts).where(eq(artifacts.id, existing.id)).run();
+    const event = this.db.transaction((tx) => {
+      // Recorded first, in the same transaction, so the event still knows the
+      // artifact's workspace and a webhook payload can still say what it was.
+      const recorded = this.events?.record(
+        tx,
+        'artifact.deleted',
+        { artifactId: existing.id, type: existing.type, ownerId: existing.ownerId },
+        actor ?? ownerActor(existing.ownerId),
+      );
+      tx.delete(artifacts).where(eq(artifacts.id, existing.id)).run();
+      return recorded;
+    });
+    if (event) this.events?.dispatch(event);
   }
 
   /** How many versions an artifact has. Internal; used by tests and by anchor re-matching. */
@@ -559,4 +605,9 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} bytes`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** The actor when a caller named none: the owner, in the browser. */
+function ownerActor(ownerId: string): EventActor {
+  return { userId: ownerId, via: 'session' };
 }

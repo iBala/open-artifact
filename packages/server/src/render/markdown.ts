@@ -193,7 +193,9 @@ function leavingHrefFor(href: string, baseUrl: string, baseOrigin: string): stri
   // Encode the whole absolute destination into the query. encodeURIComponent also
   // encodes the ":" and "/", which keeps the href relative so it still passes the
   // sanitiser's protocol check.
-  return `/leaving?to=${encodeURIComponent(resolved.href)}`;
+  // Under OA_BASE_PATH the interstitial is too: baseUrl ends in the base path.
+  const basePath = new URL(baseUrl).pathname.replace(/\/+$/, '');
+  return `${basePath}/leaving?to=${encodeURIComponent(resolved.href)}`;
 }
 
 /**

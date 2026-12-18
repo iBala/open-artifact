@@ -138,6 +138,15 @@ function describeAnchor(thread: ThreadView): string {
     return `"${excerpt(thread.anchor.snippet, SNIPPET_CAP)}" (in ${where})`;
   }
 
+  if (thread.anchor.kind === 'widget') {
+    // The id is the one read_dashboard lists, so an agent can edit that widget.
+    return `widget ${safeId(thread.anchor.widgetId)}${thread.anchor.snippet ? ` "${excerpt(thread.anchor.snippet, SNIPPET_CAP)}"` : ''}`;
+  }
+
+  if (thread.anchor.kind === 'datum') {
+    return `the data point ${JSON.stringify(excerpt(thread.anchor.key, SNIPPET_CAP))} of widget ${safeId(thread.anchor.widgetId)}${thread.anchor.snippet ? ` "${excerpt(thread.anchor.snippet, SNIPPET_CAP)}"` : ''}`;
+  }
+
   if (thread.anchor.kind === 'block') {
     // The id is the one read_doc prints as <!-- b:id -->, so an agent can edit that block.
     return `"${excerpt(thread.anchor.snippet, SNIPPET_CAP)}" (in block ${safeId(thread.anchor.blockId)})`;

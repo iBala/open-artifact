@@ -3,6 +3,7 @@
  * Markdown or HTML, and save the doc as one of your templates.
  */
 
+import { appUrl, withBase } from '../base-path';
 import { useEffect, useRef, useState } from 'react';
 import { Popover, MenuItem } from '../components/folders/Menu.js';
 import { Glyph } from '../components/folders/icons.js';
@@ -59,7 +60,7 @@ export function DocMoreMenu({ artifact, canSaveTemplate }: { artifact: DocRef; c
       return;
     }
     const link = document.createElement('a');
-    link.href = exportApi.url(artifact.id, format, { pageSize, pageNumbers });
+    link.href = withBase(exportApi.url(artifact.id, format, { pageSize, pageNumbers }));
     link.download = '';
     document.body.append(link);
     link.click();
@@ -70,7 +71,7 @@ export function DocMoreMenu({ artifact, canSaveTemplate }: { artifact: DocRef; c
   const copy = async (what: 'link' | 'markdown') => {
     close();
     try {
-      const text = what === 'link' ? `${window.location.origin}/a/${artifact.slug}` : await exportApi.markdown(artifact.id);
+      const text = what === 'link' ? appUrl(`/a/${artifact.slug}`) : await exportApi.markdown(artifact.id);
       await navigator.clipboard.writeText(text);
       setNote(what === 'link' ? 'Link copied' : 'Markdown copied');
     } catch {

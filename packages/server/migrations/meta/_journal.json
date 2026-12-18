@@ -113,6 +113,62 @@
       "when": 1797503523413,
       "tag": "0015_sign_in_code_purpose",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1797503524413,
+      "tag": "0016_blobs",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1797503525413,
+      "tag": "0017_comment_anchors",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1797503526413,
+      "tag": "0018_webhook_outbox",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1797503527413,
+      "tag": "0019_dashboards",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1797503528413,
+      "tag": "0020_workspaces",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1797503529413,
+      "tag": "0021_host_apps",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "6",
+      "when": 1797503530413,
+      "tag": "0022_workspace_webhooks",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1797503531413,
+      "tag": "0023_host_data_catalogue",
+      "breakpoints": true
     }
   ]
 }

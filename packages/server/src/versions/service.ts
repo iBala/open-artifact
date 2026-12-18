@@ -13,6 +13,7 @@ import type { Db } from '../db/index.js';
 import { artifactVersions, users } from '../db/schema.js';
 import type { ArtifactService } from '../artifacts/service.js';
 import type { Realtime } from '../realtime/server.js';
+import type { BlobService } from '../blobs/service.js';
 import { ApiError, notFound } from '../errors.js';
 
 export interface VersionSummary {
@@ -38,6 +39,8 @@ export class VersionService {
     private readonly db: Db,
     private readonly artifacts: ArtifactService,
     private readonly realtime: Realtime,
+    /** Labelled versions pin the blobs they use, so retention never expires them. */
+    private readonly blobs?: Pick<BlobService, 'pinVersion'>,
   ) {}
 
   list(artifactId: string): VersionSummary[] {
@@ -107,6 +110,7 @@ export class VersionService {
         .set({ label })
         .where(and(eq(artifactVersions.artifactId, artifactId), eq(artifactVersions.version, saved.version)))
         .run();
+      this.blobs?.pinVersion(artifactId, saved.version);
     }
     const summary = this.list(artifactId).find((entry) => entry.version === saved.version);
     if (!summary) throw new ApiError('internal_error', 'The version was not recorded.');

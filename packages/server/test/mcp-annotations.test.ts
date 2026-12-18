@@ -22,7 +22,7 @@ const byName = new Map(TOOLS.map((tool) => [tool.name, tool]));
 
 describe('every tool is annotated', () => {
   it('carries all five flags and a title', () => {
-    expect(TOOLS).toHaveLength(16);
+    expect(TOOLS).toHaveLength(31);
     for (const tool of TOOLS) {
       expect(tool.title, `${tool.name} has no title`).toBeTruthy();
       expect(tool.annotations.title).toBe(tool.title);
@@ -86,10 +86,23 @@ describe('what the flags claim, tool by tool', () => {
     }
   });
 
-  it('calls only update_artifact and edit_doc destructive, because only they change what a reader sees', () => {
+  it('calls destructive only the tools that change what a reader sees', () => {
     // edit_doc suggests by default, but with the owner's leave it can delete blocks outright.
+    // A dashboard's edits, data pushes and pulls, and restores replace what it shows; delete_dashboard
+    // is listed but refused on this connection, which has no delete scope. compose_dashboard
+    // previews by default, but applied it can delete widgets like edit_dashboard.
     const destructive = TOOLS.filter((tool) => tool.annotations.destructiveHint).map((t) => t.name);
-    expect(destructive).toEqual(['update_artifact', 'edit_doc']);
+    expect(destructive).toEqual([
+      'update_artifact',
+      'edit_doc',
+      'edit_dashboard',
+      'put_dataset',
+      'refresh',
+      'pull_dataset',
+      'restore_dashboard_version',
+      'delete_dashboard',
+      'compose_dashboard',
+    ]);
   });
 
   it('calls only share_artifact open-world, because only it emails somebody', () => {
