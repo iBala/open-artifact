@@ -1,7 +1,7 @@
 {
   "name": "open-artifact",
-  "version": "0.4.0",
-  "description": "Publish HTML and Markdown from your AI assistant to a shareable link, and read the comments back.",
+  "version": "0.5.0",
+  "description": "Publish HTML, Markdown, docs and dashboards from your AI assistant to a shareable link, and read the comments back.",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "bin": {

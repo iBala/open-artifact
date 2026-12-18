@@ -1,6 +1,6 @@
 ---
 name: open-artifact
-description: Publish HTML and Markdown as shareable web pages, update them in place, edit shared docs block by block, and manage who can see them. Use when the user asks to publish or share a document as a link, and when the user has set Open Artifact as their default for Markdown and HTML, publish or open those here automatically.
+description: Publish HTML and Markdown as shareable web pages, update them in place, edit shared docs block by block, build live dashboards from data, and manage who can see them. Use when the user asks to publish or share a document as a link, and when the user has set Open Artifact as their default for Markdown and HTML, publish or open those here automatically.
 ---
 
 # Open Artifact
@@ -192,6 +192,58 @@ answers a comment, then reply on that thread.
 
 Exit code `7` means the doc changed since you read it. Read it again and rebuild
 the ops against the new ids.
+
+## Dashboards
+
+A dashboard is a live report: datasets plus widgets (KPIs, charts, tables, text)
+with filters, that people view, comment on and edit together. Use one when the
+user wants numbers others will check or come back to, instead of an HTML page
+with the figures baked in. Build it from data and ops; never write the HTML.
+
+Connected over MCP, call `dashboard_guide` once per session before you create
+or edit one. It lists the widget types, the query format and every op. Then:
+
+- `find_dashboards` first, so you update a dashboard that already exists
+  instead of making a second one.
+- `create_dashboard` with a title, datasets (rows) and `add_widget` ops.
+- `read_dashboard` shows each widget with its computed values and the
+  dashboard's `revision`. Check the numbers there after every change.
+- `edit_dashboard` changes widgets, filters and layout by id. `put_dataset`
+  adds data; `refresh_dashboard_data` swaps in new rows and keeps every widget
+  and comment.
+
+From the command line, request bodies are JSON files shaped like those tools'
+inputs:
+
+```bash
+open-artifact dashboard guide --json
+open-artifact dashboard find --query "open purchase orders" --json
+open-artifact dashboard create --title "Sales" --input spec.json --json
+open-artifact dashboard read art_x7Kp2mQ9nR4tVw8y --json
+open-artifact dashboard edit art_x7Kp2mQ9nR4tVw8y --ops ops.json --if-revision REVISION --json
+open-artifact dashboard refresh art_x7Kp2mQ9nR4tVw8y --input rows.json --json
+```
+
+`spec.json` for a new dashboard with one dataset and one KPI:
+
+```json
+{
+  "datasets": [{ "dataset": "d:sales", "name": "Sales", "rows": [{ "region": "North", "amount": 120 }] }],
+  "ops": [{
+    "op": "add_widget", "id": "w:total", "type": "kpi", "title": "Total sales",
+    "query": { "dataset": "d:sales", "measures": [{ "key": "amount", "agg": "sum" }] },
+    "props": { "value_key": "amount" }
+  }]
+}
+```
+
+`rows.json` for a refresh: `{ "datasets": [{ "dataset": "d:sales", "rows": [...] }] }`.
+
+Edits to someone else's dashboard arrive as suggestions; `--direct` applies
+them where the owner allows it, and on your own dashboards. `--dry-run` checks a
+batch and reports every error without saving. A batch lands whole or not at all,
+and each error names the widget, the field and the fix. Exit code `7` means the
+dashboard changed since you read it: read it again and rebuild the ops.
 
 ## Sharing
 

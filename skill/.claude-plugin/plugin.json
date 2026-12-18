@@ -1,7 +1,7 @@
 {
   "name": "open-artifact",
-  "description": "Publish HTML and Markdown as shareable web pages, edit docs block by block, manage who can see them, and read reader comments back.",
-  "version": "0.1.0",
+  "description": "Publish HTML and Markdown as shareable web pages, edit docs block by block, build live dashboards, manage who can see them, and read reader comments back.",
+  "version": "0.2.0",
   "author": {
     "name": "Bala Panneerselvam",
     "url": "https://github.com/iBala"
@@ -16,6 +16,7 @@
     "html",
     "artifacts",
     "comments",
-    "documents"
+    "documents",
+    "dashboards"
   ]
 }

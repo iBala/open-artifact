@@ -2,7 +2,8 @@
 
 The command line for [Open Artifact](https://github.com/iBala/open-artifact). It
 lets your AI assistant publish a Markdown or HTML file as a web page at a stable
-link, share that link, and read back the comments people leave.
+link, share that link, read back the comments people leave, edit docs block by
+block, and build live dashboards from data.
 
 Open Artifact is self-hosted, so this talks to whichever instance you point it at.
 
