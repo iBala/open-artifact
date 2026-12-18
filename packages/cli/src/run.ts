@@ -18,6 +18,7 @@ import { publish, get, deleteArtifact, list } from './commands/publish.js';
 import { share } from './commands/share.js';
 import { comments } from './commands/comments.js';
 import { doc } from './commands/doc.js';
+import { dashboard } from './commands/dashboard.js';
 
 export interface ParsedArguments {
   command: string;
@@ -109,14 +110,34 @@ export async function run(
             error instanceof Error ? error.message : String(error),
           );
 
+    // A failure is when an old version matters most: a command or flag this
+    // version lacks fails here, so the notice comes with the error too.
+    const update = await checkForUpdate({
+      current: VERSION,
+      fetchImpl: context.fetchImpl,
+      now: context.now,
+    });
+
     if (context.json) {
       // The JSON object goes to stdout even on failure, because that is where an
       // agent is reading. Nothing else is written there.
-      context.print(JSON.stringify(cliError.toJson()));
+      context.print(
+        JSON.stringify(
+          update
+            ? {
+                ...cliError.toJson(),
+                updateAvailable: true,
+                latestVersion: update.latest,
+                upgradeCommand: update.upgradeCommand,
+              }
+            : cliError.toJson(),
+        ),
+      );
     } else {
       context.printError(`\n  ${cliError.message}`);
       if (cliError.hint) context.printError(`  ${cliError.hint}`);
       context.printError('');
+      if (update) context.printError(updateNotice(update));
     }
     return cliError.exitCode;
   }
@@ -201,6 +222,23 @@ async function dispatch(
         instance,
       });
 
+    case 'dashboard':
+      return dashboard(context, {
+        action: parsed.positional[0] ?? '',
+        id: parsed.positional[1],
+        input: stringFlag(parsed.flags, 'input'),
+        ops: stringFlag(parsed.flags, 'ops'),
+        title: stringFlag(parsed.flags, 'title'),
+        query: stringFlag(parsed.flags, 'query'),
+        filters: stringFlag(parsed.flags, 'filters'),
+        maxRows: stringFlag(parsed.flags, 'max-rows'),
+        direct: parsed.flags['direct'] === true || parsed.flags['direct'] === 'true',
+        dryRun: parsed.flags['dry-run'] === true || parsed.flags['dry-run'] === 'true',
+        ifRevision: stringFlag(parsed.flags, 'if-revision'),
+        thread: stringFlag(parsed.flags, 'thread'),
+        instance,
+      });
+
     case 'help':
     case '--help':
     case '-h':
@@ -220,7 +258,7 @@ async function dispatch(
   }
 }
 
-const VERSION = '0.4.0';
+const VERSION = '0.5.0';
 
 const HELP = `
   open-artifact — publish and share HTML and Markdown artifacts
@@ -268,6 +306,20 @@ const HELP = `
                                             apply a JSON list of ops; they arrive
                                             as suggestions unless --direct and the
                                             owner allows it
+
+  Dashboards
+    dashboard guide                         widget catalogue and op reference
+    dashboard find [--query TEXT]           dashboards you can open that match
+    dashboard create --title T [--input FILE]
+                                            a new dashboard; FILE may add
+                                            datasets and ops
+    dashboard read ID [--filters JSON] [--max-rows N]
+                                            widgets with their computed values
+    dashboard edit ID --ops FILE [--if-revision R] [--thread THREAD_ID]
+                     [--direct] [--dry-run] apply a JSON list of ops; they arrive
+                                            as suggestions unless --direct
+    dashboard data ID --input FILE          add a dataset or a new version of one
+    dashboard refresh ID --input FILE       new rows for existing datasets
 
   Everywhere
     --json            print one JSON object and nothing else
