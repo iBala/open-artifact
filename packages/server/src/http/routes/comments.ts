@@ -10,11 +10,12 @@
  * can see the conversation without being able to join it.
  */
 
+import { actorOf, type Committed } from '../../events/bus.js';
 import { contentFormatOf } from '@open-artifact/shared';
-import type { Hono } from 'hono';
+import type { Context, Hono } from 'hono';
 import type { AppContext, AppEnv } from '../app.js';
 import { ApiError } from '../../errors.js';
-import { requireUser, currentUser } from '../session.js';
+import { requireUser, currentUser, callerOf } from '../session.js';
 
 import { requireAccess } from '../../artifacts/access.js';
 import type { ThreadStatus, CommentPosition } from '../../comments/service.js';
@@ -23,20 +24,51 @@ import { mentionEmail } from '../../mail/templates.js';
 import { blockTextMap } from '../../comments/doc-blocks.js';
 import { mentionsAi, mentionsAgent } from '../../ai/comment-responder.js';
 import { instanceNameFrom } from './auth.js';
+import { dashboardsOf } from '../../dashboards/index.js';
+import { findDriver } from '../../types/registry.js';
 
 export function registerCommentRoutes(app: Hono<AppEnv>, context: AppContext): void {
   const { artifacts, sharing, comments, notifications, config, mailer, rateLimiter } = context;
 
   /**
-   * @AI in a comment asks the server's AI to answer in the thread; @agent
-   * queues the thread for the writer's own connected agent. Neither changes
-   * what was posted; both only move the thread along.
+   * Writes a comment and records comment.created in the same transaction, so
+   * the webhook outbox row lands with the comment or not at all. The event's
+   * subscribers run later, from announce, once the mentions are worked out.
    */
-  function routeToAi(threadId: string, body: string, author: { id: string }): void {
-    if (mentionsAgent(body)) {
-      comments.setAiState(threadId, 'waiting_agent', author.id);
-    } else if (mentionsAi(body) && context.ai.isAvailable()) {
-      context.responder.ask(threadId, author.id);
+  function writeComment<R extends { id: string; body: string }>(
+    c: Context<AppEnv>,
+    write: () => R,
+    about: (written: R) => { artifactId: string; threadId: string; isReply: boolean },
+  ): { written: R; created: Committed<R> } {
+    const actor = actorOf(callerOf(c));
+    const created = context.events.atomically((record) => {
+      const written = write();
+      record('comment.created', { ...about(written), commentId: written.id, body: written.body }, actor);
+      return written;
+    });
+    return { written: created.result, created };
+  }
+
+  /**
+   * Announces a new comment, and who or what it tagged. Subscribers do the
+   * rest (events/subscribers.ts): a reply notifies the thread; @agent queues
+   * the thread for the writer's connected agent; @AI asks the server's AI.
+   */
+  function announce(
+    c: Context<AppEnv>,
+    created: Committed<unknown>,
+    comment: { artifactId: string; threadId: string; commentId: string; body: string },
+    emails: string[],
+  ): void {
+    created.dispatch();
+    const agent = mentionsAgent(comment.body);
+    const ai = !agent && mentionsAi(comment.body);
+    if (agent || ai || emails.length) {
+      context.events.emit(
+        'comment.mentioned',
+        { artifactId: comment.artifactId, threadId: comment.threadId, commentId: comment.commentId, emails, agent, ai },
+        actorOf(callerOf(c)),
+      );
     }
   }
 
@@ -90,9 +122,9 @@ export function registerCommentRoutes(app: Hono<AppEnv>, context: AppContext): v
   }
 
   /** Loads an artifact and checks what this caller may do with it. */
-  function artifactFor(id: string, action: 'view' | 'comment', c: Parameters<typeof currentUser>[0]) {
+  function artifactFor(id: string, action: 'view' | 'comment', c: Context<AppEnv>) {
     const artifact = artifacts.get(id);
-    requireAccess(c.get('user') ?? null, sharing.accessFactsFor(artifact), action);
+    requireAccess(callerOf(c), sharing.accessFactsFor(artifact), action);
     return artifact;
   }
 
@@ -180,15 +212,24 @@ export function registerCommentRoutes(app: Hono<AppEnv>, context: AppContext): v
     // version they were reading say so, and are told to look again.
     requireCurrentVersion(body, artifact.version, position !== undefined);
 
-    const thread = comments.startThread({
-      artifact,
-      author,
-      body: requireString(body, 'body'),
-      position,
-      // A doc's blocks as they stand now, for a comment on a block.
-      blocks:
-        position && 'blockId' in position ? blockTextMap(context.realtime.readDoc(artifact.id)) : undefined,
-    });
+    // A doc's blocks as they stand now, for a comment on a block.
+    const blocks = position && 'blockId' in position ? blockTextMap(context.realtime.readDoc(artifact.id)) : undefined;
+    // A dashboard's widgets as they stand now, for a comment on a widget or a data point.
+    const widgets =
+      position && 'widgetId' in position && findDriver(artifact.type)?.anchors.kinds.includes('widget')
+        ? await dashboardsOf(context).widgetLabels(artifact.id)
+        : undefined;
+    const text = requireString(body, 'body');
+    const { written: opening, created } = writeComment(
+      c,
+      () => {
+        const started = comments.startThread({ artifact, author, body: text, position, blocks, widgets });
+        const first = started.comments[0]!;
+        return { id: first.id, body: first.body, thread: started };
+      },
+      (written) => ({ artifactId: artifact.id, threadId: written.thread.id, isReply: false }),
+    );
+    const thread = opening.thread;
 
     const first = thread.comments[0];
     let mentions = { notified: [], shared: [], awaitingAccess: [] } as Awaited<
@@ -215,7 +256,7 @@ export function registerCommentRoutes(app: Hono<AppEnv>, context: AppContext): v
       });
     }
 
-    if (first) routeToAi(thread.id, first.body, author);
+    announce(c, created, { artifactId: artifact.id, threadId: thread.id, commentId: opening.id, body: opening.body }, mentions.notified);
 
     // The outcome rides along so the composer can say what the tags did —
     // silence after tagging somebody is what made this feature feel broken.
@@ -229,7 +270,12 @@ export function registerCommentRoutes(app: Hono<AppEnv>, context: AppContext): v
     const author = currentUser(c);
     const body = await readJson(c.req.raw);
 
-    const reply = comments.reply(threadId, author, requireString(body, 'body'));
+    const text = requireString(body, 'body');
+    const { written: reply, created } = writeComment(
+      c,
+      () => comments.reply(threadId, author, text),
+      () => ({ artifactId: artifact.id, threadId, isReply: true }),
+    );
 
     const facts = sharing.accessFactsFor(artifact);
     const mentions = notifications.recordMentions({
@@ -242,15 +288,8 @@ export function registerCommentRoutes(app: Hono<AppEnv>, context: AppContext): v
       shareBudget: shareBudgetFor(author.id),
     });
 
-    notifications.notifyReply({
-      comment: { id: reply.id, threadId },
-      artifact,
-      author,
-      participantIds: comments.participantsOn(threadId),
-    });
-
     await emailMentions({ outcome: mentions, artifact, author, threadId, body: reply.body });
-    routeToAi(threadId, reply.body, author);
+    announce(c, created, { artifactId: artifact.id, threadId, commentId: reply.id, body: reply.body }, mentions.notified);
 
     return c.json({ ...reply, mentions }, 201);
   });
@@ -312,6 +351,17 @@ function readPosition(body: Record<string, unknown>): CommentPosition | undefine
   }
 
   const value = position as Record<string, unknown>;
+
+  if ('widgetId' in value) {
+    if (typeof value.widgetId !== 'string' || !value.widgetId) {
+      throw new ApiError('validation_failed', 'position.widgetId must be the id of a widget.');
+    }
+    const key = value.key;
+    if (key !== undefined && key !== null && typeof key !== 'string' && typeof key !== 'number') {
+      throw new ApiError('validation_failed', 'position.key must be text: the data point, such as its category.');
+    }
+    return { widgetId: value.widgetId, key: key === undefined || key === null ? null : String(key) };
+  }
 
   if ('blockId' in value) {
     if (typeof value.blockId !== 'string' || !value.blockId) {

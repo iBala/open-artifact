@@ -46,6 +46,12 @@ export const users = sqliteTable('users', {
    * other people's artifacts keep their shape, shown as "deleted user" (Sprint 7).
    */
   deletedAt: text('deleted_at'),
+  /**
+   * Set for a person a host app signed in (migration 0021). Such an account is
+   * keyed by (host, sub) in host_identities and never merged with another by
+   * email; it belongs only to the workspaces it was given.
+   */
+  hostId: text('host_id'),
 });
 
 /**
@@ -66,6 +72,10 @@ export const authSessions = sqliteTable(
     lastSeenAt: text('last_seen_at').notNull(),
     expiresAt: text('expires_at').notNull(),
     revokedAt: text('revoked_at'),
+    /** The workspace this browser is working in; switchable. Null: the person's default (0020). */
+    workspaceId: text('workspace_id'),
+    /** Set when a host app opened this session with a launch token (0021). */
+    hostId: text('host_id'),
   },
   (table) => [index('auth_sessions_user_idx').on(table.userId)],
 );
@@ -362,10 +372,17 @@ export const artifacts = sqliteTable(
     pageSettings: text('page_settings'),
     /** What agents may do to this doc: 'suggest' (default) or 'direct'. */
     aiEditMode: text('ai_edit_mode').notNull().default('suggest'),
+
+    // --- Workspaces (migration 0020) ---------------------------------------
+    /** The workspace it belongs to. Only that workspace's members can reach it. */
+    workspaceId: text('workspace_id').notNull().default('wsp_default'),
+    /** Shared with every member of its workspace with this role; null when not. */
+    workspaceRole: text('workspace_role'),
   },
   (table) => [
     index('artifacts_updated_at_idx').on(table.updatedAt),
     index('artifacts_parent_idx').on(table.parentId),
+    index('artifacts_workspace_idx').on(table.workspaceId, table.ownerId),
   ],
 );
 
@@ -545,103 +562,38 @@ export const commentThreads = sqliteTable(
     status: text('status').notNull().default('open'),
 
     /**
-     * 'document' for a comment about the artifact as a whole, 'text' for a
-     * passage in a Markdown document, 'element' for an element in an HTML one.
+     * Where the thread sits, as {kind, target, data} (see comments/anchor-model.ts).
      *
-     * The two positioned kinds differ because the documents differ. Rendered
-     * Markdown text is near enough its own source, so a passage can be found by
-     * matching it. HTML is not like that, so an HTML comment holds on to an
-     * element and is resolved against the source (see comments/html-source.ts).
+     * kind is one of document, heading (a quoted passage under a heading in
+     * Markdown), element (HTML), block (doc), widget and datum (dashboards).
+     * target is the stable id it hangs on, empty when there is none. data is
+     * JSON for that kind: the quote and its occurrence, an element's path, tag
+     * and words, a range inside a block, a data point's key.
+     *
+     * The anchor is kept as it was when a later version loses its place, so a
+     * version that brings the passage, element or block back brings the thread
+     * back too.
      */
     anchorKind: text('anchor_kind').notNull().default('document'),
+    anchorTarget: text('anchor_target').notNull().default(''),
+    anchorData: text('anchor_data').notNull().default('{}'),
 
     /**
-     * Which heading the passage sits under, by the id in the rendered page.
-     * Null for a passage before any heading, and for document-level threads.
-     */
-    anchorHeadingId: text('anchor_heading_id'),
-
-    /**
-     * The exact text that was selected.
-     *
-     * For a Markdown passage this is matched literally on re-publish. For an
-     * HTML element it is never matched against anything — it is what the reader
-     * chose, kept as they left it, and shown to people. Verification uses
-     * `anchorElementText`, which moves; this does not.
-     */
-    anchorSnippet: text('anchor_snippet'),
-
-    /**
-     * The id attribute of the element an HTML comment sits on.
-     *
-     * The one handle that survives an agent rewriting the page around it, which
-     * is why the tools ask agents to put ids on blocks and keep them. Null when
-     * the page gave us nothing to hold on to, or repeated an id, in which case
-     * the path below is all there is.
-     */
-    anchorElementId: text('anchor_element_id'),
-
-    /**
-     * Child indices among element siblings, from the document element down, as
-     * `0/1/2/0`. Tag names are deliberately not in it: an index says nothing
-     * about tag casing, SVG local names, or the tbody a parser inserts.
-     */
-    anchorElementPath: text('anchor_element_path'),
-
-    /** The element's tag. A cheap sanity check, and it reads well in the output. */
-    anchorElementTag: text('anchor_element_tag'),
-
-    /**
-     * The element's own text when we last found it, capped.
-     *
-     * Only ever used to verify that a path match landed on the same element.
-     * Refreshed every time the id match succeeds, so a page that later drops the
-     * id can still be matched by path against what the element says *now* rather
-     * than what it said when the comment was written.
-     */
-    anchorElementText: text('anchor_element_text'),
-
-    /**
-     * Set to 1 when the element's id held but the words under it changed.
-     *
-     * The thread keeps its place: an agent rewriting that text is usually the fix
-     * that was asked for, and dropping the thread the moment the work was done
-     * would be a strange thing to build. But a kept id is evidence of identity
-     * and not proof of it — agents reuse `section-1` for entirely new subject
-     * matter — so the reader and the agent are both shown what it said then and
-     * what it says now, instead of being quietly told the comment is about text
-     * it was never about.
+     * Set to 1 when an element's id held but the words under it changed. The
+     * thread keeps its place, and both readers and agents are shown what it
+     * said then and what it says now.
      */
     anchorDrifted: integer('anchor_drifted').notNull().default(0),
 
     /**
-     * Which occurrence of that snippet within its section, counting from zero.
-     * Without this, a comment on the second "See above" would re-attach to the
-     * first one after an edit.
-     */
-    anchorOccurrence: integer('anchor_occurrence'),
-
-    /**
-     * Set to 1 when a re-publish could no longer find the passage or the element.
-     * The UI says so, because a comment that silently changes what it is about is
-     * worse than one that admits it lost its place.
-     *
-     * The anchor columns are kept as they were rather than cleared. Losing a
-     * place must not be one-way: an agent that drops an id in one version and
-     * puts it back in the next should get the thread back, and it cannot if we
-     * threw away what we were looking for. Every positioned thread is re-examined
-     * on every update, lost ones included, and this clears when one is found.
+     * Set to 1 when a later version could no longer find the thread's place.
+     * The UI says so, because a comment that silently changes what it is about
+     * is worse than one that admits it lost its place. Every positioned thread
+     * is re-examined on every update, lost ones included, and this clears when
+     * one is found.
      */
     anchorLost: integer('anchor_lost').notNull().default(0),
 
-    /**
-     * For a doc: the block the comment is on, by its stable id, and the
-     * character range inside that block's text (null for the whole block).
-     * anchorKind is 'block' for these.
-     */
-    anchorBlockId: text('anchor_block_id'),
-    anchorFrom: integer('anchor_from'),
-    anchorTo: integer('anchor_to'),
     /**
      * Where AI is in this thread: 'none', 'asked' (server AI is answering),
      * 'waiting_agent' (queued for a person's connected agent), 'answered'.
@@ -662,6 +614,7 @@ export const commentThreads = sqliteTable(
   (table) => [
     index('comment_threads_artifact_idx').on(table.artifactId),
     index('comment_threads_status_idx').on(table.artifactId, table.status),
+    index('comment_threads_anchor_idx').on(table.artifactId, table.anchorKind, table.anchorTarget),
   ],
 );
 
@@ -823,6 +776,8 @@ export const folders = sqliteTable(
     position: integer('position').notNull().default(0),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
+    /** The workspace it files things in (migration 0020). */
+    workspaceId: text('workspace_id').notNull().default('wsp_default'),
   },
   (table) => [index('folders_user_idx').on(table.userId, table.parentId)],
 );
@@ -961,6 +916,8 @@ export const templates = sqliteTable(
     fields: text('fields').notNull().default('[]'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
+    /** The workspace it was saved in (migration 0020). */
+    workspaceId: text('workspace_id').notNull().default('wsp_default'),
   },
   (table) => [index('templates_owner_idx').on(table.ownerId)],
 );
@@ -1048,3 +1005,346 @@ export type VerifiedReadRow = typeof verifiedReads.$inferSelect;
 export type ReaderPassRow = typeof readerPasses.$inferSelect;
 export type InstanceSettingRow = typeof instanceSettings.$inferSelect;
 export type AiUsageRow = typeof aiUsage.$inferSelect;
+
+// ---------------------------------------------------------------------------
+// Foundation for more artifact types (DASHBOARDS_PRD.md §0)
+// ---------------------------------------------------------------------------
+
+/**
+ * Stored bytes, content-addressed by sha256: an uploaded image, an imported
+ * file, a dataset version. Kept once however many artifacts use it, and only
+ * while some retained reference (blob_refs) points at it.
+ */
+export const blobs = sqliteTable('blobs', {
+  sha256: text('sha256').primaryKey(),
+  bytes: integer('bytes').notNull(),
+  contentType: text('content_type').notNull(),
+  createdAt: text('created_at').notNull(),
+});
+
+/**
+ * Who uses a blob: one artifact, for one purpose, as of one version. The orphan
+ * sweep keeps a blob while any retained reference points at it, and what is
+ * retained is decided per kind (see blobs/service.ts): uploads stay while their
+ * artifact does; dataset versions follow their own retention rule.
+ */
+export const blobRefs = sqliteTable(
+  'blob_refs',
+  {
+    id: text('id').primaryKey(),
+    blobSha256: text('blob_sha256')
+      .notNull()
+      .references(() => blobs.sha256, { onDelete: 'cascade' }),
+    artifactId: text('artifact_id')
+      .notNull()
+      .references(() => artifacts.id, { onDelete: 'cascade' }),
+    /** 'asset' (an upload), 'import' (an imported file), 'dataset' (a dataset version). */
+    kind: text('kind').notNull(),
+    /** What it is within the artifact: the asset id, the dataset id. */
+    refId: text('ref_id').notNull(),
+    /** The artifact version that used it. 0 when it is not tied to a version. */
+    version: integer('version').notNull().default(0),
+    /** 1 when a labelled version uses it, so retention never lets it expire. */
+    pinned: integer('pinned').notNull().default(0),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('blob_refs_unique').on(table.artifactId, table.kind, table.refId, table.version, table.blobSha256),
+    index('blob_refs_blob_idx').on(table.blobSha256),
+  ],
+);
+
+/**
+ * Batches of ops already applied, by the key the caller sent, so a retried
+ * call is a no-op that answers what the first one did. Kept for a day.
+ */
+export const opIdempotency = sqliteTable(
+  'op_idempotency',
+  {
+    artifactId: text('artifact_id')
+      .notNull()
+      .references(() => artifacts.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    key: text('key').notNull(),
+    /** A fingerprint of the request, so the same key with different ops is refused. */
+    requestHash: text('request_hash').notNull(),
+    /** The JSON response the first call got. */
+    response: text('response').notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.artifactId, table.userId, table.key] }),
+    index('op_idempotency_created_idx').on(table.createdAt),
+  ],
+);
+
+/**
+ * The webhook outbox. Written in the same transaction as the change that
+ * caused the event, so a deploy mid-request never drops a delivery; a worker
+ * sends from here, records each attempt, and retries with backoff.
+ */
+export const webhookDeliveries = sqliteTable(
+  'webhook_deliveries',
+  {
+    id: text('id').primaryKey(),
+    /** The event's id, sent with every attempt so the receiver can de-duplicate. */
+    eventId: text('event_id').notNull(),
+    eventType: text('event_type').notNull(),
+    /** Which configured endpoint this delivery is for. */
+    endpointId: text('endpoint_id').notNull(),
+    url: text('url').notNull(),
+    /** The JSON body, exactly as it is signed and sent. */
+    payload: text('payload').notNull(),
+    /** 'pending', 'delivered' or 'failed' (gave up). */
+    status: text('status').notNull().default('pending'),
+    attempts: integer('attempts').notNull().default(0),
+    nextAttemptAt: text('next_attempt_at').notNull(),
+    lastStatus: integer('last_status'),
+    lastError: text('last_error'),
+    createdAt: text('created_at').notNull(),
+    deliveredAt: text('delivered_at'),
+  },
+  (table) => [
+    index('webhook_deliveries_due_idx').on(table.status, table.nextAttemptAt),
+    index('webhook_deliveries_endpoint_idx').on(table.endpointId, table.createdAt),
+  ],
+);
+
+export type BlobRow = typeof blobs.$inferSelect;
+export type BlobRefRow = typeof blobRefs.$inferSelect;
+export type OpIdempotencyRow = typeof opIdempotency.$inferSelect;
+export type WebhookDeliveryRow = typeof webhookDeliveries.$inferSelect;
+
+// ---------------------------------------------------------------------------
+// Dashboards (DASHBOARDS_PRD.md §1–§3; migration 0019)
+// ---------------------------------------------------------------------------
+
+/**
+ * A dashboard's dataset, one row per (dashboard, dataset id). Its versions are
+ * dataset_versions; which one is current is the structure's pointer (in the
+ * Y.Doc). `latest_version` only grows, so a version number is never reused,
+ * even after a restore points the structure back at an older one.
+ */
+export const datasets = sqliteTable(
+  'datasets',
+  {
+    artifactId: text('artifact_id')
+      .notNull()
+      .references(() => artifacts.id, { onDelete: 'cascade' }),
+    datasetId: text('dataset_id').notNull(),
+    name: text('name').notNull(),
+    /** 'shared' or 'per_viewer'. */
+    access: text('access').notNull().default('shared'),
+    latestVersion: integer('latest_version').notNull().default(0),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.artifactId, table.datasetId] })],
+);
+
+/**
+ * One immutable version of a dataset. Its rows are a gzipped JSON blob
+ * ({schema, rows}) in the blob store; references to it are recorded per
+ * artifact version in blob_refs (kind 'dataset', ref_id 'd:id@version').
+ *
+ * `state`: 'stored' (rows in the blob; a null blob then means the data
+ * expired and was swept), 'per_viewer' (never any rows), 'dropped' (rows
+ * removed when the dataset became per_viewer), 'expired' (a restore pointed
+ * at data that had already expired).
+ */
+export const datasetVersions = sqliteTable(
+  'dataset_versions',
+  {
+    id: text('id').primaryKey(),
+    artifactId: text('artifact_id')
+      .notNull()
+      .references(() => artifacts.id, { onDelete: 'cascade' }),
+    datasetId: text('dataset_id').notNull(),
+    version: integer('version').notNull(),
+    /** JSON Column[]. */
+    schema: text('schema').notNull(),
+    rowCount: integer('row_count').notNull().default(0),
+    /** Uncompressed JSON size of the rows. */
+    bytes: integer('bytes').notNull().default(0),
+    asOf: text('as_of'),
+    access: text('access').notNull().default('shared'),
+    /** JSON DataSource, for pull refreshes. */
+    source: text('source'),
+    key: text('key'),
+    blobSha256: text('blob_sha256').references(() => blobs.sha256, { onDelete: 'set null' }),
+    state: text('state').notNull().default('stored'),
+    createdByUserId: text('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('dataset_versions_unique').on(table.artifactId, table.datasetId, table.version),
+    index('dataset_versions_blob_idx').on(table.blobSha256),
+  ],
+);
+
+export type DatasetRow = typeof datasets.$inferSelect;
+export type DatasetVersionRow = typeof datasetVersions.$inferSelect;
+
+// ---------------------------------------------------------------------------
+// Workspaces, host apps and workspace webhooks (DASHBOARDS_PRD.md §4, §7;
+// migrations 0020 to 0022)
+// ---------------------------------------------------------------------------
+
+/**
+ * A tenant inside the instance. Artifacts, folders and templates belong to
+ * one; people belong to several and work in one at a time. A standalone
+ * install has one default workspace with open membership: every account that
+ * signed in directly (not through a host) is a member.
+ */
+export const workspaces = sqliteTable('workspaces', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  /** 1 for the instance's default workspace. Exactly one row. */
+  isDefault: integer('is_default').notNull().default(0),
+  /** 1: every account that signed in directly is a member without a row. */
+  openMembership: integer('open_membership').notNull().default(0),
+  /** 0: nothing in this workspace can be made public. */
+  allowPublic: integer('allow_public').notNull().default(1),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+/** Who belongs to a workspace, as 'member' or 'admin'. */
+export const workspaceMembers = sqliteTable(
+  'workspace_members',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    role: text('role').notNull().default('member'),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.userId] }),
+    index('workspace_members_user_idx').on(table.userId),
+  ],
+);
+
+/**
+ * A product registered by an instance admin to sign its people in and act for
+ * them. Lists are JSON arrays; the role map is a JSON object from a host role
+ * (or '*') to a workspace role.
+ */
+export const hostApps = sqliteTable('host_apps', {
+  /** The host_id: what it puts in `iss`. */
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  /** Where its signing keys are published (preferred). */
+  jwksUrl: text('jwks_url'),
+  /** An uploaded public key: a JWK (JSON) or a PEM. ES256 or EdDSA. */
+  publicKey: text('public_key'),
+  /** HS256 shared secret, encrypted. Only honoured with the dev flag. */
+  hs256Secret: text('hs256_secret'),
+  allowedWorkspaces: text('allowed_workspaces').notNull().default('[]'),
+  allowedOrigins: text('allowed_origins').notNull().default('[]'),
+  /** Where pull refreshes go (§5). Stored for that lane. */
+  dataEndpoint: text('data_endpoint'),
+  scopes: text('scopes').notNull().default('[]'),
+  roleMap: text('role_map').notNull().default('{}'),
+  /** The logical datasets its data endpoint serves: name → { description?, params (JSON Schema) }. */
+  datasets: text('datasets').notNull().default('{}'),
+  /** 1: people who did not sign in through this host may pull its data too (sent as sub "oa:<user id>"). */
+  allowOaViewers: integer('allow_oa_viewers').notNull().default(0),
+  disabledAt: text('disabled_at'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+/** A host's person: (host, sub) is the identity, never the email. */
+export const hostIdentities = sqliteTable(
+  'host_identities',
+  {
+    hostId: text('host_id')
+      .notNull()
+      .references(() => hostApps.id, { onDelete: 'cascade' }),
+    sub: text('sub').notNull(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** The address the host gave, for display only. Never used to sign in. */
+    email: text('email'),
+    name: text('name'),
+    createdAt: text('created_at').notNull(),
+    lastSeenAt: text('last_seen_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.hostId, table.sub] }),
+    uniqueIndex('host_identities_user_idx').on(table.userId),
+  ],
+);
+
+/** Every assertion and launch token id seen, kept until it expires: single use. */
+export const hostJtis = sqliteTable(
+  'host_jtis',
+  {
+    hostId: text('host_id').notNull(),
+    jti: text('jti').notNull(),
+    expiresAt: text('expires_at').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.hostId, table.jti] }), index('host_jtis_expires_idx').on(table.expiresAt)],
+);
+
+/** A 15-minute access token minted by client credentials for one host user. */
+export const hostAccessTokens = sqliteTable(
+  'host_access_tokens',
+  {
+    id: text('id').primaryKey(),
+    tokenHash: text('token_hash').notNull(),
+    hostId: text('host_id')
+      .notNull()
+      .references(() => hostApps.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    workspaceId: text('workspace_id').notNull(),
+    /** JSON array of host scopes this token carries. */
+    scopes: text('scopes').notNull().default('[]'),
+    createdAt: text('created_at').notNull(),
+    expiresAt: text('expires_at').notNull(),
+    revokedAt: text('revoked_at'),
+  },
+  (table) => [
+    uniqueIndex('host_access_tokens_hash_idx').on(table.tokenHash),
+    index('host_access_tokens_user_idx').on(table.hostId, table.userId),
+  ],
+);
+
+/** A workspace's webhook endpoint. The secret is stored encrypted. */
+export const webhookEndpoints = sqliteTable(
+  'webhook_endpoints',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    url: text('url').notNull(),
+    secret: text('secret').notNull(),
+    /** JSON array of event names, or ["*"]. */
+    events: text('events').notNull().default('["*"]'),
+    active: integer('active').notNull().default(1),
+    description: text('description'),
+    /** The host this endpoint belongs to, when a host registered it: its scopes shape payloads. */
+    hostId: text('host_id'),
+    createdByUserId: text('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [index('webhook_endpoints_workspace_idx').on(table.workspaceId)],
+);
+
+export type WorkspaceRow = typeof workspaces.$inferSelect;
+export type WorkspaceMemberRow = typeof workspaceMembers.$inferSelect;
+export type HostAppRow = typeof hostApps.$inferSelect;
+export type HostIdentityRow = typeof hostIdentities.$inferSelect;
+export type HostAccessTokenRow = typeof hostAccessTokens.$inferSelect;
+export type WebhookEndpointRow = typeof webhookEndpoints.$inferSelect;

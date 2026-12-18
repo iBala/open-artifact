@@ -11,14 +11,15 @@
  */
 
 import type { Hono } from 'hono';
-import { eq } from 'drizzle-orm';
 import * as Y from 'yjs';
-import { docToMarkdown, revisionOf, validateOpShape, yDocToDoc, type DocOp, type OpError } from '@open-artifact/doc';
+import { docToMarkdown, revisionOf, yDocToDoc } from '@open-artifact/doc';
+import { parseInput } from '../../schema/zod.js';
+import { DOC_OPS_REQUEST } from '../../schema/requests.js';
 import type { AppContext, AppEnv } from '../app.js';
-import { requireUser, currentUser } from '../session.js';
+import { requireUser, currentCaller, callerOf } from '../session.js';
 import { readJsonObject } from '../body.js';
 import { canAccess } from '../../artifacts/access.js';
-import { artifactYdocs, artifacts as artifactsTable } from '../../db/schema.js';
+import { artifactYdocs } from '../../db/schema.js';
 import { ApiError, notFound } from '../../errors.js';
 import { nowIso } from '../../time.js';
 
@@ -35,10 +36,10 @@ export function registerDocOpsRoutes(app: Hono<AppEnv>, context: AppContext): vo
     windowSeconds: 3600,
   });
 
-  function docFor(id: string, user: Parameters<typeof canAccess>[0]) {
+  function docFor(id: string, subject: Parameters<typeof canAccess>[0]) {
     const artifact = artifacts.get(id);
     const facts = sharing.accessFactsFor(artifact);
-    if (!canAccess(user, facts, 'view')) throw notFound('artifact');
+    if (!canAccess(subject, facts, 'view')) throw notFound('artifact');
     if (artifact.type !== 'doc') {
       throw new ApiError('unsupported_type', `That artifact is ${artifact.type}, not a doc. Read it with GET /api/artifacts/:id.`);
     }
@@ -57,7 +58,7 @@ export function registerDocOpsRoutes(app: Hono<AppEnv>, context: AppContext): vo
   }
 
   app.get('/api/artifacts/:id/doc', async (c) => {
-    const { artifact } = docFor(c.req.param('id'), c.get('user') ?? null);
+    const { artifact } = docFor(c.req.param('id'), callerOf(c));
     const json = await liveJson(artifact.id);
     const revision = revisionOf(json);
     if (c.req.query('format') === 'json') return c.json({ id: artifact.id, revision, doc: json });
@@ -72,57 +73,22 @@ export function registerDocOpsRoutes(app: Hono<AppEnv>, context: AppContext): vo
   });
 
   app.post('/api/artifacts/:id/ops', requireUser, editLimit, async (c) => {
-    const user = currentUser(c);
-    const { artifact, facts } = docFor(c.req.param('id'), user);
-    const body = await readJsonObject(c.req.raw, OPS_BODY_CAP);
-
-    const mode = body.mode ?? 'suggest';
-    if (mode !== 'suggest' && mode !== 'direct') throw new ApiError('validation_failed', 'mode must be "suggest" or "direct".');
-    if (!canAccess(user, facts, 'comment')) throw new ApiError('forbidden', 'You can read this doc but not change it.');
-    context.pages.requireUnlocked(artifact.id);
-    const viaToken = (c.req.header('authorization') ?? '').startsWith('Bearer ');
-    if (mode === 'direct') {
-      if (!canAccess(user, facts, 'edit')) {
-        throw new ApiError('forbidden', 'You can suggest changes to this doc but not edit it directly. Send the ops in suggest mode.');
-      }
-      if (viaToken) {
-        const row = database.db
-          .select({ mode: artifactsTable.aiEditMode })
-          .from(artifactsTable)
-          .where(eq(artifactsTable.id, artifact.id))
-          .get();
-        if (row?.mode !== 'direct') {
-          throw new ApiError('forbidden', "This doc's owner lets agents suggest changes only. Send the ops in suggest mode.");
-        }
-      }
-    }
-
-    if (!Array.isArray(body.ops)) throw new ApiError('validation_failed', 'ops must be a list of ops.');
-    const shapeErrors = body.ops.map((op, index) => validateOpShape(op, index)).filter((e): e is OpError => e !== null);
-    if (shapeErrors.length) throw opsRefused(shapeErrors);
-
-    const threadId = typeof body.threadId === 'string' ? body.threadId : undefined;
+    const caller = currentCaller(c);
+    const { artifact } = docFor(c.req.param('id'), caller);
+    const body = parseInput(DOC_OPS_REQUEST, await readJsonObject(c.req.raw, OPS_BODY_CAP), 'The request');
+    const threadId = body.threadId ?? body.thread_id;
     if (threadId && context.comments.artifactIdFor(threadId) !== artifact.id) throw notFound('comment thread');
+    const baseRevision = body.ifRevision ?? body.base_revision;
 
-    await liveJson(artifact.id);
-    const result = await realtime.applyOps(artifact.id, body.ops as DocOp[], {
-      mode,
-      author: viaToken
-        ? { id: user.id, kind: 'agent', name: 'Agent' }
-        : { id: user.id, kind: 'user', name: user.displayName ?? user.email },
-      ...(threadId ? { threadId } : {}),
-      ...(typeof body.ifRevision === 'string' ? { ifRevision: body.ifRevision } : {}),
+    // One pipeline for every type's ops (types/kernel.ts).
+    const result = await context.kernel.applyBatch(artifact.id, caller, body.ops, {
+      ...(body.mode ? { mode: body.mode } : {}),
+      ...(threadId ? { thread_id: threadId } : {}),
+      ...(baseRevision !== undefined ? { base_revision: baseRevision } : {}),
+      ...(body.idempotency_key ? { idempotency_key: body.idempotency_key } : {}),
+      ...(body.dry_run ? { dry_run: true } : {}),
     });
-    if (!result.ok) throw opsRefused(result.errors);
-    return c.json(result);
+    // The shape this route always answered with, plus what the kernel adds.
+    return c.json({ ...result, errors: [] });
   });
-}
-
-function opsRefused(errors: OpError[]): ApiError {
-  const stale = errors.some((error) => error.rule === 'stale_revision');
-  return new ApiError(
-    stale ? 'version_conflict' : 'validation_failed',
-    `Nothing was changed. ${errors.map((error) => `${error.index >= 0 ? `op ${error.index}: ` : ''}${error.message}`).join(' ')}`,
-    { errors },
-  );
 }

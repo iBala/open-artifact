@@ -3,6 +3,7 @@
  * api.ts so this feature can change without touching everyone else's calls.
  */
 
+import { appFetch } from '../transport';
 import { api, ApiError, type ArtifactDetail } from '../api.js';
 
 export type TemplateCategoryKey =
@@ -87,9 +88,8 @@ export const importApi = {
     const form = new FormData();
     form.set('file', file);
     // Not through api(): it would label the form as JSON.
-    const response = await fetch(`/api/import${folderId ? `?folderId=${encodeURIComponent(folderId)}` : ''}`, {
+    const response = await appFetch(`/api/import${folderId ? `?folderId=${encodeURIComponent(folderId)}` : ''}`, {
       method: 'POST',
-      credentials: 'same-origin',
       body: form,
     });
     if (!response.ok) {
@@ -126,7 +126,7 @@ export const exportApi = {
     return `/api/artifacts/${artifactId}/export?${query.toString()}`;
   },
   async markdown(artifactId: string): Promise<string> {
-    const response = await fetch(exportApi.url(artifactId, 'md'), { credentials: 'same-origin' });
+    const response = await appFetch(exportApi.url(artifactId, 'md'));
     if (!response.ok) throw new Error('Could not read the doc.');
     return response.text();
   },

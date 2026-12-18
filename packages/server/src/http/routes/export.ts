@@ -10,6 +10,8 @@ import { requireAccess, canAccess } from '../../artifacts/access.js';
 import { ApiError } from '../../errors.js';
 import { parseExportFormat } from '../../export/service.js';
 import { readerFacts } from '../reader-pass.js';
+import { callerOf } from '../session.js';
+import { driverFor } from '../../types/registry.js';
 
 export function registerExportRoutes(app: Hono<AppEnv>, context: AppContext): void {
   const { artifacts, exporter, rateLimiter } = context;
@@ -21,16 +23,15 @@ export function registerExportRoutes(app: Hono<AppEnv>, context: AppContext): vo
   );
 
   app.get('/api/artifacts/:id/export', exportLimit, async (c) => {
-    const user = c.get('user') ?? null;
     const artifact = artifacts.get(c.req.param('id'));
     const facts = readerFacts(c, context, artifact);
-    requireAccess(user, facts, 'view');
+    requireAccess(callerOf(c), facts, 'view');
     // A deterrent, like the rest of "Discourage copying": a reader can still
     // copy what they see, but the app does not hand them a file.
-    if (context.sharing.state(artifact.id).verification.blockCopy && !canAccess(user, facts, 'edit')) {
+    if (context.sharing.state(artifact.id).verification.blockCopy && !canAccess(callerOf(c), facts, 'edit')) {
       throw new ApiError('forbidden', 'The owner turned off downloads for this doc.');
     }
-    if (artifact.type !== 'doc' && artifact.type !== 'markdown') {
+    if (driverFor(artifact.type).exports.length === 0) {
       throw new ApiError('unsupported_type', 'Only docs and Markdown artifacts can be exported this way.');
     }
     const format = parseExportFormat(c.req.query('format'));

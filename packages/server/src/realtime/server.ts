@@ -24,32 +24,30 @@ import { WebSocketServer } from 'ws';
 import * as Y from 'yjs';
 import { eq } from 'drizzle-orm';
 import {
-  applyMarkdownToYDoc,
-  applyDocToYDoc,
-  docToMarkdown,
   docToYDoc,
   markdownToDoc,
-  sanitizeDoc,
   yDocToDoc,
-  blockIdsOf,
-  applyOps as applyDocOps,
   type ApplyOptions,
   type DocOp,
   type JSONContent,
   type OpResult,
 } from '@open-artifact/doc';
-import { checkSuggestOnlyUpdate } from './suggest-guard.js';
+import { driverFor, findDriver } from '../types/registry.js';
+import type { LiveDriver, OpsOutcome } from '../types/driver.js';
 import type { Db } from '../db/index.js';
 import { artifactYdocs, artifacts as artifactRows, type UserRow } from '../db/schema.js';
 import type { ArtifactService } from '../artifacts/service.js';
 import type { SharingService } from '../artifacts/sharing.js';
 import type { AuthService } from '../auth/service.js';
 import type { CommentService } from '../comments/service.js';
-import { canAccess } from '../artifacts/access.js';
+import { canAccess, type Subject } from '../artifacts/access.js';
+import type { Caller } from '../auth/caller.js';
+import type { AuthSessionRow } from '../db/schema.js';
 import { readerCookieName, type ReaderService } from '../artifacts/readers.js';
 import { SESSION_COOKIE } from '../http/cookies.js';
 import { nowIso } from '../time.js';
 import type { Logger } from '../logging.js';
+import type { EventActor } from '../events/bus.js';
 
 export const REALTIME_PATH = '/realtime';
 
@@ -77,6 +75,17 @@ interface ConnectionContext {
   cookies?: string;
   /** The session cookie the socket opened with, re-checked while it stays open. */
   sessionToken?: string | null;
+  /**
+   * For a session a host opened: the host caller, pinned to its workspace with
+   * the host's grants. Access is decided as this caller rather than the bare user.
+   */
+  caller?: Caller | null;
+}
+
+/** What the live server needs from host apps: their sessions, by cookie or bearer. */
+export interface RealtimeHostSessions {
+  sessionByToken(token: string): { session: AuthSessionRow; user: UserRow } | null;
+  callerForSession(session: Pick<AuthSessionRow, 'hostId' | 'workspaceId'>, user: UserRow): Caller | null;
 }
 
 export interface Realtime {
@@ -93,6 +102,13 @@ export interface Realtime {
   disconnectSession(sessionToken: string): void;
   /** Re-checks every open connection now; ends any that lost access or changed role. */
   revalidate(): void;
+  /**
+   * Tells everybody with an artifact open that something happened beside its
+   * content (a comment was written), as a stateless message. Ids only: each
+   * client fetches what it is allowed to see. Nothing happens when nobody has
+   * it open.
+   */
+  announce(artifactId: string, message: { type: string } & Record<string, string | number | boolean>): void;
   /** Writes every pending change now. Called before the process exits. */
   flush(): Promise<void>;
   close(): Promise<void>;
@@ -119,6 +135,19 @@ export interface Realtime {
    * a version, credited to the agent or the AI, so it can be found and undone.
    */
   applyOps(artifactId: string, ops: DocOp[], options: ApplyOptions): Promise<OpResult>;
+  /**
+   * The ops kernel's hook: runs one batch against any live type's state inside
+   * the realtime transaction, so everybody with it open sees it at once. A
+   * batch that lands is stored at once and, unless `version` is false,
+   * recorded as a version credited to `version.userId` (null for an agent).
+   */
+  applyBatch<T extends { ok: boolean }>(
+    artifactId: string,
+    change: (document: Y.Doc) => T,
+    version: { reason: string; userId: string | null; actor?: EventActor } | false,
+  ): Promise<T>;
+  /** A copy of a live artifact's state as it stands, for dry runs and reads. */
+  snapshotState(artifactId: string): Promise<Y.Doc>;
 }
 
 export function createRealtime(options: {
@@ -131,6 +160,12 @@ export function createRealtime(options: {
   readers?: ReaderService;
   /** True when a doc's page is locked: nobody writes until an editor unlocks it. */
   isLocked?: (artifactId: string) => boolean;
+  /**
+   * Host sessions: a cookie a host's launch opened is decided as the host
+   * caller, and a frame on another origin authenticates with its in-memory
+   * session token in the provider's token field.
+   */
+  hosts?: RealtimeHostSessions;
   baseUrl: string;
   logger: Logger;
   /**
@@ -148,11 +183,24 @@ export function createRealtime(options: {
   const { db, artifacts, sharing, auth, comments, logger } = options;
   const idleVersionMs = options.idleVersionMs ?? IDLE_VERSION_MS;
   const allowedOrigin = new URL(options.baseUrl).origin;
+  // Under OA_BASE_PATH the socket lives under it too: baseUrl already ends in it.
+  const realtimePath = `${new URL(options.baseUrl).pathname.replace(/\/+$/, '')}${REALTIME_PATH}`;
   const idleTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** Bytes of each open doc's state as last stored, plus what was let in since. */
   const docSizes = new Map<string, number>();
   /** Open docs whose owner is over their storage allowance, as of the last store. */
   const overQuota = new Set<string>();
+  /** The live driver of each open document, looked up once when it loads. */
+  const liveDrivers = new Map<string, LiveDriver>();
+
+  /** How an artifact's live state works, by its type. */
+  function liveOf(artifactId: string): LiveDriver {
+    const known = liveDrivers.get(artifactId);
+    if (known) return known;
+    const live = driverFor(artifacts.get(artifactId).type).liveDoc;
+    if (!live) throw new Error(`Artifact ${artifactId} is not a live type.`);
+    return live;
+  }
 
   /**
    * What a person may do on a doc right now: null for nothing, else whether
@@ -161,7 +209,7 @@ export function createRealtime(options: {
    */
   function accessFor(
     artifactId: string,
-    user: UserRow | null,
+    user: Subject,
     cookies: string | undefined,
   ): { readOnly: boolean; suggestOnly: boolean } | null {
     let artifact;
@@ -177,7 +225,7 @@ export function createRealtime(options: {
         cookieValue(cookies, readerCookieName(artifact.id)) ?? undefined,
       );
     }
-    if (artifact.type !== 'doc' || !canAccess(user, facts, 'view')) return null;
+    if (!findDriver(artifact.type)?.live || !canAccess(user, facts, 'view')) return null;
     // Enforced by the server: a read-only connection's updates are dropped.
     // A commenter may write suggestions only, checked update by update.
     const canEdit = canAccess(user, facts, 'edit');
@@ -209,7 +257,7 @@ export function createRealtime(options: {
         end(connection, 'signed_out');
         continue;
       }
-      const now = accessFor(connection.document.name, context.user, context.cookies);
+      const now = accessFor(connection.document.name, context.caller ?? context.user, context.cookies);
       if (!now) {
         end(connection, 'no_access');
         continue;
@@ -243,11 +291,11 @@ export function createRealtime(options: {
     );
   }
 
-  function recordVersion(artifactId: string, reason = 'idle', createdByUserId: string | null = null): void {
+  function recordVersion(artifactId: string, reason = 'idle', createdByUserId: string | null = null, actor?: EventActor): void {
     try {
       const current = artifacts.get(artifactId);
-      artifacts.writeSnapshot(artifactId, current.content, { version: true, reason, createdByUserId });
-      comments.relocateAll(artifactId, current.content, 'doc');
+      artifacts.writeSnapshot(artifactId, current.content, { version: true, reason, createdByUserId, ...(actor ? { actor } : {}) });
+      comments.relocateAll(artifactId, current.content, current.type);
     } catch (error) {
       // The doc may have been deleted while it was idle. Nothing to keep then.
       logger.debug('realtime.version_skipped', { artifactId, error: String(error) });
@@ -264,15 +312,10 @@ export function createRealtime(options: {
       overQuota.delete(artifactId);
       return;
     }
-    // Whatever a client sent, only safe links and images are kept. A client
-    // could write any attribute straight into the Yjs state, bypassing the
-    // editor that would normally refuse it.
-    const json = yDocToDoc(document);
-    const { doc: clean, report } = sanitizeDoc(json);
-    if (report.droppedLinks + report.droppedImages + report.droppedBlocks > 0) {
-      applyDocToYDoc(document, clean, 'server:sanitize');
-      logger.info('realtime.sanitized', { artifactId, ...report });
-    }
+    // The type cleans what a client may have written straight into the Yjs
+    // state, and reads off its text snapshot and anchor ids in one pass.
+    const settled = liveOf(artifactId).settle(document);
+    if (settled.dropped) logger.info('realtime.sanitized', { artifactId, ...settled.dropped });
 
     // Stored whatever its size: what people already typed is never thrown
     // away here. Growth past the limits is refused as it arrives (beforeSync).
@@ -283,15 +326,15 @@ export function createRealtime(options: {
       .run();
     docSizes.set(artifactId, state.byteLength);
 
-    const written = artifacts.writeSnapshot(artifactId, docToMarkdown(clean), { version: false });
+    const written = artifacts.writeSnapshot(artifactId, settled.snapshot, { version: false });
     try {
       artifacts.requireStorage(written.ownerId, 0);
       overQuota.delete(artifactId);
     } catch {
       overQuota.add(artifactId);
     }
-    // Block ids are stable, so this only notices blocks that were deleted (or restored).
-    comments.relocateBlocks(artifactId, new Set(blockIdsOf(clean)));
+    // Ids are stable, so this only notices blocks (or widgets) deleted or restored.
+    comments.relocateLiveTargets(artifactId, settled.anchorTargets);
     scheduleVersion(artifactId);
   }
 
@@ -301,8 +344,19 @@ export function createRealtime(options: {
     maxDebounce: 10_000,
     quiet: true,
 
-    async onAuthenticate({ documentName, context, connectionConfig }) {
-      const access = accessFor(documentName, context.user, context.cookies);
+    async onAuthenticate({ documentName, context, connectionConfig, token }) {
+      // A frame on another origin has no cookie here; it sends the session
+      // token its launch gave it, which only a host session can be.
+      if (!context.user && token && options.hosts) {
+        const found = options.hosts.sessionByToken(token);
+        const caller = found ? options.hosts.callerForSession(found.session, found.user) : null;
+        if (found && caller) {
+          context.user = found.user;
+          context.caller = caller;
+          context.sessionToken = token;
+        }
+      }
+      const access = accessFor(documentName, context.caller ?? context.user, context.cookies);
       // The same answer whether it does not exist or is not theirs.
       if (!access) throw new Error('not_found');
       connectionConfig.readOnly = access.readOnly;
@@ -331,20 +385,24 @@ export function createRealtime(options: {
         });
       }
 
-      if (context.suggestOnly && context.user) {
-        const problem = checkSuggestOnlyUpdate(document, payload, {
+      const live = liveOf(documentName);
+      if (context.user && (context.suggestOnly || live.guardsEditors)) {
+        const problem = live.guard(document, payload, {
           id: context.user.id,
           name: context.user.displayName ?? context.user.email,
+          role: context.suggestOnly ? 'commenter' : 'editor',
         });
         if (problem) {
           // Closing refuses the update before it is applied to anybody's copy.
-          throw Object.assign(new Error(problem), { code: 4403, reason: 'suggest_only' });
+          throw Object.assign(new Error(problem), { code: 4403, reason: context.suggestOnly ? 'suggest_only' : 'refused' });
         }
       }
       docSizes.set(documentName, size);
     },
 
     async onLoadDocument({ documentName, document }) {
+      const live = liveOf(documentName);
+      liveDrivers.set(documentName, live);
       const stored = db
         .select()
         .from(artifactYdocs)
@@ -355,8 +413,8 @@ export function createRealtime(options: {
         docSizes.set(documentName, stored.state.byteLength);
         return document;
       }
-      // First time live: seed it from the Markdown it was created with.
-      const seed = docToYDoc(markdownToDoc(artifacts.get(documentName).content));
+      // First time live: seed it from the text it was created with.
+      const seed = live.seed(artifacts.get(documentName).content);
       Y.applyUpdate(document, Y.encodeStateAsUpdate(seed));
       return document;
     },
@@ -366,6 +424,7 @@ export function createRealtime(options: {
     },
 
     async afterUnloadDocument({ documentName }) {
+      liveDrivers.delete(documentName);
       docSizes.delete(documentName);
       overQuota.delete(documentName);
     },
@@ -375,7 +434,7 @@ export function createRealtime(options: {
 
   function onUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void {
     const url = new URL(request.url ?? '/', allowedOrigin);
-    if (url.pathname !== REALTIME_PATH) return; // Somebody else's upgrade.
+    if (url.pathname !== realtimePath) return; // Somebody else's upgrade.
 
     // A page on another site must not open a socket with this person's cookie.
     const origin = request.headers.origin;
@@ -386,7 +445,14 @@ export function createRealtime(options: {
     }
 
     const token = cookieValue(request.headers.cookie, SESSION_COOKIE);
-    const user = token ? auth.authenticateSession(token) : null;
+    const found = token ? auth.authenticateSessionDetail(token) : null;
+    let user = found?.user ?? null;
+    let caller: Caller | null = null;
+    if (found?.session.hostId) {
+      // A host's session counts only as the host caller it stands for.
+      caller = options.hosts?.callerForSession(found.session, found.user) ?? null;
+      if (!caller) user = null;
+    }
 
     sockets.handleUpgrade(request, socket, head, (ws) => {
       const headers = new Headers();
@@ -396,6 +462,7 @@ export function createRealtime(options: {
       const fetchRequest = new Request(url, { headers });
       const connection = hocuspocus.handleConnection(ws, fetchRequest, {
         user,
+        caller,
         cookies: request.headers.cookie,
         sessionToken: token,
       });
@@ -415,7 +482,7 @@ export function createRealtime(options: {
     if (hocuspocus.documents.has(artifactId)) {
       const connection = await hocuspocus.openDirectConnection(artifactId, { user: null });
       try {
-        await connection.transact((document) => applyMarkdownToYDoc(document, markdown, 'server:replace'));
+        await connection.transact((document) => liveOf(artifactId).replace(document, markdown));
       } finally {
         await connection.disconnect();
       }
@@ -427,10 +494,12 @@ export function createRealtime(options: {
     if (!stored) return;
     const document = new Y.Doc();
     Y.applyUpdate(document, new Uint8Array(stored.state));
-    applyMarkdownToYDoc(document, markdown, 'server:replace');
+    const live = liveOf(artifactId);
+    live.replace(document, markdown);
+    const { anchorTargets } = live.settle(document);
     const state = Buffer.from(Y.encodeStateAsUpdate(document));
     db.update(artifactYdocs).set({ state, updatedAt: nowIso() }).where(eq(artifactYdocs.artifactId, artifactId)).run();
-    comments.relocateBlocks(artifactId, new Set(blockIdsOf(yDocToDoc(document))));
+    comments.relocateLiveTargets(artifactId, anchorTargets);
   }
 
   function readDoc(artifactId: string): JSONContent {
@@ -470,19 +539,58 @@ export function createRealtime(options: {
     return result;
   }
 
-  async function applyOps(artifactId: string, ops: DocOp[], options: ApplyOptions): Promise<OpResult> {
+  async function applyBatch<T extends { ok: boolean }>(
+    artifactId: string,
+    change: (document: Y.Doc) => T,
+    version: { reason: string; userId: string | null; actor?: EventActor } | false,
+  ): Promise<T> {
     const result = await transact(artifactId, (document) => {
-      const outcome = applyDocOps(document, ops, options);
+      const outcome = change(document);
       // Written now rather than at the next debounce, so the snapshot, the
       // version below and any reply about this change all agree.
       if (outcome.ok) store(artifactId, document);
       return outcome;
     });
-    if (result.ok) {
-      const reason = options.author.kind === 'user' ? 'saved' : options.author.kind;
-      recordVersion(artifactId, reason, options.author.kind === 'user' ? options.author.id : null);
-    }
+    if (result.ok && version) recordVersion(artifactId, version.reason, version.userId, version.actor);
     return result;
+  }
+
+  /** Doc ops, for callers that hold DocOps; the kernel uses applyBatch. */
+  async function applyOps(artifactId: string, ops: DocOp[], options: ApplyOptions): Promise<OpResult> {
+    const driver = driverFor('doc');
+    const outcome: OpsOutcome = await applyBatch(
+      artifactId,
+      (document) =>
+        driver.ops!.apply(document, ops, {
+          mode: options.mode,
+          author: options.author,
+          ...(options.threadId ? { threadId: options.threadId } : {}),
+          ...(options.ifRevision !== undefined ? { baseRevision: options.ifRevision } : {}),
+        }),
+      {
+        reason: options.author.kind === 'user' ? 'saved' : options.author.kind,
+        userId: options.author.kind === 'user' ? options.author.id : null,
+      },
+    );
+    return {
+      ok: outcome.ok,
+      applied: outcome.applied,
+      errors: outcome.errors.map((error) => ({
+        index: error.index,
+        rule: error.rule,
+        message: error.message,
+        ...(error.blockId ? { blockId: error.blockId } : {}),
+      })),
+      suggestionIds: outcome.suggestionIds,
+      revision: outcome.revision,
+    };
+  }
+
+  async function snapshotState(artifactId: string): Promise<Y.Doc> {
+    const update = await transact(artifactId, (document) => Y.encodeStateAsUpdate(document));
+    const copy = new Y.Doc();
+    Y.applyUpdate(copy, update);
+    return copy;
   }
 
   artifacts.onDocReplaced = (artifactId, markdown) => {
@@ -496,6 +604,8 @@ export function createRealtime(options: {
     readDoc,
     transact,
     applyOps,
+    applyBatch,
+    snapshotState,
     hocuspocus,
     attach(server) {
       server.on('upgrade', onUpgrade);
@@ -517,6 +627,9 @@ export function createRealtime(options: {
       }
     },
     revalidate,
+    announce(artifactId, message) {
+      hocuspocus.documents.get(artifactId)?.broadcastStateless(JSON.stringify(message));
+    },
     async flush() {
       // Store every open doc now, synchronously, rather than wait for the
       // debounced stores, which would land after this returns.

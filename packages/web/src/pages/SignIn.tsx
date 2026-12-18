@@ -17,6 +17,7 @@
  * gives away what the server took care not to.
  */
 
+import { instanceUrl, withBase } from '../base-path';
 import { useEffect, useRef, useState } from 'react';
 import { endpoints, ApiError, type SignInMethods } from '../api.js';
 import { Button, TextInput, ErrorNote, Field } from '../components/primitives.js';
@@ -77,7 +78,7 @@ export function SignIn({ redirectTo }: { redirectTo: string | null }) {
       const result = await endpoints.verifyCode(email.trim(), code);
       // A full load rather than a client-side route change: the session cookie
       // is new, and the artifact page is served by the server.
-      window.location.assign(result.redirectTo ?? redirectTo ?? '/');
+      window.location.assign(withBase(result.redirectTo ?? redirectTo ?? '/'));
     } catch (error) {
       setProblem(
         error instanceof ApiError
@@ -138,9 +139,9 @@ export function SignIn({ redirectTo }: { redirectTo: string | null }) {
         <>
           <Or />
           <a
-            href={`/auth/google/start${
+            href={withBase(`/auth/google/start${
               redirectTo ? `?redirectTo=${encodeURIComponent(redirectTo)}` : ''
-            }`}
+            }`)}
             className="flex h-8 w-full items-center justify-center gap-2 rounded-[--radius] border border-line bg-surface text-[13px] font-medium text-ink transition-colors duration-100 hover:bg-sunken"
           >
             <GoogleMark />
@@ -219,7 +220,7 @@ export function SignIn({ redirectTo }: { redirectTo: string | null }) {
           </header>
 
           <div className="rounded-[--radius-lg] border border-line bg-surface p-5 shadow-[--shadow-pop]">
-            <SetupGuide instance={typeof window !== 'undefined' ? window.location.origin : ''} />
+            <SetupGuide instance={typeof window !== 'undefined' ? instanceUrl() : ''} />
           </div>
 
           <section className="mt-6 px-1">
@@ -239,10 +240,10 @@ export function SignIn({ redirectTo }: { redirectTo: string | null }) {
           {/* Signing in means handing over an address, so what happens to it is
               a link away rather than something to go looking for. */}
           <footer className="mt-7 flex gap-4 px-1 text-[11.5px] text-ink-3">
-            <a href="/privacy" className="transition-opacity hover:opacity-80">
+            <a href={withBase('/privacy')} className="transition-opacity hover:opacity-80">
               Privacy
             </a>
-            <a href="/terms" className="transition-opacity hover:opacity-80">
+            <a href={withBase('/terms')} className="transition-opacity hover:opacity-80">
               Terms
             </a>
           </footer>

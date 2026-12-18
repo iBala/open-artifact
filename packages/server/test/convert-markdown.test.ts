@@ -93,10 +93,11 @@ describe('the real run', () => {
     convertMarkdownToDocs(db(), { dryRun: false });
     const threads = db().select().from(commentThreads).where(eq(commentThreads.artifactId, clean.id)).all();
     expect(threads).toHaveLength(2);
-    const onPassage = threads.find((t) => t.anchorSnippet === 'four weeks')!;
+    const onPassage = threads.find((t) => JSON.parse(t.anchorData).snippet === 'four weeks')!;
     expect(onPassage.anchorKind).toBe('block');
-    expect(onPassage.anchorBlockId).toBeTruthy();
-    expect(onPassage.anchorTo! - onPassage.anchorFrom!).toBe('four weeks'.length);
+    expect(onPassage.anchorTarget).toBeTruthy();
+    const range = JSON.parse(onPassage.anchorData) as { from: number; to: number };
+    expect(range.to - range.from).toBe('four weeks'.length);
     expect(threads.find((t) => t.anchorKind === 'document')).toBeTruthy();
   });
 

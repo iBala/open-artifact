@@ -8,12 +8,13 @@
 
 import type { Hono } from 'hono';
 import type { AppContext, AppEnv } from '../app.js';
-import { requireUser, currentUser } from '../session.js';
+import { requireUser, currentUser, callerOf } from '../session.js';
 import { readJsonObject } from '../body.js';
 import { requireAccess } from '../../artifacts/access.js';
 import { ApiError, notFound } from '../../errors.js';
 import { renderMarkdown } from '../../render/markdown.js';
 import { toPlainMarkdown } from '../../export/markdown.js';
+import { actorOf } from '../../events/bus.js';
 
 const BODY_CAP = 64 * 1024;
 
@@ -32,7 +33,7 @@ export function registerTemplateRoutes(app: Hono<AppEnv>, context: AppContext): 
     const user = c.get('user') ?? null;
     return c.json({
       categories: templates.categories(),
-      templates: templates.list(user?.id ?? null),
+      templates: templates.list(user?.id ?? null, callerOf(c).workspace?.id),
       aiFill: templates.canFillWithAi(),
     });
   });
@@ -62,7 +63,10 @@ export function registerTemplateRoutes(app: Hono<AppEnv>, context: AppContext): 
     if (typeof folderId === 'string' && !folders.list(user.id).folders.some((folder) => folder.id === folderId)) {
       throw notFound('folder');
     }
-    const created = templates.use(user.id, c.req.param('id'), fieldsFrom(body.fields));
+    const created = templates.use(user.id, c.req.param('id'), fieldsFrom(body.fields), {
+      workspaceId: callerOf(c).workspace?.id ?? null,
+      actor: actorOf(callerOf(c)),
+    });
     if (typeof folderId === 'string') folders.file(user.id, created.id, folderId);
     return c.json({ ...created, url: `${config.baseUrl}/a/${created.slug}` }, 201);
   });
@@ -90,7 +94,7 @@ export function registerTemplateRoutes(app: Hono<AppEnv>, context: AppContext): 
   app.post('/api/artifacts/:id/template', requireUser, async (c) => {
     const user = currentUser(c);
     const artifact = artifacts.get(c.req.param('id'));
-    requireAccess(user, sharing.accessFactsFor(artifact), 'view');
+    requireAccess(callerOf(c), sharing.accessFactsFor(artifact), 'view');
     const body = await readJsonObject(c.req.raw, BODY_CAP);
     return c.json(templates.saveFromDoc(user.id, artifact.id, body), 201);
   });

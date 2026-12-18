@@ -362,7 +362,7 @@ function Thread({
           // like a way back to a passage that no longer exists would be a lie
           // the reader only finds out by pressing it.
           <p className="mb-2 border-l-2 border-line py-0.5 pl-2 pr-1 text-[11.5px] leading-snug text-ink-3">
-            {truncate(thread.anchor.snippet, 90)}
+            {truncate(quoteOf(thread.anchor), 90)}
           </p>
         ) : (
           // The quote is the thread's way back to its place. Hovering the card
@@ -382,7 +382,7 @@ function Thread({
             // not look like a panel of five buttons.
             className="mb-2 block w-full rounded-r-[--radius-sm] border-l-2 border-accent py-0.5 pl-2 pr-1 text-left text-[11.5px] leading-snug text-ink-2 transition-colors hover:bg-accent-wash hover:text-ink"
           >
-            {truncate(thread.anchor.snippet, 90)}
+            {truncate(quoteOf(thread.anchor), 90)}
           </button>
         ))}
 
@@ -392,6 +392,8 @@ function Thread({
         <p className="mb-2 text-[11px] leading-snug text-ink-3">
           {thread.anchor.kind === 'element'
             ? 'The element this was about is no longer in the page.'
+            : thread.anchor.kind === 'widget' || thread.anchor.kind === 'datum'
+            ? 'The widget this was about has been deleted.'
             : thread.anchor.kind === 'block'
             ? 'The block this was about has been deleted.'
             : 'The passage this was about is no longer in the document.'}
@@ -786,6 +788,11 @@ const emailOf = (option: MentionOption) =>
  * What to tell the person after their comment went out. Tagging used to fail
  * silently, which is what made it feel broken, so both outcomes get a sentence.
  */
+/** What a positioned thread quotes: its passage, or for a data point, the widget and the point. */
+function quoteOf(anchor: Exclude<CommentThread['anchor'], { kind: 'document' }>): string {
+  return anchor.kind === 'datum' ? `${anchor.snippet}: ${anchor.key}` : anchor.snippet;
+}
+
 export function mentionNoteFor(outcome: MentionOutcome | undefined): string | null {
   if (!outcome) return null;
   if (outcome.shared.length > 0) {

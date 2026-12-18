@@ -10,7 +10,8 @@
  * artifact from the sidebar does not refetch what is already on screen.
  */
 
-import { useEffect, useState, useCallback, createContext, useContext } from 'react';
+import { useEffect, useState, useCallback, createContext, useContext, lazy, Suspense } from 'react';
+import { stripBase } from './base-path';
 import {
   endpoints,
   ApiError,
@@ -49,11 +50,28 @@ export function useAccount(): Account {
 type Status = 'checking' | 'signed-in' | 'signed-out';
 
 export function App() {
+  // The embed view stands alone: no shell, no sign-in screen, its own chunk.
+  const embedId = embedIdOf(stripBase(window.location.pathname));
+  if (embedId !== null) {
+    return (
+      <Suspense fallback={null}>
+        <EmbedScreen id={embedId} />
+      </Suspense>
+    );
+  }
   return (
     <Router>
       <Shell />
     </Router>
   );
+}
+
+const EmbedScreen = lazy(() => import('./embed/EmbedScreen.js'));
+
+/** The id in /embed/<id>; kept here so the shell needn't load the embed chunk to ask. */
+function embedIdOf(path: string): string | null {
+  const match = /^\/embed\/([^/]+)\/?$/.exec(path);
+  return match?.[1] ? safeDecode(match[1]) : null;
 }
 
 function Shell() {

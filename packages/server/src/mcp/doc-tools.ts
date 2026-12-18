@@ -18,11 +18,8 @@ import { and, asc, eq } from 'drizzle-orm';
 import {
   docToMarkdown,
   revisionOf,
-  validateOpShape,
   yDocToDoc,
-  type DocOp,
   type JSONContent,
-  type OpError,
 } from '@open-artifact/doc';
 import { canAccess } from '../artifacts/access.js';
 import type { ArtifactDetail } from '../artifacts/service.js';
@@ -30,8 +27,12 @@ import { artifactYdocs, artifacts as artifactsTable, commentThreads } from '../d
 import { ApiError, notFound } from '../errors.js';
 import type { AppContext } from '../http/app.js';
 import { TemplateService } from '../templates/service.js';
+import { findDriver } from '../types/registry.js';
 import { nowIso } from '../time.js';
+import { actorOf } from '../events/bus.js';
 import { DOC_GUIDE } from './doc-guide.js';
+import type { BatchResult } from '../types/kernel.js';
+import type { OpsError } from '../types/driver.js';
 import {
   checkLimit,
   errorResult,
@@ -43,6 +44,8 @@ import {
   urlFor,
   type McpTool,
   type McpToolContext,
+  callerOfTool,
+  inputSchemaFor,
 } from './kit.js';
 
 /** How many blocks read_doc returns at once unless asked for more. */
@@ -77,7 +80,7 @@ function resolveArtifact(ctx: McpToolContext, reference: string): ArtifactDetail
 function requireDoc(ctx: McpToolContext, reference: string): { artifact: ArtifactDetail; access: AgentDocAccess } {
   const artifact = resolveArtifact(ctx, reference);
   const facts = ctx.sharing.accessFactsFor(artifact);
-  if (!canAccess(ctx.user, facts, 'view')) {
+  if (!canAccess(callerOfTool(ctx), facts, 'view')) {
     throw new ApiError('not_found', 'No doc you can open has that id or link.');
   }
   if (artifact.type !== 'doc') {
@@ -86,9 +89,9 @@ function requireDoc(ctx: McpToolContext, reference: string): { artifact: Artifac
       `That artifact is ${artifact.type}, not a doc. Use get_artifact and update_artifact for it.`,
     );
   }
-  const access: AgentDocAccess = canAccess(ctx.user, facts, 'edit')
+  const access: AgentDocAccess = canAccess(callerOfTool(ctx), facts, 'edit')
     ? 'edit'
-    : canAccess(ctx.user, facts, 'comment')
+    : canAccess(callerOfTool(ctx), facts, 'comment')
       ? 'suggest'
       : 'read';
   return { artifact, access };
@@ -124,13 +127,9 @@ async function liveDoc(ctx: McpToolContext, artifactId: string): Promise<JSONCon
 const docJson = (document: Y.Doc): JSONContent => yDocToDoc(document);
 
 function requireOwnFolder(ctx: McpToolContext, folderId: string): void {
-  if (!app(ctx).folders.list(ctx.user.id).folders.some((folder) => folder.id === folderId)) {
+  if (!app(ctx).folders.list(ctx.user.id, callerOfTool(ctx).workspace?.id).folders.some((folder) => folder.id === folderId)) {
     throw notFound('folder');
   }
-}
-
-function agentName(ctx: McpToolContext): string {
-  return ctx.connection.label || 'Agent';
 }
 
 function describeAccess(access: AgentDocAccess, mode: 'suggest' | 'direct'): string {
@@ -158,7 +157,7 @@ const docGuide: McpTool = {
     'Read the authoring guide for Open Artifact docs: every block and its extended Markdown, ' +
     'which structure suits which kind of doc, and how to edit by block id. Call it once per ' +
     'session before you create or edit a doc.',
-  inputSchema: { type: 'object', properties: {} },
+  inputSchema: inputSchemaFor('doc_guide'),
   run() {
     return textResult(DOC_GUIDE);
   },
@@ -177,19 +176,7 @@ const createDoc: McpTool = {
     'Create a new doc, private to you until you share it, from extended Markdown or from a ' +
     'template (see list_templates), and optionally file it in one of your folders. Read doc_guide ' +
     'first so the doc uses the right blocks. Returns its link and id.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      markdown: { type: 'string', description: 'The doc, in extended Markdown. Start with a # title.' },
-      template_id: { type: 'string', description: 'Start from this template instead of markdown.' },
-      fields: {
-        type: 'object',
-        description: "Values for the template's fields, by key.",
-        additionalProperties: { type: 'string' },
-      },
-      folder_id: { type: 'string', description: 'One of your folders, from list_folders.' },
-    },
-  },
+  inputSchema: inputSchemaFor('create_doc'),
   run(args, ctx) {
     const markdown = optionalArgString(args, 'markdown');
     const templateId = optionalArgString(args, 'template_id');
@@ -204,10 +191,21 @@ const createDoc: McpTool = {
 
     let created: ArtifactDetail;
     if (templateId !== undefined) {
-      created = templatesOf(ctx).use(ctx.user.id, templateId, readFields(args), { connectionId: ctx.connection.id });
+      created = templatesOf(ctx).use(ctx.user.id, templateId, readFields(args), {
+        connectionId: ctx.connection.id,
+        workspaceId: callerOfTool(ctx).workspace?.id ?? null,
+        actor: actorOf(callerOfTool(ctx)),
+      });
     } else {
       requireWithinContentCap(markdown!);
-      created = ctx.artifacts.create({ ownerId: ctx.user.id, connectionId: ctx.connection.id, type: 'doc', content: markdown! });
+      created = ctx.artifacts.create({
+        ownerId: ctx.user.id,
+        connectionId: ctx.connection.id,
+        type: 'doc',
+        content: markdown!,
+        workspaceId: callerOfTool(ctx).workspace?.id ?? null,
+        actor: actorOf(callerOfTool(ctx)),
+      });
     }
     if (folderId !== undefined) app(ctx).folders.file(ctx.user.id, created.id, folderId);
 
@@ -234,22 +232,7 @@ const readDoc: McpTool = {
     'Read a doc you can open, by id or link, as extended Markdown with each block\'s id shown as ' +
     '<!-- b:id --> (or as JSON). Read before you edit: edit_doc addresses blocks by these ids. ' +
     'Long docs come in pages of blocks; pass section to read just one heading\'s part.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      doc: { type: 'string', description: 'The doc id, or its link.' },
-      format: { type: 'string', enum: ['markdown', 'json'], description: 'Defaults to markdown.' },
-      section: { type: 'string', description: 'A heading\'s text: only that heading and what sits under it.' },
-      offset: { type: 'integer', description: 'The first block to return, counted from 0.' },
-      limit: { type: 'integer', description: `How many blocks. Defaults to ${DEFAULT_BLOCK_PAGE}.` },
-      suggestions: {
-        type: 'string',
-        enum: ['hide', 'show_accepted'],
-        description: 'Pending suggestions: hide them (default) or read as if all were accepted.',
-      },
-    },
-    required: ['doc'],
-  },
+  inputSchema: inputSchemaFor('read_doc'),
   async run(args, ctx) {
     const { artifact, access } = requireDoc(ctx, requireArgString(args, 'doc'));
     const format = optionalArgString(args, 'format') ?? 'markdown';
@@ -320,65 +303,45 @@ const editDoc: McpTool = {
     'see doc_guide). The batch lands whole or not at all. Changes arrive as suggestions a person ' +
     'accepts or rejects, unless you pass mode "direct" and the owner allows it. Pass the thread_id ' +
     'of the comment you are acting on, and if_revision from read_doc.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      doc: { type: 'string', description: 'The doc id, or its link.' },
-      ops: { type: 'array', items: { type: 'object' }, description: 'The ops, in order.' },
-      mode: { type: 'string', enum: ['suggest', 'direct'], description: 'Defaults to suggest.' },
-      if_revision: { type: 'string', description: 'Refuse the batch if the doc changed since this revision.' },
-      thread_id: { type: 'string', description: 'The comment thread these changes answer.' },
-    },
-    required: ['doc', 'ops'],
-  },
+  inputSchema: inputSchemaFor('edit_doc'),
   async run(args, ctx) {
     const { artifact, access } = requireDoc(ctx, requireArgString(args, 'doc'));
     if (access === 'read') {
       throw new ApiError('forbidden', 'You can read this doc but not change it. Ask its owner for comment or edit access.');
     }
-    app(ctx).pages.requireUnlocked(artifact.id);
     const mode = optionalArgString(args, 'mode') ?? 'suggest';
     if (mode !== 'suggest' && mode !== 'direct') throw new ApiError('validation_failed', 'mode must be "suggest" or "direct".');
-    if (mode === 'direct') {
-      if (access !== 'edit') {
-        throw new ApiError('forbidden', 'You can suggest changes to this doc but not edit it directly. Send the same ops in suggest mode.');
-      }
-      if (aiEditModeOf(ctx, artifact.id) !== 'direct') {
-        throw new ApiError(
-          'forbidden',
-          "This doc's owner lets agents suggest changes only. Send the same ops in suggest mode; a person will accept them.",
-        );
-      }
-    }
-    const raw = args.ops;
-    if (!Array.isArray(raw)) throw new ApiError('validation_failed', 'ops must be a list of ops (see doc_guide).');
-    const shapeErrors = raw.map((op, index) => validateOpShape(op, index)).filter((e): e is OpError => e !== null);
-    if (shapeErrors.length) return errorResult(describeErrors(shapeErrors));
-
+    if (!Array.isArray(args.ops)) throw new ApiError('validation_failed', 'ops must be a list of ops (see doc_guide).');
     const threadId = optionalArgString(args, 'thread_id');
-    if (threadId !== undefined && app(ctx).comments.artifactIdFor(threadId) !== artifact.id) {
-      throw new ApiError('validation_failed', 'That thread is on a different doc.');
-    }
 
     const limited = checkLimit(ctx, 'publish', ctx.config.limits.publishesPerHour);
     if (limited) return limited;
 
-    await liveDoc(ctx, artifact.id); // Pins ids on a doc nobody has opened yet.
-    const result = await app(ctx).realtime.applyOps(artifact.id, raw as DocOp[], {
-      mode,
-      author: { id: ctx.connection.id, kind: 'agent', name: agentName(ctx) },
-      ...(threadId ? { threadId } : {}),
-      ...(typeof args.if_revision === 'string' ? { ifRevision: args.if_revision } : {}),
-    });
-    if (!result.ok) return errorResult(describeErrors(result.errors));
+    let result: BatchResult;
+    try {
+      // One pipeline for every type's ops: access, lock, mode, shape,
+      // idempotency, revision, apply, version and events (types/kernel.ts).
+      result = await app(ctx).kernel.applyBatch(artifact.id, callerOfTool(ctx), args.ops, {
+        mode,
+        ...(threadId !== undefined ? { thread_id: threadId } : {}),
+        ...(typeof args.if_revision === 'string' ? { base_revision: args.if_revision } : {}),
+        ...(typeof args.idempotency_key === 'string' ? { idempotency_key: args.idempotency_key } : {}),
+        ...(args.dry_run === true ? { dry_run: true } : {}),
+      });
+    } catch (error) {
+      const errors = error instanceof ApiError ? (error.details?.errors as OpsError[] | undefined) : undefined;
+      if (errors) return errorResult(describeErrors(errors));
+      throw error;
+    }
 
-    const what =
-      mode === 'suggest'
+    const what = result.dryRun
+      ? `Dry run: the batch is valid and would make ${result.applied} change(s). Nothing was changed.`
+      : mode === 'suggest'
         ? `Proposed ${result.applied} change(s) as suggestions for a person to accept (${result.suggestionIds.length} suggestion(s)).`
         : `Applied ${result.applied} change(s) directly.`;
     return textResult(
       `${what}\nrevision: ${result.revision}\nLink: ${urlFor(ctx, artifact.slug)}` +
-        (threadId ? '\nNow reply_to_comment on the thread to say what you changed.' : ''),
+        (threadId && !result.dryRun ? '\nNow reply_to_comment on the thread to say what you changed.' : ''),
     );
   },
 };
@@ -395,18 +358,12 @@ const listTemplates: McpTool = {
   description:
     'List the doc templates (built-in and your own) with their fields, optionally by category or ' +
     'search. Start letters, invoices, PRDs and similar from a template rather than from scratch.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      category: { type: 'string' },
-      query: { type: 'string', description: 'Words to look for in the title or description.' },
-    },
-  },
+  inputSchema: inputSchemaFor('list_templates'),
   run(args, ctx) {
     const category = optionalArgString(args, 'category');
     const query = optionalArgString(args, 'query')?.toLowerCase();
     const list = templatesOf(ctx)
-      .list(ctx.user.id)
+      .list(ctx.user.id, callerOfTool(ctx).workspace?.id)
       .filter((template) => !category || template.category === category)
       .filter((template) => !query || `${template.title} ${template.description}`.toLowerCase().includes(query));
     if (list.length === 0) return textResult('No templates match. Leave out category and query to see them all.');
@@ -435,15 +392,7 @@ const createFromTemplate: McpTool = {
   description:
     "Create a new doc from a template, filling its fields (see list_templates for each template's " +
     'fields). Fields you leave out stay as marked gaps for a person to fill. Returns its link and id.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      template_id: { type: 'string' },
-      fields: { type: 'object', additionalProperties: { type: 'string' } },
-      folder_id: { type: 'string', description: 'One of your folders, from list_folders.' },
-    },
-    required: ['template_id'],
-  },
+  inputSchema: inputSchemaFor('create_from_template'),
   run(args, ctx) {
     return createDoc.run({ template_id: args.template_id, fields: args.fields, folder_id: args.folder_id }, ctx);
   },
@@ -459,9 +408,9 @@ const listFolders: McpTool = {
     openWorldHint: false,
   },
   description: 'List your folders, nested, with their ids and how many artifacts each holds. Folders are private to you.',
-  inputSchema: { type: 'object', properties: {} },
+  inputSchema: inputSchemaFor('list_folders'),
   run(_args, ctx) {
-    const { folders, items } = app(ctx).folders.list(ctx.user.id);
+    const { folders, items } = app(ctx).folders.list(ctx.user.id, callerOfTool(ctx).workspace?.id);
     if (folders.length === 0) return textResult('You have no folders yet. Make them in the sidebar.');
     const counts = new Map<string, number>();
     for (const item of items) counts.set(item.folderId, (counts.get(item.folderId) ?? 0) + 1);
@@ -489,17 +438,10 @@ const fileArtifact: McpTool = {
   description:
     'Put an artifact you can open into one of your folders, or take it out with folder_id null. ' +
     'Folders are your own way of keeping things; filing changes nobody\'s access.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      artifact_id: { type: 'string', description: 'The artifact id, or its link.' },
-      folder_id: { type: ['string', 'null'], description: 'A folder from list_folders, or null to unfile.' },
-    },
-    required: ['artifact_id', 'folder_id'],
-  },
+  inputSchema: inputSchemaFor('file_artifact'),
   run(args, ctx) {
     const artifact = resolveArtifact(ctx, requireArgString(args, 'artifact_id'));
-    if (!canAccess(ctx.user, ctx.sharing.accessFactsFor(artifact), 'view')) {
+    if (!canAccess(callerOfTool(ctx), ctx.sharing.accessFactsFor(artifact), 'view')) {
       throw new ApiError('not_found', 'No artifact you can open has that id or link.');
     }
     const folderId = args.folder_id;
@@ -538,8 +480,8 @@ export function docForThread(
 ): ArtifactDetail | null {
   const artifactId = ctx.comments.artifactIdFor(threadId);
   const artifact = ctx.artifacts.get(artifactId);
-  if (artifact.type !== 'doc') return null;
-  if (!canAccess(ctx.user, ctx.sharing.accessFactsFor(artifact), action)) {
+  if (!opsTyped(artifact.type)) return null;
+  if (!canAccess(callerOfTool(ctx), ctx.sharing.accessFactsFor(artifact), action)) {
     throw new ApiError('not_found', 'No comment thread you can reach has that id.');
   }
   return artifact;
@@ -548,11 +490,19 @@ export function docForThread(
 /** Same, by artifact reference, for list_comments. Null when it is not a doc. */
 export function docForComments(ctx: McpToolContext, reference: string): ArtifactDetail | null {
   const artifact = resolveArtifact(ctx, reference);
-  if (artifact.type !== 'doc') return null;
-  if (!canAccess(ctx.user, ctx.sharing.accessFactsFor(artifact), 'view')) {
+  if (!opsTyped(artifact.type)) return null;
+  if (!canAccess(callerOfTool(ctx), ctx.sharing.accessFactsFor(artifact), 'view')) {
     throw new ApiError('not_found', 'No doc you can open has that id or link.');
   }
   return artifact;
+}
+
+/**
+ * Docs and dashboards: types reached with the person's own access (and edited
+ * by ops), rather than only through the connection that published them.
+ */
+function opsTyped(type: string): boolean {
+  return !!findDriver(type)?.ops;
 }
 
 /** Threads anywhere that people asked this person's agent to handle, oldest first. */
@@ -569,7 +519,7 @@ export function threadsWaitingForAgent(ctx: McpToolContext): { artifact: Artifac
   for (const [artifactId, threadIds] of byArtifact) {
     const artifact = ctx.artifacts.get(artifactId);
     // Access can have been taken away since the request was made.
-    if (canAccess(ctx.user, ctx.sharing.accessFactsFor(artifact), 'view')) out.push({ artifact, threadIds });
+    if (canAccess(callerOfTool(ctx), ctx.sharing.accessFactsFor(artifact), 'view')) out.push({ artifact, threadIds });
   }
   return out;
 }
@@ -607,7 +557,7 @@ function readFields(args: Record<string, unknown>): Record<string, string> {
   return fields;
 }
 
-function describeErrors(errors: OpError[]): string {
+function describeErrors(errors: OpsError[]): string {
   return (
     'Nothing was changed: the batch lands whole or not at all.\n' +
     errors

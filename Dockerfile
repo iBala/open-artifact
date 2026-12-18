@@ -27,14 +27,16 @@ WORKDIR /app
 COPY pnpm-workspace.yaml pnpm-lock.yaml package.json ./
 COPY packages/shared/package.json packages/shared/
 COPY packages/doc/package.json packages/doc/
+COPY packages/dashboard/package.json packages/dashboard/
 COPY packages/server/package.json packages/server/
 COPY packages/web/package.json packages/web/
 COPY packages/cli/package.json packages/cli/
-RUN pnpm install --frozen-lockfile --filter @open-artifact/shared --filter @open-artifact/doc --filter @open-artifact/server --filter @open-artifact/web
+RUN pnpm install --frozen-lockfile --filter @open-artifact/shared --filter @open-artifact/doc --filter @open-artifact/dashboard --filter @open-artifact/server --filter @open-artifact/web
 
 COPY tsconfig.base.json ./
 COPY packages/shared packages/shared
 COPY packages/doc packages/doc
+COPY packages/dashboard packages/dashboard
 COPY packages/server packages/server
 COPY packages/web packages/web
 
@@ -43,6 +45,7 @@ COPY packages/web packages/web
 # means there is no separate static host to run.
 RUN pnpm --filter @open-artifact/shared build \
  && pnpm --filter @open-artifact/doc build \
+ && pnpm --filter @open-artifact/dashboard build \
  && pnpm --filter @open-artifact/web build \
  && pnpm --filter @open-artifact/server build
 
@@ -69,7 +72,7 @@ RUN pnpm --filter @open-artifact/server deploy --prod --legacy /runtime \
       if(realpathSync(p)!==p) throw new Error('shared is still a symlink: '+realpathSync(p)); \
       console.log('runtime node_modules is self-contained');" \
  && node -e "const {realpathSync}=require('fs'); \
-      for (const name of ['shared','doc']) { \
+      for (const name of ['shared','doc','dashboard']) { \
         const real=realpathSync('/runtime/node_modules/@open-artifact/'+name); \
         if(!real.startsWith('/runtime/')) throw new Error(name+' resolves outside the runtime tree: '+real); \
       } \
@@ -122,7 +125,7 @@ COPY --from=build --chown=app:app /app/packages/server/public ./public
 # longer exists: a link that only resolved in the build stage fails the build,
 # not the first boot. (pnpm deploy installs @open-artifact/doc into the
 # runtime's own .pnpm store, behind a relative link; that is fine.)
-RUN node --input-type=module -e "await import('@open-artifact/shared'); await import('@open-artifact/doc'); console.log('runtime packages load');"
+RUN node --input-type=module -e "await import('@open-artifact/shared'); await import('@open-artifact/doc'); await import('@open-artifact/dashboard'); console.log('runtime packages load');"
 
 # Where the database lives. Mounted as a volume in production; backing this one
 # file up is backing up everything.

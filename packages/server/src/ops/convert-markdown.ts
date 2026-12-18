@@ -12,6 +12,7 @@
  * Running it again is safe: what was converted is no longer Markdown.
  */
 
+import { storedOf } from '../comments/service.js';
 import { and, eq, inArray } from 'drizzle-orm';
 import * as Y from 'yjs';
 import {
@@ -78,13 +79,16 @@ export function convertMarkdownToDocs(db: Db, options: ConvertOptions): ConvertR
     }
 
     const threads = db.select().from(commentThreads).where(eq(commentThreads.artifactId, row.id)).all();
-    const anchors = threads.map((thread) => ({
-      id: thread.id,
-      anchor: thread.anchorKind === 'text' && thread.anchorSnippet
-        ? findBlockAnchor(check.doc, thread.anchorSnippet)
-        : null,
-      wasPositioned: thread.anchorKind !== 'document',
-    }));
+    const anchors = threads.map((thread) => {
+      const stored = storedOf(thread);
+      const snippet = typeof stored.data.snippet === 'string' ? stored.data.snippet : '';
+      return {
+        id: thread.id,
+        snippet,
+        anchor: stored.kind === 'heading' && snippet ? findBlockAnchor(check.doc, snippet) : null,
+        wasPositioned: stored.kind !== 'document',
+      };
+    });
     const item: ConvertedItem = {
       id: row.id,
       title: row.title,
@@ -120,10 +124,14 @@ export function convertMarkdownToDocs(db: Db, options: ConvertOptions): ConvertR
           .values({ artifactId: row.id, state, updatedAt: timestamp })
           .onConflictDoUpdate({ target: artifactYdocs.artifactId, set: { state, updatedAt: timestamp } })
           .run();
-        for (const { id, anchor, wasPositioned } of anchors) {
+        for (const { id, anchor, wasPositioned, snippet } of anchors) {
           if (anchor) {
             tx.update(commentThreads)
-              .set({ anchorKind: 'block', anchorBlockId: anchor.blockId, anchorFrom: anchor.from, anchorTo: anchor.to })
+              .set({
+                anchorKind: 'block',
+                anchorTarget: anchor.blockId,
+                anchorData: JSON.stringify({ snippet, from: anchor.from, to: anchor.to }),
+              })
               .where(eq(commentThreads.id, id))
               .run();
           } else if (wasPositioned) {

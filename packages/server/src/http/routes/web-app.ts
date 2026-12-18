@@ -65,7 +65,7 @@ const CONTENT_TYPES: Record<string, string> = {
  * `style-src` allows inline because React writes style attributes, and
  * `connect-src 'self'` is all the app needs — it talks only to its own API.
  */
-function policyFor(scriptHashes: string[]): string {
+function policyFor(scriptHashes: string[], frameAncestors: string[] = []): string {
   return [
     "default-src 'self'",
     // Hashes rather than 'unsafe-inline': the shell runs one small blocking
@@ -82,6 +82,9 @@ function policyFor(scriptHashes: string[]): string {
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
+    // No other site may frame the app (clickjacking). Only the embed view
+    // (/embed/:id) adds its host's registered origins.
+    `frame-ancestors ${["'self'", ...frameAncestors].join(' ')}`,
   ].join('; ');
 }
 
@@ -116,8 +119,10 @@ export function registerWebAppRoutes(app: Hono<AppEnv>, context: AppContext): vo
     return;
   }
 
+  const { basePath } = context.config;
   const shell = readFileSync(indexPath, 'utf8');
-  const policy = policyFor(inlineScriptHashes(shell));
+  const hashes = inlineScriptHashes(shell);
+  const policy = policyFor(hashes);
 
   app.get('*', async (c, next) => {
     const requestPath = new URL(c.req.url).pathname;
@@ -142,7 +147,18 @@ export function registerWebAppRoutes(app: Hono<AppEnv>, context: AppContext): vo
     c.header('X-Content-Type-Options', 'nosniff');
     c.header('Content-Security-Policy', policy);
 
-    const document = readFileSync(indexPath, 'utf8');
+    const document = shellUnder(readFileSync(indexPath, 'utf8'), basePath);
+
+    // The embed view: the same app, framed by a host. Who may frame it, and
+    // whom it may talk to over postMessage, are the registered origins of the
+    // host it names, and nobody else (DASHBOARDS_PRD.md §7).
+    if (embedIdIn(requestPath) !== null) {
+      const hostId = c.req.query('host');
+      const origins = hostId ? context.hosts.allowedOriginsOf(hostId).filter(isOrigin) : [];
+      c.header('Content-Security-Policy', policyFor(hashes, origins));
+      return c.html(withEmbedOrigins(document, origins));
+    }
+
     const slug = artifactSlugIn(requestPath);
     if (slug === null) return c.html(document);
 
@@ -163,6 +179,43 @@ export function registerWebAppRoutes(app: Hono<AppEnv>, context: AppContext): vo
     const requiresVerification = context.sharing.accessFactsFor(artifact).requireVerification === true;
     return c.html(applyPreview(document, previewFor(artifact, nowIso(), { requiresVerification }), canonical));
   });
+}
+
+/**
+ * The built document as served under a base path. The build is relative
+ * ("./assets/…"); here it becomes absolute under the base path, which at the
+ * root is byte for byte the document of a root build. Under a path, the app
+ * also learns it from a meta tag (src/base-path.ts in the web app).
+ */
+export function shellUnder(document: string, basePath: string): string {
+  const absolute = document.replace(/(\s(?:src|href))="\.\//g, `$1="${basePath}/`);
+  if (!basePath) return absolute;
+  return absolute.replace(/<head>/i, `<head>\n    <meta name="oa-base-path" content="${escapeAttribute(basePath)}" />`);
+}
+
+/** The embed view's id, from /embed/<id>, or null for any other screen. */
+export function embedIdIn(requestPath: string): string | null {
+  const match = /^\/embed\/([^/]+)\/?$/.exec(requestPath);
+  return match?.[1] ? decodeURIComponent(match[1]) : null;
+}
+
+/** The origins the embed may post to and hear from, for the app to read. */
+function withEmbedOrigins(document: string, origins: string[]): string {
+  return document.replace(/<head>/i, `<head>\n    <meta name="oa-embed-origins" content="${escapeAttribute(origins.join(' '))}" />`);
+}
+
+/** Exactly scheme://host[:port], so nothing else can ride into the CSP. */
+function isOrigin(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (url.protocol === 'https:' || url.protocol === 'http:') && url.origin === value;
+  } catch {
+    return false;
+  }
+}
+
+function escapeAttribute(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 /**

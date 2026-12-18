@@ -10,7 +10,8 @@
 
 import { and, eq, isNull } from 'drizzle-orm';
 import type { Db } from '../db/index.js';
-import { folders, folderItems, type FolderRow } from '../db/schema.js';
+import { artifacts, folders, folderItems, type FolderRow } from '../db/schema.js';
+import { DEFAULT_WORKSPACE_ID } from '../workspaces/service.js';
 import { newId } from '../ids.js';
 import { nowIso } from '../time.js';
 import { ApiError, notFound } from '../errors.js';
@@ -65,19 +66,22 @@ export class FolderService {
     this.db = db;
   }
 
-  list(userId: string): { folders: FolderView[]; items: FolderItemView[] } {
+  /** The person's folders, in one workspace when given (each workspace has its own). */
+  list(userId: string, workspaceId?: string | null): { folders: FolderView[]; items: FolderItemView[] } {
+    const rows = this.db
+      .select()
+      .from(folders)
+      .where(workspaceId ? and(eq(folders.userId, userId), eq(folders.workspaceId, workspaceId)) : eq(folders.userId, userId))
+      .all();
+    const inScope = new Set(rows.map((row) => row.id));
     return {
-      folders: this.db
-        .select()
-        .from(folders)
-        .where(eq(folders.userId, userId))
-        .all()
-        .map(toView),
+      folders: rows.map(toView),
       items: this.db
         .select()
         .from(folderItems)
         .where(eq(folderItems.userId, userId))
         .all()
+        .filter((item) => inScope.has(item.folderId))
         .map((item) => ({
           artifactId: item.artifactId,
           folderId: item.folderId,
@@ -86,7 +90,7 @@ export class FolderService {
     };
   }
 
-  create(userId: string, input: FolderChanges): FolderView {
+  create(userId: string, input: FolderChanges, workspaceId: string = DEFAULT_WORKSPACE_ID): FolderView {
     const count = this.db.select().from(folders).where(eq(folders.userId, userId)).all().length;
     if (count >= MAX_FOLDERS_PER_USER) {
       throw new ApiError(
@@ -96,6 +100,9 @@ export class FolderService {
     }
 
     const parentId = this.requireParent(userId, input.parentId ?? null, null);
+    if (parentId && this.requireOwn(userId, parentId).workspaceId !== workspaceId) {
+      throw new ApiError('validation_failed', 'A folder goes inside a folder of the same workspace.');
+    }
     const timestamp = nowIso();
     const row: FolderRow = {
       id: newId('fld'),
@@ -108,6 +115,7 @@ export class FolderService {
         input.position === undefined ? this.nextPosition(userId, parentId) : requirePosition(input.position),
       createdAt: timestamp,
       updatedAt: timestamp,
+      workspaceId,
     };
     this.db.insert(folders).values(row).run();
     return toView(row);
@@ -123,6 +131,9 @@ export class FolderService {
     if (changes.position !== undefined) next.position = requirePosition(changes.position);
     if (changes.parentId !== undefined) {
       next.parentId = this.requireParent(userId, changes.parentId, existing.id);
+      if (next.parentId && this.requireOwn(userId, next.parentId).workspaceId !== existing.workspaceId) {
+        throw new ApiError('validation_failed', 'A folder goes inside a folder of the same workspace.');
+      }
     }
 
     this.db.update(folders).set(next).where(eq(folders.id, folderId)).run();
@@ -149,7 +160,15 @@ export class FolderService {
       return;
     }
 
-    this.requireOwn(userId, folderId);
+    const folder = this.requireOwn(userId, folderId);
+    const artifact = this.db
+      .select({ workspaceId: artifacts.workspaceId })
+      .from(artifacts)
+      .where(eq(artifacts.id, artifactId))
+      .get();
+    if (artifact && artifact.workspaceId !== folder.workspaceId) {
+      throw new ApiError('validation_failed', 'That artifact belongs to another workspace than this folder.');
+    }
     const at = position === undefined ? this.nextItemPosition(folderId) : requirePosition(position);
     const existing = this.db
       .select()

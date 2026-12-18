@@ -22,6 +22,8 @@ import type { AppContext, AppEnv } from '../app.js';
 import { ApiError } from '../../errors.js';
 import { readTextWithin } from '../body.js';
 import { addressOf } from '../rate-limit.js';
+import { mcpCaller } from '../../auth/caller.js';
+import type { UserRow } from '../../db/schema.js';
 import {
   callMcpTool,
   listMcpTools,
@@ -139,6 +141,8 @@ export function registerMcpRoutes(app: Hono<AppEnv>, context: AppContext): void 
       config: context.config,
       user: principal.user,
       connection: principal.connection,
+      // An MCP connection works in its person's default workspace.
+      caller: mcpCaller(principal.user, principal.connection, workspaceFor(context, principal.user)),
     };
 
     const response = await dispatch(message.id, message.method, message.params, toolContext);
@@ -312,4 +316,9 @@ function rpcErrorResponse(id: JsonRpcId, code: number, message: string): JsonRpc
 /** For a malformed envelope, where there may be no usable id. */
 function rpcError(id: JsonRpcId, code: number, message: string): JsonRpcResponse {
   return { jsonrpc: '2.0', id, error: { code, message } };
+}
+
+function workspaceFor(context: AppContext, user: UserRow): { id: string; role: 'member' | 'admin' } | null {
+  const found = context.workspaces.resolve(user);
+  return found ? { id: found.id, role: found.role } : null;
 }

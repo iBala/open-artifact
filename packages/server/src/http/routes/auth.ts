@@ -14,6 +14,7 @@
  * a redirect: the web app calls it with fetch and stays on the page.
  */
 
+import { publicPath } from '../base-path.js';
 import type { Hono } from 'hono';
 import { setCookie, getCookie, deleteCookie } from 'hono/cookie';
 import type { AppContext, AppEnv } from '../app.js';
@@ -132,7 +133,7 @@ export function registerAuthRoutes(app: Hono<AppEnv>, context: AppContext): void
       httpOnly: true,
       secure: config.baseUrl.startsWith('https://'),
       sameSite: 'Lax',
-      path: '/auth/google',
+      path: publicPath(config.basePath, '/auth/google'),
       maxAge: 600,
     });
 
@@ -149,12 +150,12 @@ export function registerAuthRoutes(app: Hono<AppEnv>, context: AppContext): void
     const error = c.req.query('error');
     if (error) {
       // Someone pressed cancel on Google's screen. Not an error worth a stack trace.
-      return c.redirect('/?signin=cancelled', 302);
+      return c.redirect(publicPath(config.basePath, '/?signin=cancelled'), 302);
     }
 
     const state = c.req.query('state');
     const cookieState = getCookie(c, GOOGLE_STATE_COOKIE);
-    deleteCookie(c, GOOGLE_STATE_COOKIE, { path: '/auth/google' });
+    deleteCookie(c, GOOGLE_STATE_COOKIE, { path: publicPath(config.basePath, '/auth/google') });
 
     if (!state || !cookieState || state !== cookieState) {
       throw new ApiError(
@@ -187,7 +188,7 @@ export function registerAuthRoutes(app: Hono<AppEnv>, context: AppContext): void
     const session = auth.createSession(user.id, describeClient(c.req.header('user-agent')));
     setSessionCookie(c, config, session.token, session.expiresAt);
 
-    return c.redirect(redirectTo ?? '/', 302);
+    return c.redirect(publicPath(config.basePath, redirectTo ?? '/'), 302);
   });
 
   /** Who am I? Used by the web app on load and by `open-artifact whoami`. */

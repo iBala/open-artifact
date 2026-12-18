@@ -19,7 +19,7 @@
  *             who can reasonably say it is settled.
  */
 
-import { contentFormatOf, isArtifactType, type ContentFormat } from '@open-artifact/shared';
+import type { ContentFormat } from '@open-artifact/shared';
 import { eq, and, desc, asc, gt, inArray } from 'drizzle-orm';
 import type { Db } from '../db/index.js';
 import {
@@ -37,17 +37,23 @@ import { ApiError, notFound } from '../errors.js';
 import {
   anchorForOccurrence,
   anchorAnywhere,
-  relocate,
   DOCUMENT_ANCHOR,
   type Anchor,
-  type TextAnchor,
   type BlockAnchor,
 } from './anchors.js';
+import { anchorForElement, type ElementAnchor } from './html-source.js';
 import {
-  anchorForElement,
-  relocateElement,
-  type ElementAnchor,
-} from './html-source.js';
+  LIVE_POSITIONED_KINDS,
+  TEXT_POSITIONED_KINDS,
+  fromStored,
+  parseStored,
+  toStored,
+  type AnyAnchor,
+  type DatumAnchor,
+  type StoredAnchor,
+  type WidgetAnchor,
+} from './anchor-model.js';
+import { findDriver } from '../types/registry.js';
 
 /**
  * Where a comment is being attached, as the caller describes it.
@@ -62,7 +68,9 @@ export type CommentPosition =
   /** HTML: the element they selected, and what they had highlighted inside it. */
   | { elementId?: string | null; path?: string | null; snippet?: string | null }
   /** A doc: the block, by id, and optionally a character range of its text. */
-  | { blockId: string; from?: number | null; to?: number | null };
+  | { blockId: string; from?: number | null; to?: number | null }
+  /** A dashboard: the widget, by id, and optionally one data point of it by its key. */
+  | { widgetId: string; key?: string | null };
 
 /** Where AI is in a thread. */
 export type AiState = 'none' | 'asked' | 'waiting_agent' | 'answered';
@@ -106,7 +114,7 @@ export interface ThreadView {
   id: string;
   artifactId: string;
   status: ThreadStatus;
-  anchor: Anchor;
+  anchor: AnyAnchor;
   /** True when a re-publish could no longer find the passage this was about. */
   anchorLost: boolean;
   /**
@@ -168,12 +176,16 @@ export class CommentService {
      * worked out here against them, never taken on trust.
      */
     blocks?: Map<string, string> | undefined;
+    /** A dashboard's widgets as they stand now (id to label), for a widget position. */
+    widgets?: Map<string, string> | undefined;
   }): ThreadView {
     const body = requireBody(input.body);
     const anchor =
-      input.position && 'blockId' in input.position
-        ? resolveBlockAnchor(input.artifact.type, input.blocks, input.position)
-        : this.resolveAnchor(input.artifact, input.position);
+      input.position && 'widgetId' in input.position
+        ? resolveWidgetAnchor(input.artifact.type, input.widgets, input.position)
+        : input.position && 'blockId' in input.position
+          ? resolveBlockAnchor(input.artifact.type, input.blocks, input.position)
+          : this.resolveAnchor(input.artifact, input.position);
     const timestamp = nowIso();
 
     const thread: CommentThreadRow = {
@@ -554,7 +566,7 @@ export class CommentService {
       .where(
         and(
           eq(commentThreads.artifactId, artifactId),
-          inArray(commentThreads.anchorKind, ['text', 'element']),
+          inArray(commentThreads.anchorKind, [...TEXT_POSITIONED_KINDS]),
         ),
       )
       .all();
@@ -590,19 +602,19 @@ export class CommentService {
   }
 
   /**
-   * Re-checks a doc's block-anchored threads against the blocks it has now.
-   * Ids are stable, so a thread is lost only when its block was deleted, and
-   * found again if an undo brings the block back. Returns how many are lost.
+   * Re-checks a live artifact's threads on blocks (or widgets) against the ids
+   * it has now. Ids are stable, so a thread is lost only when its block was
+   * deleted, and found again if an undo brings it back. Returns how many are lost.
    */
-  relocateBlocks(artifactId: string, presentIds: Set<string>): number {
+  relocateLiveTargets(artifactId: string, presentIds: Set<string>): number {
     const anchored = this.db
       .select()
       .from(commentThreads)
-      .where(and(eq(commentThreads.artifactId, artifactId), eq(commentThreads.anchorKind, 'block')))
+      .where(and(eq(commentThreads.artifactId, artifactId), inArray(commentThreads.anchorKind, [...LIVE_POSITIONED_KINDS])))
       .all();
     let lost = 0;
     for (const thread of anchored) {
-      const nowLost = !presentIds.has(thread.anchorBlockId ?? '');
+      const nowLost = !presentIds.has(thread.anchorTarget);
       if (nowLost) lost += 1;
       if ((thread.anchorLost === 1) === nowLost) continue;
       this.db
@@ -612,6 +624,11 @@ export class CommentService {
         .run();
     }
     return lost;
+  }
+
+  /** The name docs used before live types were generic. */
+  relocateBlocks(artifactId: string, presentIds: Set<string>): number {
+    return this.relocateLiveTargets(artifactId, presentIds);
   }
 
   /**
@@ -627,43 +644,17 @@ export class CommentService {
     newContent: string,
     artifactType: string,
   ): { found: boolean; drifted: boolean; refreshed?: Partial<CommentThreadRow> } {
-    if (thread.anchorKind === 'text') {
-      if (formatOf(artifactType) !== 'markdown') return { found: false, drifted: false };
-
-      const anchor: TextAnchor = {
-        kind: 'text',
-        headingId: thread.anchorHeadingId,
-        snippet: thread.anchorSnippet ?? '',
-        occurrence: thread.anchorOccurrence ?? 0,
-      };
-      return { found: relocate(newContent, anchor).found, drifted: false };
-    }
-
-    if (formatOf(artifactType) === 'markdown') return { found: false, drifted: false };
-
-    const anchor: ElementAnchor = {
-      kind: 'element',
-      elementId: thread.anchorElementId,
-      path: thread.anchorElementPath ?? '',
-      tag: thread.anchorElementTag ?? '',
-      text: thread.anchorElementText ?? '',
-      snippet: thread.anchorSnippet ?? '',
-    };
-
-    const moved = relocateElement(newContent, anchor);
-    if (!moved.found) return { found: false, drifted: false };
-
-    // The element's words are refreshed every time the id match holds, so a
-    // version that later drops the id can still be matched by path against what
-    // the element says now rather than what it said when the comment was written.
+    const stored = storedOf(thread);
+    const resolver = findDriver(artifactType)?.anchors;
+    // A kind the type has no content for (an element on Markdown, a passage on
+    // HTML) is lost, never deleted: switching the format back brings it home.
+    if (!resolver || !resolver.kinds.includes(stored.kind)) return { found: false, drifted: false };
+    const outcome = resolver.relocate(stored, newContent);
+    if (!outcome.found) return { found: false, drifted: false };
     return {
       found: true,
-      drifted: moved.drifted,
-      refreshed: {
-        anchorElementPath: moved.anchor.path,
-        anchorElementTag: moved.anchor.tag,
-        anchorElementText: moved.anchor.text,
-      },
+      drifted: outcome.drifted,
+      ...(outcome.anchor ? { refreshed: { anchorData: JSON.stringify(outcome.anchor.data) } } : {}),
     };
   }
 
@@ -708,7 +699,7 @@ export class CommentService {
       id: row.id,
       artifactId: row.artifactId,
       status: row.status as ThreadStatus,
-      anchor: anchorFrom(row),
+      anchor: fromStored(storedOf(row)),
       anchorLost: row.anchorLost === 1,
       anchorDrifted: row.anchorDrifted === 1,
       createdAt: row.createdAt,
@@ -802,13 +793,37 @@ export class CommentService {
   }
 }
 
+/** Builds a widget (or data point) anchor against the dashboard's widgets as they stand now. */
+function resolveWidgetAnchor(
+  artifactType: string,
+  widgets: Map<string, string> | undefined,
+  position: { widgetId: string; key?: string | null },
+): WidgetAnchor | DatumAnchor {
+  const kinds = findDriver(artifactType)?.anchors.kinds ?? [];
+  if (!kinds.includes('widget')) {
+    throw new ApiError('validation_failed', 'Only a dashboard has widgets to comment on.');
+  }
+  const label = widgets?.get(position.widgetId);
+  if (label === undefined) {
+    throw new ApiError('validation_failed', 'That widget is not on the dashboard as it stands now. It may have been deleted.');
+  }
+  const snippet = label.replace(/\s+/g, ' ').trim().slice(0, 280);
+  if (position.key !== undefined && position.key !== null) {
+    if (!kinds.includes('datum')) throw new ApiError('validation_failed', 'This artifact has no data points to comment on.');
+    const key = String(position.key).slice(0, 500);
+    if (!key) throw new ApiError('validation_failed', 'position.key must name the data point, such as its category.');
+    return { kind: 'datum', widgetId: position.widgetId, key, snippet };
+  }
+  return { kind: 'widget', widgetId: position.widgetId, snippet };
+}
+
 /** Builds a block anchor against the doc's blocks as they stand now. */
 function resolveBlockAnchor(
   artifactType: string,
   blocks: Map<string, string> | undefined,
   position: { blockId: string; from?: number | null; to?: number | null },
 ): BlockAnchor {
-  if (artifactType !== 'doc') {
+  if (!findDriver(artifactType)?.anchors.kinds.includes('block')) {
     throw new ApiError('validation_failed', 'Only a doc has blocks to comment on. Use a passage or an element.');
   }
   const text = blocks?.get(position.blockId);
@@ -886,110 +901,17 @@ function explainElementProblem(
 }
 
 /**
- * The anchor columns for a thread, from the anchor it was given.
- *
- * One place, so a new anchor kind cannot half-land: forgetting a column here is
- * a type error rather than a row that reads as a document comment.
+ * The anchor columns for a thread, from the anchor it was given. One place, so
+ * a new anchor kind cannot half-land.
  */
-function columnsFor(anchor: Anchor): Pick<
-  CommentThreadRow,
-  | 'anchorKind'
-  | 'anchorHeadingId'
-  | 'anchorSnippet'
-  | 'anchorOccurrence'
-  | 'anchorElementId'
-  | 'anchorElementPath'
-  | 'anchorElementTag'
-  | 'anchorElementText'
-  | 'anchorBlockId'
-  | 'anchorFrom'
-  | 'anchorTo'
-> {
-  const empty = {
-    anchorHeadingId: null,
-    anchorSnippet: null,
-    anchorOccurrence: null,
-    anchorElementId: null,
-    anchorElementPath: null,
-    anchorElementTag: null,
-    anchorElementText: null,
-    anchorBlockId: null,
-    anchorFrom: null,
-    anchorTo: null,
-  };
-
-  if (anchor.kind === 'block') {
-    return {
-      ...empty,
-      anchorKind: 'block',
-      anchorSnippet: anchor.snippet,
-      anchorBlockId: anchor.blockId,
-      anchorFrom: anchor.from,
-      anchorTo: anchor.to,
-    };
-  }
-
-  if (anchor.kind === 'text') {
-    return {
-      ...empty,
-      anchorKind: 'text',
-      anchorHeadingId: anchor.headingId,
-      anchorSnippet: anchor.snippet,
-      anchorOccurrence: anchor.occurrence,
-    };
-  }
-
-  if (anchor.kind === 'element') {
-    return {
-      ...empty,
-      anchorKind: 'element',
-      // What the reader selected, kept for people and for clients that shipped
-      // before element anchors existed and read this field for any anchor that
-      // is not a document anchor.
-      anchorSnippet: anchor.snippet,
-      anchorElementId: anchor.elementId,
-      anchorElementPath: anchor.path,
-      anchorElementTag: anchor.tag,
-      anchorElementText: anchor.text,
-    };
-  }
-
-  return { ...empty, anchorKind: 'document' };
+function columnsFor(anchor: Anchor | AnyAnchor): Pick<CommentThreadRow, 'anchorKind' | 'anchorTarget' | 'anchorData'> {
+  const stored = toStored(anchor);
+  return { anchorKind: stored.kind, anchorTarget: stored.target, anchorData: JSON.stringify(stored.data) };
 }
 
-/** The anchor a stored row describes. */
-function anchorFrom(row: CommentThreadRow): Anchor {
-  if (row.anchorKind === 'block') {
-    return {
-      kind: 'block',
-      blockId: row.anchorBlockId ?? '',
-      from: row.anchorFrom,
-      to: row.anchorTo,
-      snippet: row.anchorSnippet ?? '',
-    };
-  }
-
-  if (row.anchorKind === 'text') {
-    return {
-      kind: 'text',
-      headingId: row.anchorHeadingId,
-      snippet: row.anchorSnippet ?? '',
-      occurrence: row.anchorOccurrence ?? 0,
-    };
-  }
-
-  if (row.anchorKind === 'element') {
-    return {
-      kind: 'element',
-      elementId: row.anchorElementId,
-      path: row.anchorElementPath ?? '',
-      tag: row.anchorElementTag ?? '',
-      text: row.anchorElementText ?? '',
-      snippet: row.anchorSnippet ?? '',
-    };
-  }
-
-  return DOCUMENT_ANCHOR;
+/** The stored anchor of a row. */
+export function storedOf(row: Pick<CommentThreadRow, 'anchorKind' | 'anchorTarget' | 'anchorData'>): StoredAnchor {
+  return parseStored(row.anchorKind, row.anchorTarget, row.anchorData);
 }
 
 function isString(value: string | null): value is string {
@@ -1000,10 +922,10 @@ function isString(value: string | null): value is string {
 export { gt };
 
 /**
- * The format of an artifact's text, from its stored type. A doc's text is its
+ * The format of an artifact's text, from its type's driver. A doc's text is its
  * Markdown snapshot, so its comments anchor like Markdown. Unknown types are
  * treated as HTML, the stricter path, as they always were.
  */
 function formatOf(type: string): ContentFormat {
-  return isArtifactType(type) ? contentFormatOf(type) : 'html';
+  return findDriver(type)?.contentFormat ?? 'html';
 }

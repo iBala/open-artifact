@@ -27,7 +27,9 @@ import { MoveToPopover } from './folders/MoveTo.js';
 import { Popover, MenuItem } from './folders/Menu.js';
 import { Glyph } from './folders/icons.js';
 import { useNewDoc, requestNewDoc } from './folders/new-doc.js';
+import { useNewDashboard } from './folders/new-dashboard.js';
 import { SearchPalette, openSearch } from './SearchPalette.js';
+import { WorkspaceSwitcher } from './WorkspaceSwitcher.js';
 import { usePageTree, nestedIds, summaryOf } from '../doc/page-tree.js';
 
 const COLLAPSE_PREFERENCE = 'oa.sidebar.collapsed';
@@ -107,6 +109,7 @@ function Sidebar({
   const stars = useStars();
   const folders = useFolders();
   const newDoc = useNewDoc(data.refresh ?? noop);
+  const newDashboard = useNewDashboard(data.refresh ?? noop);
   // Only somebody who has not connected an assistant yet gets the nudge.
   const notConnected = user.connectedApps.length === 0;
 
@@ -208,6 +211,7 @@ function Sidebar({
           <PanelIcon />
         </button>
       </div>
+      <WorkspaceSwitcher />
 
       <nav aria-label="Workspace" className="oa-scroll flex-1 overflow-y-auto px-2.5 pb-3">
         <div className="flex flex-col gap-px">
@@ -232,6 +236,15 @@ function Sidebar({
           </button>
           <button
             type="button"
+            onClick={() => void newDashboard.create()}
+            disabled={newDashboard.busy}
+            className="flex items-center gap-2.5 rounded-[--radius-sm] px-2.5 py-[6px] text-left text-[14px] text-ink-2 transition-colors hover:bg-sidebar-hover hover:text-ink disabled:opacity-60"
+          >
+            <DashboardGlyph />
+            {newDashboard.busy ? 'Making a dashboard…' : 'New dashboard'}
+          </button>
+          <button
+            type="button"
             onClick={() => requestNewDoc({ folderId: null, onCreated: data.refresh ?? noop, mode: 'import' })}
             className="flex items-center gap-2.5 rounded-[--radius-sm] px-2.5 py-[6px] text-left text-[14px] text-ink-2 transition-colors hover:bg-sidebar-hover hover:text-ink"
           >
@@ -241,9 +254,9 @@ function Sidebar({
             Import
           </button>
         </div>
-        {newDoc.error && (
+        {(newDoc.error ?? newDashboard.error) && (
           <p role="alert" className="mx-1 mt-1 rounded-[--radius-sm] bg-danger-wash px-2 py-1.5 text-[12px] text-danger">
-            {newDoc.error}
+            {newDoc.error ?? newDashboard.error}
           </p>
         )}
 
@@ -759,6 +772,18 @@ function PanelIcon() {
     <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" stroke="currentColor" strokeWidth="1.3" />
       <path d="M6.25 2.75v10.5" stroke="currentColor" strokeWidth="1.3" />
+    </svg>
+  );
+}
+
+/** A small grid of tiles: the dashboard type. */
+function DashboardGlyph() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true" className="shrink-0 text-ink-3">
+      <rect x="2" y="2" width="5" height="5" rx="1" />
+      <rect x="9" y="2" width="5" height="3" rx="1" />
+      <rect x="9" y="7" width="5" height="7" rx="1" />
+      <rect x="2" y="9" width="5" height="5" rx="1" />
     </svg>
   );
 }

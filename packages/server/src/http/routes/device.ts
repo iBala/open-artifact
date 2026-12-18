@@ -3,6 +3,7 @@
  * the flow works and why it is shaped this way.
  */
 
+import { publicPath } from '../base-path.js';
 import type { Hono } from 'hono';
 import type { AppContext, AppEnv } from '../app.js';
 import { ApiError } from '../../errors.js';
@@ -61,7 +62,7 @@ export function registerDeviceRoutes(app: Hono<AppEnv>, context: AppContext): vo
     if (!user) {
       // Sign in first, then come straight back here with the code intact.
       const back = `/auth/device${code ? `?code=${encodeURIComponent(code)}` : ''}`;
-      return c.redirect(`/login?redirectTo=${encodeURIComponent(back)}`, 302);
+      return c.redirect(publicPath(config.basePath, `/login?redirectTo=${encodeURIComponent(back)}`), 302);
     }
 
     const pending = code ? devices.findByUserCode(code) : undefined;
@@ -70,6 +71,7 @@ export function registerDeviceRoutes(app: Hono<AppEnv>, context: AppContext): vo
         code,
         email: user.email,
         instance: config.baseUrl,
+        basePath: config.basePath,
         state:
           !pending ? 'unknown'
           : pending.expiresAt <= new Date().toISOString() ? 'expired'
@@ -119,6 +121,7 @@ function approvalPage(input: {
   code: string;
   email: string;
   instance: string;
+  basePath: string;
   state: ApprovalState;
   label: string | null;
 }): string {
@@ -137,7 +140,7 @@ function approvalPage(input: {
 <style>${STYLES}</style>
 </head><body>
 <main class="card">${body}</main>
-<script>${APPROVAL_SCRIPT}</script>
+<script>${APPROVAL_SCRIPT.replace("fetch('/api/", `fetch('${input.basePath}/api/`)}</script>
 </body></html>`;
 }
 

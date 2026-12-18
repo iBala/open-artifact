@@ -11,7 +11,7 @@
 import type { Context, Hono } from 'hono';
 import { setCookie } from 'hono/cookie';
 import type { AppContext, AppEnv } from '../app.js';
-import { requireUser, currentUser } from '../session.js';
+import { requireUser, currentCaller } from '../session.js';
 import { readJsonObject } from '../body.js';
 import { requireAccess } from '../../artifacts/access.js';
 import { requireEmail } from '../../auth/email-address.js';
@@ -19,6 +19,7 @@ import { SIGN_IN_CODE_MINUTES } from '../../auth/service.js';
 import { readerCodeEmail } from '../../mail/templates.js';
 import { readerCookieName } from '../../artifacts/readers.js';
 import { ApiError, notFound } from '../../errors.js';
+import { sharingChange } from './sharing.js';
 
 const BODY_CAP = 16 * 1024;
 
@@ -35,7 +36,7 @@ export function registerReaderRoutes(app: Hono<AppEnv>, context: AppContext): vo
 
   function owned(c: Context<AppEnv>) {
     const artifact = artifacts.get(c.req.param('id') ?? '');
-    requireAccess(currentUser(c), sharing.accessFactsFor(artifact), 'manage');
+    requireAccess(currentCaller(c), sharing.accessFactsFor(artifact), 'manage');
     return artifact;
   }
 
@@ -51,11 +52,12 @@ export function registerReaderRoutes(app: Hono<AppEnv>, context: AppContext): vo
       if (typeof value !== 'boolean') throw new ApiError('validation_failed', `${key} must be true or false.`);
       return value;
     };
-    readers.updateSettings(artifact.id, {
+    const settings = {
       required: flag('required'),
       blockCopy: flag('blockCopy'),
       domains: body.domains === undefined ? undefined : (body.domains as string[]),
-    });
+    };
+    sharingChange(context, c, artifact.id, 'verification', () => readers.updateSettings(artifact.id, settings));
     return c.json(sharing.state(artifact.id));
   });
 
@@ -63,7 +65,7 @@ export function registerReaderRoutes(app: Hono<AppEnv>, context: AppContext): vo
   app.put('/api/artifacts/:id/sharing/ai', requireUser, async (c) => {
     const artifact = owned(c);
     const body = await readJsonObject(c.req.raw, BODY_CAP);
-    readers.setAiEditMode(artifact.id, body.mode);
+    sharingChange(context, c, artifact.id, 'other', () => readers.setAiEditMode(artifact.id, body.mode));
     return c.json(sharing.state(artifact.id));
   });
 
@@ -116,7 +118,7 @@ export function registerReaderRoutes(app: Hono<AppEnv>, context: AppContext): vo
       httpOnly: true,
       secure: config.baseUrl.startsWith('https://'),
       sameSite: 'Lax',
-      path: '/',
+      path: config.hosts.cookiePath,
       expires: new Date(pass.expiresAt),
     });
     return c.json({ verified: true, email: proven });

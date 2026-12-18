@@ -6,7 +6,7 @@
  * an argument.
  */
 
-import { Hono } from 'hono';
+import { Hono, type Context, type Next } from 'hono';
 import { randomUUID } from 'node:crypto';
 import type { Config } from '../config.js';
 import type { DatabaseHandle } from '../db/index.js';
@@ -50,6 +50,11 @@ import { createGoogleClient, type GoogleClient } from '../auth/google.js';
 import { attachUser } from './session.js';
 import { createRateLimiter, type RateLimiter } from './rate-limit.js';
 import type { UserRow } from '../db/schema.js';
+import { sessionCaller, type Caller } from '../auth/caller.js';
+import { EventBus } from '../events/bus.js';
+import { attachSubscribers } from '../events/subscribers.js';
+import { NO_WEBHOOKS, WebhookWorker, attachWebhookOutbox, type WebhookEndpointSource } from '../events/webhooks.js';
+import { OpsKernel } from '../types/kernel.js';
 import { AiService } from '../ai/service.js';
 import type { ModelClientFactory } from '../ai/model.js';
 import { CommentResponder } from '../ai/comment-responder.js';
@@ -61,6 +66,16 @@ import { ExportService } from '../export/service.js';
 import { registerTemplateRoutes } from './routes/templates.js';
 import { registerImportRoutes } from './routes/import.js';
 import { registerExportRoutes } from './routes/export.js';
+import { registerDashboardRoutes } from './routes/dashboards.js';
+import { composerOf } from '../dashboards/index.js';
+import { WorkspaceService } from '../workspaces/service.js';
+import { WorkspaceWebhooks } from '../workspaces/webhooks.js';
+import { HostService, isHostIdentityAddress } from '../hosts/service.js';
+import { SigningKeys } from '../hosts/signing-key.js';
+import { registerWorkspaceRoutes } from './routes/workspaces.js';
+import { registerHostRoutes } from './routes/hosts.js';
+import { mountUnderBasePath } from './base-path.js';
+import { hostCors } from './cors.js';
 
 export interface AppDependencies {
   config: Config;
@@ -77,9 +92,34 @@ export interface AppDependencies {
   serveWebApp?: boolean;
   /** Overridden in tests so no test ever calls the model provider. */
   aiClient?: ModelClientFactory;
+  /**
+   * Where webhook endpoints come from. None until workspaces configure them;
+   * tests pass their own.
+   */
+  webhookEndpoints?: WebhookEndpointSource;
+  /** Send events to the endpoints workspace admins register (index.ts turns this on). */
+  workspaceWebhookSource?: boolean;
+  /** Overridden in tests so no webhook leaves the process. */
+  webhookFetch?: typeof fetch;
+  /** Overridden in tests so no JWKS fetch leaves the process. */
+  hostFetch?: typeof fetch;
 }
 
 export interface AppContext {
+  /** Workspaces and membership (DASHBOARDS_PRD.md §4). */
+  workspaces: WorkspaceService;
+  /** Workspace webhook endpoints and their delivery log (§7). */
+  workspaceWebhooks: WorkspaceWebhooks;
+  /** Host apps, client credentials, launch tokens (§4). */
+  hosts: HostService;
+  /** OA's own signing key, published at /.well-known/jwks.json (§5). */
+  signingKeys: SigningKeys;
+  /** Changes are announced here; follow-ups subscribe (events/subscribers.ts). */
+  events: EventBus;
+  /** Sends webhook deliveries from the outbox. Started by index.ts, not by tests. */
+  webhooks: WebhookWorker;
+  /** The ops kernel: one pipeline for every typed artifact's operations. */
+  kernel: OpsKernel;
   /** The server's own AI. Hidden everywhere when no key is set. */
   ai: AiService;
   /** Answers @AI in comment threads, after the request that asked returns. */
@@ -116,6 +156,8 @@ export type AppEnv = {
     logger: Logger;
     /** The signed-in person, if this request carried a valid credential. */
     user?: UserRow;
+    /** Who is calling and what their credential may do (see auth/caller.ts). */
+    caller?: Caller;
   };
 };
 
@@ -127,8 +169,27 @@ export function createApp({
   google = config.google ? createGoogleClient(config.google) : unconfiguredGoogleClient(),
   serveWebApp = true,
   aiClient,
+  webhookEndpoints: injectedEndpoints = NO_WEBHOOKS,
+  workspaceWebhookSource = false,
+  webhookFetch,
+  hostFetch,
 }: AppDependencies): Hono<AppEnv> {
-  const sharing = new SharingService(database.db);
+  const events = new EventBus(database.db, logger);
+  const workspaces = new WorkspaceService(database.db, (user) => config.adminEmails.includes(user.email.toLowerCase()));
+  workspaces.defaultWorkspace();
+  // The CRUD behind workspace webhooks always exists; whether events reach the
+  // outbox depends on the source index.ts injects (this same class).
+  const workspaceWebhooks =
+    injectedEndpoints instanceof WorkspaceWebhooks
+      ? injectedEndpoints
+      : new WorkspaceWebhooks({
+          db: database.db,
+          sessionSecret: config.sessionSecret,
+          baseUrl: config.baseUrl,
+          allowInsecureUrls: !config.isProduction,
+        });
+  const webhookEndpoints: WebhookEndpointSource = workspaceWebhookSource ? workspaceWebhooks : injectedEndpoints;
+  const sharing = new SharingService(database.db, workspaces);
   const comments = new CommentService(database.db);
   // Notifications can share, because the owner tagging somebody new in a
   // comment grants them access in the same breath.
@@ -150,11 +211,36 @@ export function createApp({
     onEmailVerified: (userId, email) => sharing.attachPendingInvites(userId, email),
   });
 
+  const signingKeys = new SigningKeys(database.db, config.sessionSecret);
+  // Made on first start, so /.well-known/jwks.json always has a key to publish.
+  signingKeys.ensure();
+
   const context: AppContext = {
+    workspaces,
+    workspaceWebhooks,
+    hosts: new HostService({
+      db: database.db,
+      baseUrl: config.baseUrl,
+      sessionSecret: config.sessionSecret,
+      workspaces,
+      allowHs256: config.hosts.allowHs256,
+      allowInsecureUrls: !config.isProduction,
+      ...(hostFetch ? { fetch: hostFetch } : {}),
+    }),
+    signingKeys,
+    events,
+    webhooks: new WebhookWorker({
+      db: database.db,
+      source: webhookEndpoints,
+      logger,
+      ...(webhookFetch ? { fetch: webhookFetch } : {}),
+    }),
+    kernel: undefined as unknown as OpsKernel,
     config,
     database,
     logger,
-    mailer,
+    // A host's people have reserved .invalid addresses; nothing is ever mailed there.
+    mailer: neverToHostAddresses(mailer),
     google,
     artifacts: new ArtifactService({
       db: database.db,
@@ -194,11 +280,16 @@ export function createApp({
   };
 
   context.pages = new PageService(database.db, context.artifacts, sharing);
-  // Backlinks follow every write of a doc's text, however it was written.
-  context.artifacts.onDocWritten = (artifactId, content) => context.pages.syncLinks(artifactId, content);
+  context.artifacts.events = events;
+  // A new artifact with no workspace named lands in its owner's default.
+  context.artifacts.workspaceFor = (ownerId) => {
+    const owner = context.auth.findUserById(ownerId);
+    return owner ? (workspaces.resolve(owner)?.id ?? null) : null;
+  };
 
   context.realtime = createRealtime({
     isLocked: (artifactId) => context.pages.isLocked(artifactId),
+    hosts: context.hosts,
     readers: context.readers,
     db: database.db,
     artifacts: context.artifacts,
@@ -219,8 +310,33 @@ export function createApp({
     logger,
     artifactType: (id) => context.artifacts.get(id).type,
     isLocked: (id) => context.pages.isLocked(id),
+    answerOnDashboard: (thread, askedBy, options) => composerOf(context).answerThread(thread, askedBy, options),
+    kernel: () => context.kernel,
+    callerFor: (userId) => {
+      const user = context.auth.findUserById(userId);
+      return user ? sessionCaller(user) : null;
+    },
   });
-  context.versions = new VersionService(database.db, context.artifacts, context.realtime);
+  attachWebhookOutbox(events, webhookEndpoints);
+  attachSubscribers(events, {
+    db: database.db,
+    artifacts: context.artifacts,
+    comments,
+    notifications,
+    pages: context.pages,
+    realtime: () => context.realtime,
+    responder: () => context.responder,
+    ai: context.ai,
+  });
+  context.kernel = new OpsKernel({
+    db: database.db,
+    artifacts: context.artifacts,
+    sharing,
+    pages: context.pages,
+    comments,
+    realtime: context.realtime,
+  });
+  context.versions = new VersionService(database.db, context.artifacts, context.realtime, context.assets.blobs);
   context.templates = new TemplateService({ db: database.db, artifacts: context.artifacts, ai: () => context.ai });
   context.imports = new ImportService({
     artifacts: context.artifacts,
@@ -252,8 +368,15 @@ export function createApp({
     });
   });
 
+  // Clickjacking: no page of this instance may be framed by another site. The
+  // embed view (/embed/:id) is the one exception and names its hosts itself.
+  app.use('*', denyForeignFrames);
+
+  // A host's registered origins may call the API with a bearer, never a cookie.
+  app.use('*', hostCors({ ownOrigin: new URL(config.baseUrl).origin, allowedOrigins: () => context.hosts.allAllowedOrigins() }));
+
   // Identify the caller before any route runs, so every handler can just ask.
-  app.use('*', attachUser(context.auth));
+  app.use('*', attachUser(context.auth, { workspaces, hosts: context.hosts }));
 
   // The written-down API. Served so anybody can build their own client, and
   // checked against the registered routes by a test so it cannot quietly go stale.
@@ -272,9 +395,12 @@ export function createApp({
   registerCommentRoutes(app, context);
   registerCollabRoutes(app, context);
   registerDocOpsRoutes(app, context);
+  registerDashboardRoutes(app, context);
   registerTemplateRoutes(app, context);
   registerImportRoutes(app, context);
   registerExportRoutes(app, context);
+  registerWorkspaceRoutes(app, context);
+  registerHostRoutes(app, context);
   registerNotificationRoutes(app, context);
   registerMcpRoutes(app, context);
   registerOAuthRoutes(app, context);
@@ -325,6 +451,14 @@ export function createApp({
     );
   });
 
+  // Under OA_BASE_PATH the same app answers with the prefix taken off.
+  if (config.basePath) {
+    const mounted = mountUnderBasePath(app, config.basePath);
+    realtimeByApp.set(mounted, context.realtime);
+    contextByApp.set(mounted, context);
+    return mounted;
+  }
+
   return app;
 }
 
@@ -338,6 +472,13 @@ function unconfiguredGoogleClient(): GoogleClient {
     exchangeCode: () => {
       throw new Error('Google sign-in is not configured on this instance.');
     },
+  };
+}
+
+function neverToHostAddresses(mailer: Mailer): Mailer {
+  return {
+    description: mailer.description,
+    send: (email) => (isHostIdentityAddress(email.to) ? Promise.resolve() : mailer.send(email)),
   };
 }
 
@@ -362,3 +503,28 @@ export function contextOf(app: Hono<AppEnv>): AppContext {
   if (!context) throw new Error('This app was not made by createApp.');
   return context;
 }
+
+/**
+ * Every HTML response gets `frame-ancestors 'self'` (and X-Frame-Options for
+ * older browsers) unless its policy already says who may frame it: the embed
+ * view lists its host's origins. Pages this instance frames itself (an
+ * artifact's /content, a doc's embed wrapper) are same-origin, so they keep working.
+ */
+export async function denyForeignFrames(c: Context<AppEnv>, next: Next): Promise<void> {
+  await next();
+  if (!(c.res.headers.get('Content-Type') ?? '').toLowerCase().startsWith('text/html')) return;
+  const policy = c.res.headers.get('Content-Security-Policy');
+  if (policy && /(^|;)\s*frame-ancestors\s/i.test(policy)) return;
+  const framed = policy ? `${policy.replace(/;\s*$/, '')}; frame-ancestors 'self'` : "frame-ancestors 'self'";
+  let headers = c.res.headers;
+  try {
+    headers.set('Content-Security-Policy', framed);
+  } catch {
+    // A response whose headers cannot change: copy it.
+    c.res = new Response(c.res.body, c.res);
+    headers = c.res.headers;
+    headers.set('Content-Security-Policy', framed);
+  }
+  if (!headers.has('X-Frame-Options')) headers.set('X-Frame-Options', 'SAMEORIGIN');
+}
+

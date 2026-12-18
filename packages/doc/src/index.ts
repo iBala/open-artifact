@@ -19,6 +19,7 @@ export {
 export { docToYDoc, yDocToDoc, applyDocToYDoc, applyMarkdownToYDoc, DOC_FRAGMENT } from './ydoc.js';
 export { plainText, extractTitle } from './text.js';
 export * from './ops.js';
+export * from './op-schema.js';
 export { carryBlockIds } from './reconcile.js';
 export * from './suggest/index.js';
 export type { JSONContent } from '@tiptap/core';

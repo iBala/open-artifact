@@ -13,6 +13,9 @@ import type { Config } from '../config.js';
 import type { UserRow, McpConnectionRow } from '../db/schema.js';
 import type { AppContext } from '../http/app.js';
 import { ApiError } from '../errors.js';
+import { mcpCaller, type Caller } from '../auth/caller.js';
+import { jsonSchemaOf } from '../schema/zod.js';
+import { MCP_INPUTS, type McpToolName } from './inputs.js';
 import { DEFAULT_THREAD_CAP, MAX_THREAD_CAP } from './render-threads.js';
 
 /**
@@ -45,6 +48,16 @@ export interface McpToolContext {
   /** Who this call acts as, and through which connection. */
   user: UserRow;
   connection: McpConnectionRow;
+  /**
+   * The same person as a Caller, with the MCP connection's scopes. Optional so
+   * tests that build a context by hand keep working; read it with callerOfTool.
+   */
+  caller?: Caller;
+}
+
+/** The caller a tool acts as: the connection's person, narrowed to MCP scopes. */
+export function callerOfTool(ctx: McpToolContext): Caller {
+  return ctx.caller ?? mcpCaller(ctx.user, ctx.connection);
 }
 
 /**
@@ -195,4 +208,9 @@ export function describeWait(seconds: number): string {
   if (seconds < 60) return `${seconds} seconds`;
   const minutes = Math.ceil(seconds / 60);
   return minutes === 1 ? 'a minute' : `${minutes} minutes`;
+}
+
+/** A tool's inputSchema, generated from its Zod input in inputs.ts. */
+export function inputSchemaFor(name: McpToolName): Record<string, unknown> {
+  return jsonSchemaOf(MCP_INPUTS[name]);
 }

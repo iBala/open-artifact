@@ -8,11 +8,12 @@
 
 import type { Hono } from 'hono';
 import type { AppContext, AppEnv } from '../app.js';
-import { requireUser, currentUser } from '../session.js';
+import { requireUser, currentUser, callerOf } from '../session.js';
 import { readBytesWithin } from '../body.js';
 import { requireAccess } from '../../artifacts/access.js';
 import { DOWNLOAD_TYPE, contentDisposition } from '../../assets/service.js';
 import { readerFacts } from '../reader-pass.js';
+import { driverFor } from '../../types/registry.js';
 
 export function registerAssetRoutes(app: Hono<AppEnv>, context: AppContext): void {
   const { assets, artifacts, sharing, rateLimiter, config } = context;
@@ -32,9 +33,9 @@ export function registerAssetRoutes(app: Hono<AppEnv>, context: AppContext): voi
   app.post('/api/artifacts/:id/assets', requireUser, uploadLimit, async (c) => {
     const user = currentUser(c);
     const artifact = artifacts.get(c.req.param('id'));
-    requireAccess(user, sharing.accessFactsFor(artifact), 'edit');
+    requireAccess(callerOf(c), sharing.accessFactsFor(artifact), 'edit');
     // A locked page takes no changes from anybody, files included.
-    if (artifact.type === 'doc') context.pages.requireUnlocked(artifact.id);
+    if (driverFor(artifact.type).pages) context.pages.requireUnlocked(artifact.id);
 
     const bytes = await readBytesWithin(c.req.raw, assets.maxBytes);
     // Billed to the owner, whose storage the artifact lives in.
@@ -52,14 +53,14 @@ export function registerAssetRoutes(app: Hono<AppEnv>, context: AppContext): voi
   /** The files on an artifact, for anybody who can open it. */
   app.get('/api/artifacts/:id/assets', (c) => {
     const artifact = artifacts.get(c.req.param('id'));
-    requireAccess(c.get('user') ?? null, readerFacts(c, context, artifact), 'view');
+    requireAccess(callerOf(c), readerFacts(c, context, artifact), 'view');
     return c.json({ assets: assets.listFor(artifact.id) });
   });
 
   app.get('/api/assets/:id', async (c) => {
     const row = assets.row(c.req.param('id'));
     const artifact = artifacts.get(row.artifactId);
-    requireAccess(c.get('user') ?? null, readerFacts(c, context, artifact), 'view');
+    requireAccess(callerOf(c), readerFacts(c, context, artifact), 'view');
 
     // The bytes never change for an id, but access can, so a shared cache must
     // not hold them and the browser revalidates by hash.

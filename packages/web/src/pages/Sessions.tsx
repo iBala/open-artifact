@@ -10,6 +10,7 @@
  * confirmation is the cheapest way to say "this will log you out here too".
  */
 
+import { appUrl, withBase } from '../base-path';
 import { useEffect, useState } from 'react';
 import {
   endpoints,
@@ -20,6 +21,8 @@ import {
 } from '../api.js';
 import { useAccount } from '../App.jsx';
 import { AiSettings } from '../components/AiSettings.js';
+import { HostSettings } from '../components/HostSettings.js';
+import { WebhookSettings } from '../components/WebhookSettings.js';
 import { useAiStatus } from '../doc/collab/useAiStatus.js';
 import {
   Button,
@@ -172,6 +175,8 @@ export function Sessions() {
       </Group>
 
       {ai.admin && <AiSettings />}
+      {ai.admin && <HostSettings />}
+      <WebhookSettings />
 
       <CloseAccount />
 
@@ -217,7 +222,7 @@ function ConnectAssistant({ onConnected }: { onConnected: () => void }) {
   const [copied, setCopied] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
-  const endpoint = `${window.location.origin}/mcp`;
+  const endpoint = appUrl('/mcp');
 
   function reset() {
     setOpen(false);
@@ -370,7 +375,7 @@ function CloseAccount() {
     setBusy(true);
     try {
       await endpoints.deleteAccount();
-      window.location.assign('/');
+      window.location.assign(withBase('/'));
     } finally {
       setBusy(false);
     }

@@ -25,6 +25,7 @@
  * too. Removing it reopens the hole.
  */
 
+import { prefixRootRelative } from '../base-path.js';
 import { contentFormatOf } from '@open-artifact/shared';
 import type { Hono } from 'hono';
 import type { AppContext, AppEnv } from '../app.js';
@@ -34,6 +35,7 @@ import { BRIDGE_SCRIPT } from '../../comments/bridge.js';
 import { readerFacts } from '../reader-pass.js';
 import { docToHtml, embedPagePath, markdownToDoc } from '@open-artifact/doc';
 import { escapeHtml } from '../../render/escape.js';
+import { callerOf } from '../session.js';
 import type { UserRow } from '../../db/schema.js';
 
 /**
@@ -69,7 +71,7 @@ export function registerViewRoutes(app: Hono<AppEnv>, context: AppContext): void
    */
   app.get('/a/:slug/content', (c) => {
     const artifact = artifacts.getBySlug(c.req.param('slug'));
-    requireAccess(c.get('user') ?? null, readerFacts(c, context, artifact), 'view');
+    requireAccess(callerOf(c), readerFacts(c, context, artifact), 'view');
 
     c.header('Content-Security-Policy', CONTENT_SECURITY_POLICY);
     c.header('X-Content-Type-Options', 'nosniff');
@@ -130,7 +132,7 @@ export function registerViewRoutes(app: Hono<AppEnv>, context: AppContext): void
     // The framed copy carries the comment bridge. Everything else — a pasted
     // URL, an API read, a download — is the publisher's bytes and nothing else,
     // which is what keeps "we do not modify HTML" true everywhere it is checked.
-    const mayComment = canAccess(c.get('user') ?? null, sharing.accessFactsFor(artifact), 'comment');
+    const mayComment = canAccess(callerOf(c), sharing.accessFactsFor(artifact), 'comment');
 
     if (c.req.query('frame') === '1' && mayComment) {
       // Appended, never inserted. Appending cannot move the doctype, cannot drop
@@ -170,13 +172,15 @@ function renderDocContent(context: AppContext, viewer: UserRow | null, markdown:
     // A snapshot the converter cannot read still shows as text.
     html = `<pre>${escapeHtml(markdown)}</pre>`;
   }
+  html = prefixRootRelative(html, settings.basePath);
   if (!isPublic) return html;
   // Strangers leave through the same interstitial as public Markdown.
   const origin = new URL(settings.baseUrl).origin;
+  const basePath = new URL(settings.baseUrl).pathname.replace(/\/+$/, '');
   return html.replace(/href="(https?:\/\/[^"]+)"/g, (whole, href: string) => {
     try {
       const target = new URL(href.replace(/&amp;/g, '&'));
-      return target.origin === origin ? whole : `href="/leaving?to=${encodeURIComponent(target.href)}"`;
+      return target.origin === origin ? whole : `href="${basePath}/leaving?to=${encodeURIComponent(target.href)}"`;
     } catch {
       return whole;
     }

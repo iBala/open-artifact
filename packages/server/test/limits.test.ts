@@ -299,7 +299,15 @@ describe('the limits an operator can change', () => {
       commentsPerHour: 300,
       authRequestsPerHour: 20,
       sharesPerHour: 30,
+      datasetMaxRows: 100_000,
+      datasetMaxBytes: 20 * 1024 * 1024,
     });
+  });
+
+  it('take dashboard dataset limits from the environment', async () => {
+    const server = serverWith({ DASHBOARD_DATASET_MAX_ROWS: '50', DASHBOARD_DATASET_MAX_BYTES: '4096' });
+    expect(server.config.limits.datasetMaxRows).toBe(50);
+    expect(server.config.limits.datasetMaxBytes).toBe(4096);
   });
 });
 

@@ -7,7 +7,8 @@
  * their account, and they find the artifact already there.
  */
 
-import { eq, and, isNull, inArray } from 'drizzle-orm';
+import { eq, and, isNull, inArray, isNotNull } from 'drizzle-orm';
+import { WorkspaceService } from '../workspaces/service.js';
 import type { Db } from '../db/index.js';
 import {
   artifacts,
@@ -56,6 +57,11 @@ export interface SharingState {
   verification: VerificationState;
   /** What connected agents may do to this doc: suggest, or edit directly. */
   aiEditMode: AiEditMode;
+  /**
+   * The artifact's workspace, and the role everybody in it gets when it is
+   * shared with the whole workspace (null when it is not).
+   */
+  workspace: { id: string; name: string; role: ShareRole | null; allowPublic: boolean; members: number | null };
 }
 
 export const AI_EDIT_MODES = ['suggest', 'direct'] as const;
@@ -73,9 +79,17 @@ export interface VerificationState {
 
 export class SharingService {
   private readonly db: Db;
+  /** Membership, for the access facts and for who sharing may offer. */
+  readonly workspaces: WorkspaceService;
+  /**
+   * Why an artifact may not be made public, or null when it may. Types add
+   * their own rules here: a dashboard marked sensitive is never public.
+   */
+  publicRefusal: ((artifactId: string) => string | null) | null = null;
 
-  constructor(db: Db) {
+  constructor(db: Db, workspaces?: WorkspaceService) {
     this.db = db;
+    this.workspaces = workspaces ?? new WorkspaceService(db);
   }
 
   /** Everything the access decision needs, in one read. */
@@ -97,10 +111,18 @@ export class SharingService {
       .all();
     // Read from the row, since callers pass whichever view of the artifact they hold.
     const verification = this.db
-      .select({ require: artifacts.requireVerification, domains: artifacts.verifyDomains })
+      .select({
+        require: artifacts.requireVerification,
+        domains: artifacts.verifyDomains,
+        type: artifacts.type,
+        workspaceId: artifacts.workspaceId,
+        workspaceRole: artifacts.workspaceRole,
+      })
       .from(artifacts)
       .where(eq(artifacts.id, artifact.id))
       .get();
+    const workspaceId = verification?.workspaceId ?? this.workspaces.defaultWorkspace().id;
+    const members = new Map<string, boolean>();
     const facts: ArtifactAccessFacts = {
       ownerId: artifact.ownerId,
       isPublic: artifact.isPublic === 1,
@@ -113,8 +135,25 @@ export class SharingService {
         emails: Object.fromEntries(people.map((share) => [share.email, roleOf(share.role)])),
         domains: Object.fromEntries(domains.map((share) => [share.domain, roleOf(share.role)])),
       },
+      ...(verification ? { type: verification.type } : {}),
+      workspace: {
+        id: workspaceId,
+        // Asked at most once per person per decision.
+        isMember: (userId: string) => {
+          const known = members.get(userId);
+          if (known !== undefined) return known;
+          const answer = this.workspaces.isMemberById(workspaceId, userId);
+          members.set(userId, answer);
+          return answer;
+        },
+        role: verification?.workspaceRole ? roleOf(verification.workspaceRole) : null,
+      },
     };
     this.inheritFromParents(artifact.id, artifact.ownerId, facts);
+    // Whatever the flag says, an artifact that may not be public is not read
+    // as public: a dashboard marked sensitive after it was made public, by a
+    // live edit or an op, closes at once (dashboards/index.ts then clears the flag).
+    if (facts.isPublic && this.publicRefusal?.(artifact.id)) facts.isPublic = false;
     return facts;
   }
 
@@ -157,6 +196,9 @@ export class SharingService {
           .all()) {
           grant(domainRoles, facts.sharedDomains, share.domain, roleOf(share.role));
         }
+        if (parent.workspaceRole && facts.workspace && parent.workspaceId === facts.workspace.id) {
+          facts.workspace.role = strongerRole(facts.workspace.role, roleOf(parent.workspaceRole));
+        }
       }
       current = { parentId: parent.parentId };
     }
@@ -183,6 +225,7 @@ export class SharingService {
         readerCount,
       },
       aiEditMode: artifact.aiEditMode === 'direct' ? 'direct' : 'suggest',
+      workspace: this.workspaceStateOf(artifact),
       people: this.db
         .select()
         .from(artifactShares)
@@ -235,6 +278,7 @@ export class SharingService {
         'That is your own address. You already have access to your own artifacts.',
       );
     }
+    this.requireShareableInWorkspace(artifact.workspaceId, address);
 
     const existing = this.db
       .select()
@@ -356,7 +400,75 @@ export class SharingService {
     return result.changes > 0;
   }
 
+  /**
+   * Sharing only offers people in the artifact's workspace. In a workspace with
+   * open membership anybody who signs in directly becomes a member, so any
+   * address is fine except one that belongs to somebody a host signed in who
+   * is not a member. Elsewhere the address must be a member's.
+   */
+  requireShareableInWorkspace(workspaceId: string, address: string): void {
+    const workspace = this.workspaces.find(workspaceId);
+    if (!workspace) return;
+    const account = this.db.select().from(users).where(eq(users.email, address)).get();
+    if (workspace.openMembership === 1 && (!account || !account.hostId)) return;
+    if (account && this.workspaces.isMember(workspaceId, account)) return;
+    throw new ApiError(
+      'validation_failed',
+      `${address} is not a member of the workspace "${workspace.name}". You can only share with people in it.`,
+      { workspaceId },
+    );
+  }
+
+  /** The people sharing can offer for an artifact: members of its workspace. */
+  shareCandidates(artifactId: string, query = '', limit = 20): { email: string; name: string | null }[] {
+    const artifact = this.db.select().from(artifacts).where(eq(artifacts.id, artifactId)).get();
+    if (!artifact) return [];
+    const needle = query.trim().toLowerCase();
+    return this.workspaces
+      .members(artifact.workspaceId)
+      .filter((member) => member.userId !== artifact.ownerId)
+      .filter((member) => !needle || member.email.includes(needle) || (member.name ?? '').toLowerCase().includes(needle))
+      .slice(0, limit)
+      .map((member) => ({ email: member.email, name: member.name }));
+  }
+
+  /**
+   * Shares with every member of the artifact's workspace with a role, or stops
+   * (role null). Returns whether anything changed.
+   */
+  shareWithWorkspace(artifactId: string, role: ShareRole | null): boolean {
+    if (role !== null) requireRole(role);
+    const artifact = this.db.select().from(artifacts).where(eq(artifacts.id, artifactId)).get();
+    if (!artifact) throw new ApiError('not_found', 'No such artifact.');
+    if ((artifact.workspaceRole ?? null) === role) return false;
+    // Before the update, while this artifact may still have no grants on it.
+    if (role !== null) this.stampDefaultExpiryIfFirstGrant(artifactId);
+    this.db.update(artifacts).set({ workspaceRole: role }).where(eq(artifacts.id, artifactId)).run();
+    return true;
+  }
+
+  private workspaceStateOf(artifact: { workspaceId: string; workspaceRole: string | null }): SharingState['workspace'] {
+    const workspace = this.workspaces.find(artifact.workspaceId) ?? this.workspaces.defaultWorkspace();
+    return {
+      id: workspace.id,
+      name: workspace.name,
+      role: artifact.workspaceRole ? roleOf(artifact.workspaceRole) : null,
+      allowPublic: workspace.allowPublic === 1,
+      // Counting an open workspace means counting every account; not worth it here.
+      members: workspace.openMembership === 1 ? null : this.workspaces.members(workspace.id).length,
+    };
+  }
+
   setPublic(artifactId: string, isPublic: boolean): void {
+    if (isPublic) {
+      const artifact = this.db.select().from(artifacts).where(eq(artifacts.id, artifactId)).get();
+      const workspace = artifact ? this.workspaces.find(artifact.workspaceId) : undefined;
+      if (workspace && workspace.allowPublic !== 1) {
+        throw new ApiError('forbidden', `The workspace "${workspace.name}" does not allow public links.`);
+      }
+      const refused = this.publicRefusal?.(artifactId);
+      if (refused) throw new ApiError('forbidden', refused);
+    }
     // Going public shortens the clock, before the flag is set, so that the
     // first-grant stamp does not also fire and set the private default.
     const shorter = parseExpiry(PUBLIC_EXPIRY);
@@ -497,6 +609,7 @@ export class SharingService {
   private hasAnyGrant(artifactId: string): boolean {
     const artifact = this.db.select().from(artifacts).where(eq(artifacts.id, artifactId)).get();
     if (artifact?.isPublic === 1) return true;
+    if (artifact?.workspaceRole) return true;
 
     const person = this.db
       .select()
@@ -561,9 +674,21 @@ export class SharingService {
     return waiting.length;
   }
 
-  /** Artifacts somebody else shared with this person, newest change first. */
-  sharedWith(user: { id: string; email: string; emailVerified: number }) {
+  /**
+   * Artifacts somebody else shared with this person, newest change first:
+   * with them, their domain, or (given a workspace) the whole workspace. With
+   * a workspace, only what is in it.
+   */
+  sharedWith(user: { id: string; email: string; emailVerified: number }, workspaceId?: string | null) {
     if (user.emailVerified !== 1) return [];
+    const inWorkspace = workspaceId
+      ? this.db
+          .select({ id: artifacts.id })
+          .from(artifacts)
+          .where(and(eq(artifacts.workspaceId, workspaceId), isNotNull(artifacts.workspaceRole)))
+          .all()
+          .map((row) => row.id)
+      : [];
 
     const byEmail = this.db
       .select()
@@ -579,7 +704,7 @@ export class SharingService {
       .all()
       .map((share) => share.artifactId);
 
-    const ids = [...new Set([...byEmail, ...byDomain])];
+    const ids = [...new Set([...byEmail, ...byDomain, ...inWorkspace])];
     if (ids.length === 0) return [];
 
     return this.db
@@ -587,6 +712,7 @@ export class SharingService {
       .from(artifacts)
       .where(inArray(artifacts.id, ids))
       .all()
+      .filter((artifact) => !workspaceId || artifact.workspaceId === workspaceId)
       // Not artifacts they own: those are in the other list on the dashboard.
       .filter((artifact) => artifact.ownerId !== user.id)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));

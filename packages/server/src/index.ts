@@ -30,7 +30,8 @@ export function start(): { stop: () => Promise<void>; port: number } {
 
   const logger = createLogger({ level: config.logLevel });
   const database = openDatabase({ path: config.databasePath });
-  const app = createApp({ config, database, logger });
+  // Events go to the webhook endpoints each workspace's admins register.
+  const app = createApp({ config, database, logger, workspaceWebhookSource: true });
 
   const server = serve({ fetch: app.fetch, port: config.port });
   const realtime = realtimeOf(app);
@@ -44,7 +45,9 @@ export function start(): { stop: () => Promise<void>; port: number } {
 
   // Uploaded files no doc uses any more: once at start, then hourly. The
   // timer never keeps the process alive on its own.
-  const { assets } = contextOf(app);
+  const { assets, webhooks } = contextOf(app);
+  // Sends webhook deliveries from the outbox, retrying with backoff.
+  webhooks.start();
   const sweep = (): void => {
     assets.sweepOrphans().then(
       (removed) => { if (removed > 0) logger.info('unused uploads removed', { removed }); },
@@ -57,6 +60,7 @@ export function start(): { stop: () => Promise<void>; port: number } {
 
   const stop = async (): Promise<void> => {
     clearInterval(sweeper);
+    await webhooks.stop();
     // Live edits still waiting to be written go to disk before anything closes.
     await realtime.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));

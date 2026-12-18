@@ -14,9 +14,9 @@ import { newId } from '../ids.js';
 import { nowIso } from '../time.js';
 import { ApiError } from '../errors.js';
 import { AiSettingsStore } from './settings.js';
-import { anthropicClient, type ModelClientFactory } from './model.js';
+import { anthropicClient, type ModelClientFactory, type ModelTool } from './model.js';
 
-export type AiFeature = 'ask' | 'comment' | 'template_fill' | 'draft';
+export type AiFeature = 'ask' | 'comment' | 'template_fill' | 'draft' | 'compose';
 
 export interface AiCallInput {
   userId: string;
@@ -25,12 +25,20 @@ export interface AiCallInput {
   system: string;
   prompt: string;
   maxTokens?: number;
+  /** Ask for the answer through this tool (structured output). */
+  tool?: ModelTool;
+  /** Cache the system prompt (long and stable, like the dashboard guide). */
+  cacheSystem?: boolean;
+  timeoutMs?: number;
 }
 
 export interface AiCallResult {
   text: string;
   inputTokens: number;
   outputTokens: number;
+  /** The tool call's input, when a tool was asked for and the model used it. */
+  toolInput?: unknown;
+  stopReason?: string | null;
 }
 
 export interface AiUsageView {
@@ -89,6 +97,9 @@ export class AiService {
         system: input.system,
         prompt: input.prompt,
         maxTokens: input.maxTokens ?? 2048,
+        ...(input.tool ? { tool: input.tool } : {}),
+        ...(input.cacheSystem ? { cacheSystem: true } : {}),
+        ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
       });
       return result;
     } catch (error) {

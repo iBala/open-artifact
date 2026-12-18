@@ -31,6 +31,12 @@ export const API_ERROR_CODES = [
   'version_conflict',
   'rate_limited',
   'internal_error',
+  /** A dashboard dataset whose rows differ by viewer: they come from the pull protocol, never from stored rows. */
+  'per_viewer_dataset',
+  /** A dashboard dataset version whose rows have expired (or were never kept). Refresh to load current data. */
+  'dataset_expired',
+  /** A pull refresh of a dashboard dataset failed. The last data stays on screen with a "Couldn't refresh" note. */
+  'refresh_failed',
 ] as const;
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];
@@ -317,7 +323,23 @@ export interface BlockAnchor {
   snippet: string;
 }
 
-export type CommentAnchor = DocumentAnchor | TextAnchor | ElementAnchor | BlockAnchor;
+/** A comment about one widget of a dashboard. Widget ids are stable, so it follows the widget. */
+export interface WidgetAnchor {
+  kind: 'widget';
+  widgetId: string;
+  /** The widget's title (or type and id) when the comment was made. */
+  snippet: string;
+}
+
+/** A comment about one data point of a dashboard widget, by the point's key (a category, a date). */
+export interface DatumAnchor {
+  kind: 'datum';
+  widgetId: string;
+  key: string;
+  snippet: string;
+}
+
+export type CommentAnchor = DocumentAnchor | TextAnchor | ElementAnchor | BlockAnchor | WidgetAnchor | DatumAnchor;
 
 /** Who wrote a comment: a person, the server's AI, or a person's connected agent. */
 export type CommentAuthorKind = 'user' | 'ai' | 'agent';

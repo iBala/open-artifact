@@ -31,8 +31,18 @@ export interface Config {
   nodeEnv: 'development' | 'test' | 'production';
   isProduction: boolean;
   port: number;
-  /** Public origin of this instance, no trailing slash. All links are built from it. */
+  /**
+   * Public address of this instance, no trailing slash: BASE_URL, plus
+   * OA_BASE_PATH when the instance is served under a sub-path. All links are
+   * built from it.
+   */
   baseUrl: string;
+  /**
+   * OA_BASE_PATH: the sub-path every route lives under, such as /artifacts,
+   * when a host proxies Open Artifact under its own domain. Empty (the
+   * default) serves from the root, as before. No trailing slash.
+   */
+  basePath: string;
   databasePath: string;
   /**
    * Where uploaded files live. Null keeps them in memory, which only an
@@ -83,6 +93,27 @@ export interface Config {
   /** Chromium, for printing docs to PDF. Null: the web app prints in the browser. */
   chromiumPath: string | null;
 
+  /** Host apps (DASHBOARDS_PRD.md §4). */
+  hosts: {
+    /**
+     * OA_HOST_ALLOW_HS256: accept HS256 shared secrets from hosts. For local
+     * development only; refused in production.
+     */
+    allowHs256: boolean;
+    /**
+     * OA_COOKIE_PATH: the path the session cookie set by a host launch is
+     * scoped to. '/' unless the instance is served under a base path.
+     */
+    cookiePath: string;
+    /**
+     * OA_HOST_DATA_ALLOW_PRIVATE: let pull refreshes (§5) reach a host data
+     * endpoint on a private, loopback or link-local address. On outside
+     * production (development and tests run their hosts locally); off in
+     * production unless set, for a host on the same private network.
+     */
+    allowPrivateDataEndpoints: boolean;
+  };
+
   /**
    * How much one person may keep and how fast they may do things.
    *
@@ -103,6 +134,10 @@ export interface Config {
     authRequestsPerHour: number;
     /** New shares per hour, per person. Sends real email, so kept low. */
     sharesPerHour: number;
+    /** Rows one dashboard dataset may hold (DASHBOARDS_PRD.md §1). Above it, the host aggregates. */
+    datasetMaxRows: number;
+    /** Uncompressed JSON bytes one dashboard dataset may hold. */
+    datasetMaxBytes: number;
   };
 }
 
@@ -215,6 +250,36 @@ function readBaseUrl(env: Env, problems: Problems): string {
   return raw.replace(/\/+$/, '');
 }
 
+/** OA_BASE_PATH: '' or a path like /artifacts, without a trailing slash. */
+function readBasePath(env: Env, problems: Problems): string {
+  const raw = read(env, 'OA_BASE_PATH');
+  if (raw === undefined) return '';
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (trimmed === '') return '';
+  if (!/^(\/[A-Za-z0-9._~-]+)+$/.test(trimmed) || /\/\.{1,2}(\/|$)/.test(trimmed)) {
+    problems.add(`OA_BASE_PATH must be a path such as /artifacts: segments of letters, digits, ".", "_", "~" or "-". Got "${raw}".`);
+    return '';
+  }
+  return trimmed;
+}
+
+/**
+ * BASE_URL names the origin; OA_BASE_PATH the sub-path. BASE_URL may already
+ * end in the base path, which is the same thing said twice; any other path on
+ * it alongside OA_BASE_PATH is a contradiction worth stopping for. Without a
+ * base path BASE_URL is used exactly as given, as it always was.
+ */
+function withBasePath(baseUrl: string, basePath: string, problems: Problems): string {
+  if (!basePath || !baseUrl) return baseUrl;
+  const path = new URL(baseUrl).pathname.replace(/\/+$/, '');
+  if (path === basePath) return baseUrl;
+  if (path !== '') {
+    problems.add(`BASE_URL has the path "${path}" but OA_BASE_PATH is "${basePath}". Set BASE_URL to the origin (such as https://example.com) and the path in OA_BASE_PATH.`);
+    return baseUrl;
+  }
+  return `${baseUrl}${basePath}`;
+}
+
 function readSignupDomains(env: Env, mode: SignupMode, problems: Problems): string[] {
   const raw = read(env, 'SIGNUP_ALLOWED_DOMAINS');
   const domains = (raw ?? '')
@@ -299,11 +364,13 @@ export function loadConfig(env: Env): Config {
   const isProduction = nodeEnv === 'production';
   const signupMode = readChoice(env, 'SIGNUP_MODE', SIGNUP_MODES, 'invite-only', problems);
 
+  const basePath = readBasePath(env, problems);
   const config: Config = {
     nodeEnv,
     isProduction,
     port: readInteger(env, 'PORT', 3000, problems, { min: 1, max: 65535 }),
-    baseUrl: readBaseUrl(env, problems),
+    baseUrl: withBasePath(readBaseUrl(env, problems), basePath, problems),
+    basePath,
     databasePath: read(env, 'DATABASE_PATH') ?? './data/open-artifact.db',
     assetsPath: readAssetsPath(env),
     markdownPublishesAsDoc: readBoolean(env, 'MARKDOWN_PUBLISHES_AS_DOC', false, problems),
@@ -330,6 +397,11 @@ export function loadConfig(env: Env): Config {
     anthropicApiKey: read(env, 'ANTHROPIC_API_KEY') ?? null,
     sofficePath: read(env, 'SOFFICE_PATH') ?? null,
     chromiumPath: read(env, 'CHROMIUM_PATH') ?? null,
+    hosts: {
+      allowHs256: readHs256Flag(env, isProduction, problems),
+      cookiePath: readCookiePath(env, basePath, problems),
+      allowPrivateDataEndpoints: readBoolean(env, 'OA_HOST_DATA_ALLOW_PRIVATE', !isProduction, problems),
+    },
     limits: {
       artifactsPerUser: readInteger(env, 'MAX_ARTIFACTS_PER_USER', 500, problems, {
         min: 1,
@@ -358,11 +430,36 @@ export function loadConfig(env: Env): Config {
         min: 1,
         max: 10_000,
       }),
+      datasetMaxRows: readInteger(env, 'DASHBOARD_DATASET_MAX_ROWS', 100_000, problems, {
+        min: 1,
+        max: 10_000_000,
+      }),
+      datasetMaxBytes: readInteger(env, 'DASHBOARD_DATASET_MAX_BYTES', 20 * 1024 * 1024, problems, {
+        min: 1024,
+        max: 1024 * 1024 * 1024,
+      }),
     },
   };
 
   problems.throwIfAny();
   return config;
+}
+
+function readHs256Flag(env: Env, isProduction: boolean, problems: Problems): boolean {
+  const allowed = readBoolean(env, 'OA_HOST_ALLOW_HS256', false, problems);
+  if (allowed && isProduction) {
+    problems.add('OA_HOST_ALLOW_HS256 is for development only and cannot be set in production. Give hosts an ES256 or EdDSA key instead.');
+  }
+  return allowed;
+}
+
+function readCookiePath(env: Env, basePath: string, problems: Problems): string {
+  const path = read(env, 'OA_COOKIE_PATH') ?? (basePath || '/');
+  if (!path.startsWith('/') || /[\s;,]/.test(path)) {
+    problems.add('OA_COOKIE_PATH must be a path starting with "/", such as /artifacts.');
+    return '/';
+  }
+  return path;
 }
 
 /** Next to the database unless set, so one volume and one backup hold everything. */

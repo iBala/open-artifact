@@ -19,8 +19,10 @@
  * so an injected instruction in a comment has nowhere good to go.
  */
 
+import { driverFor } from '../types/registry.js';
+import { actorOf } from '../events/bus.js';
 import { ApiError } from '../errors.js';
-import { renderThreads, DEFAULT_THREAD_CAP, MAX_THREAD_CAP } from './render-threads.js';
+import { renderThreads } from './render-threads.js';
 import {
   checkLimit,
   clampLimit,
@@ -41,9 +43,12 @@ import {
   type McpToolAnnotations,
   type McpToolContext,
   type McpToolResult,
+  inputSchemaFor,
+  callerOfTool,
 } from './kit.js';
 
 import { DOC_TOOLS, docForComments, docForThread, threadsWaitingForAgent } from './doc-tools.js';
+import { DASHBOARD_TOOLS } from './dashboard-tools.js';
 
 export { MCP_CONTENT_CAP_BYTES, type McpToolContext, type McpToolResult } from './kit.js';
 import { parseExpiry, describeRemaining, type ExpirySpec } from '@open-artifact/shared';
@@ -81,15 +86,7 @@ const publishArtifact: McpTool = {
     'id="pricing-note", not id="p1". Comments attach to those ids, so a comment can point at ' +
     'the block you need to change; a block without one can only be found by its position in ' +
     'the page, which moves.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      content: { type: 'string', description: 'The document text. Markdown or HTML, never base64.' },
-      format: { type: 'string', enum: ['markdown', 'html'], description: 'Stated, never inferred.' },
-      title: { type: 'string', description: 'Optional. Derived from the content when left out.' },
-    },
-    required: ['content', 'format'],
-  },
+  inputSchema: inputSchemaFor('publish_artifact'),
   run(args, ctx) {
     const content = requireArgString(args, 'content');
     const format = requireFormat(args);
@@ -105,6 +102,8 @@ const publishArtifact: McpTool = {
       type: format,
       content,
       title,
+      workspaceId: callerOfTool(ctx).workspace?.id ?? null,
+      actor: actorOf(callerOfTool(ctx)),
     });
 
     return textResult(
@@ -137,17 +136,7 @@ const updateArtifact: McpTool = {
     'passage disappears loses its place, and the person who wrote it is not told why. ' +
     'In HTML, keep the id of any element a comment points at, even when you rewrite what is ' +
     'inside it — that id is how the comment finds its way back.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      artifact_id: { type: 'string' },
-      content: { type: 'string' },
-      base_version: { type: 'integer', description: 'The version you based this edit on.' },
-      format: { type: 'string', enum: ['markdown', 'html'] },
-      title: { type: 'string' },
-    },
-    required: ['artifact_id', 'content', 'base_version'],
-  },
+  inputSchema: inputSchemaFor('update_artifact'),
   run(args, ctx) {
     const artifact = requireConnectionArtifact(ctx, requireArgString(args, 'artifact_id'));
     const content = requireArgString(args, 'content');
@@ -157,9 +146,10 @@ const updateArtifact: McpTool = {
     // A doc is live: replacing it wholesale would skip the owner's choice
     // between suggestions and direct edits, and drop its block ids and open
     // suggestions. Docs change through edit_doc, block by block.
-    if (artifact.type === 'doc') {
+    const driver = driverFor(artifact.type);
+    if (driver.live) {
       return errorResult(
-        `"${artifact.title}" is a doc. Change it with edit_doc (read_doc first for its block ids), not update_artifact.`,
+        `"${artifact.title}" is a ${driver.noun}. Change it with edit_${driver.type} (read_${driver.type} first for its ids), not update_artifact.`,
       );
     }
     requireWithinContentCap(content);
@@ -172,6 +162,7 @@ const updateArtifact: McpTool = {
       type: format,
       title,
       baseVersion,
+      actor: actorOf(callerOfTool(ctx)),
     });
 
     // Anchored comments are re-checked against the new content, exactly as the web
@@ -197,14 +188,7 @@ const getArtifact: McpTool = {
   description:
     'Read back an artifact this connection published, including its current version and, ' +
     'unless you ask otherwise, its content. Read before you update so you edit the current text.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      artifact_id: { type: 'string' },
-      include_content: { type: 'boolean', description: 'Defaults to true.' },
-    },
-    required: ['artifact_id'],
-  },
+  inputSchema: inputSchemaFor('get_artifact'),
   run(args, ctx) {
     const artifact = requireConnectionArtifact(ctx, requireArgString(args, 'artifact_id'));
     const includeContent = optionalArgBoolean(args, 'include_content') ?? true;
@@ -229,15 +213,14 @@ const listArtifacts: McpTool = {
     openWorldHint: false,
   },
   description: 'List the artifacts this connection published, newest change first.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      limit: { type: 'integer', description: 'How many to return. Defaults to 50, at most 200.' },
-    },
-  },
+  inputSchema: inputSchemaFor('list_artifacts'),
   run(args, ctx) {
     const limit = clampLimit(optionalArgInteger(args, 'limit'));
-    const rows = ctx.artifacts.listByConnection(ctx.connection.id, limit);
+    const workspaceId = callerOfTool(ctx).workspace?.id;
+    const rows = ctx.artifacts
+      .listByConnection(ctx.connection.id, workspaceId ? undefined : limit)
+      .filter((row) => !workspaceId || ctx.artifacts.workspaceOf(row.id) === workspaceId)
+      .slice(0, limit ?? Number.MAX_SAFE_INTEGER);
 
     if (rows.length === 0) {
       return textResult('This connection has not published anything yet.');
@@ -274,20 +257,7 @@ const shareArtifact: McpTool = {
     'a link and, if they have an account here, a notification. The link expires in 90 days ' +
     'unless expires_in says sooner. To share with a whole domain, to make the page public, or ' +
     'to give a link longer, use the browser.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      artifact_id: { type: 'string' },
-      email: { type: 'string', description: 'One person, one address. Not a domain.' },
-      expires_in: {
-        type: 'string',
-        description:
-          'Optional. How long the link should last, in hours or days: "12h", "30d". Can only ' +
-          'bring the deadline in, never push it out, and cannot be "forever".',
-      },
-    },
-    required: ['artifact_id', 'email'],
-  },
+  inputSchema: inputSchemaFor('share_artifact'),
   async run(args, ctx) {
     const artifact = requireConnectionArtifact(ctx, requireArgString(args, 'artifact_id'));
     const email = requireArgString(args, 'email').trim();
@@ -325,7 +295,19 @@ const shareArtifact: McpTool = {
     const limited = checkLimit(ctx, 'share', ctx.config.limits.sharesPerHour);
     if (limited) return limited;
 
-    const { share, isNew } = ctx.sharing.shareWithEmail(artifact.id, email, ctx.user.id);
+    // The share and its share.changed event land together (the webhook outbox).
+    const shared = ctx.app
+      ? ctx.app.events.atomically((record) => {
+          const made = ctx.sharing.shareWithEmail(artifact.id, email, ctx.user.id);
+          record(
+            'share.changed',
+            { artifactId: artifact.id, change: 'person', person: { email: made.share.email, userId: made.share.userId, isNew: made.isNew } },
+            actorOf(callerOfTool(ctx)),
+          );
+          return made;
+        })
+      : null;
+    const { share, isNew } = shared ? shared.result : ctx.sharing.shareWithEmail(artifact.id, email, ctx.user.id);
     // After the share, so this wins over the 90-day default it just stamped,
     // and shortenTo keeps a deadline that is already nearer than the one asked
     // for. Re-read rather than reusing the row from before the share, which
@@ -333,8 +315,6 @@ const shareArtifact: McpTool = {
     const deadline = expiry
       ? ctx.sharing.shortenTo(artifact.id, expiry)
       : ctx.artifacts.get(artifact.id).expiresAt;
-    // Open editors pick up the new link deadline now, not at the next sweep.
-    ctx.app?.realtime.reauthorize(artifact.id);
 
     // Only a genuinely new share sends mail, the same as the web route: re-sharing
     // with someone already on the list must not email them again.
@@ -355,15 +335,14 @@ const shareArtifact: McpTool = {
       ctx.sharing.markNotified(share.id);
     }
 
-    if (share.userId) {
-      ctx.notifications.notifyShare({
-        recipientUserId: share.userId,
-        actor: ctx.user,
-        artifactId: artifact.id,
-      });
+    // Open editors pick up the new link deadline now; the person is told in
+    // the app; anything held for their address goes out (all subscribers).
+    if (shared) {
+      shared.dispatch();
+    } else {
+      if (share.userId) ctx.notifications.notifyShare({ recipientUserId: share.userId, actor: ctx.user, artifactId: artifact.id });
+      ctx.notifications.releaseHeldFor(share.email, artifact.id);
     }
-    // Anything held for this address on this artifact can go out now.
-    ctx.notifications.releaseHeldFor(share.email, artifact.id);
 
     // Saying when it runs out, every time, so the model can tell the person
     // rather than leaving them to find out from a colleague.
@@ -395,26 +374,7 @@ const listComments: McpTool = {
     'you can change the right text rather than guess. Threads where someone asked for your agent ' +
     'come first; leave out artifact_id to see only those, across every doc. Pass since to see only ' +
     'what is new after the last time you looked.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      artifact_id: {
-        type: 'string',
-        description: 'Leave out to list the threads that asked for your agent, on any doc.',
-      },
-      status: { type: 'string', enum: ['open', 'resolved'] },
-      since: {
-        type: 'string',
-        description:
-          'Only threads with activity after this UTC timestamp, for example ' +
-          '2026-07-22T09:41:07.000Z. A reply on an old thread still counts as activity.',
-      },
-      limit: {
-        type: 'integer',
-        description: `How many threads to return, newest first. Defaults to ${DEFAULT_THREAD_CAP}, at most ${MAX_THREAD_CAP}.`,
-      },
-    },
-  },
+  inputSchema: inputSchemaFor('list_comments'),
   run(args, ctx) {
     const reference = optionalArgString(args, 'artifact_id');
     if (reference === undefined) return listWaitingForAgent(ctx);
@@ -464,14 +424,7 @@ const replyToComment: McpTool = {
   description:
     'Reply on a comment thread on an artifact this connection published. Closing the feedback ' +
     'loop — answering a question or noting a change — is the point of publishing here.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      thread_id: { type: 'string' },
-      body: { type: 'string' },
-    },
-    required: ['thread_id', 'body'],
-  },
+  inputSchema: inputSchemaFor('reply_to_comment'),
   run(args, ctx) {
     const threadId = requireArgString(args, 'thread_id');
     const body = requireArgString(args, 'body');
@@ -486,25 +439,44 @@ const replyToComment: McpTool = {
 
     // On a doc the reply is labelled as this person's agent, so nobody mistakes
     // it for the person typing; it answers a hand-off if there was one.
-    const reply = doc
-      ? ctx.comments.postAs(
-          threadId,
-          { kind: 'agent', userId: ctx.user.id, label: ctx.connection.label || 'Agent' },
-          body,
-        )
-      : ctx.comments.reply(threadId, ctx.user, body);
+    const write = () =>
+      doc
+        ? ctx.comments.postAs(
+            threadId,
+            { kind: 'agent', userId: ctx.user.id, label: ctx.connection.label || 'Agent' },
+            body,
+          )
+        : ctx.comments.reply(threadId, ctx.user, body);
+    // Everybody on the thread hears about it (a subscriber); the event is
+    // recorded with the reply, so its webhook lands with it or not at all.
+    const created = ctx.app
+      ? ctx.app.events.atomically((record) => {
+          const written = write();
+          record(
+            'comment.created',
+            { artifactId: artifact.id, threadId, commentId: written.id, body: written.body, isReply: true },
+            actorOf(callerOfTool(ctx)),
+          );
+          return written;
+        })
+      : null;
+    const reply = created ? created.result : write();
     if (doc) {
       const thread = ctx.comments.threadView(threadId);
       if (thread.ai.state === 'waiting_agent' && thread.ai.waitingForUserId === ctx.user.id) {
         ctx.comments.setAiState(threadId, 'answered');
       }
     }
-    ctx.notifications.notifyReply({
-      comment: { id: reply.id, threadId },
-      artifact,
-      author: ctx.user,
-      participantIds: ctx.comments.participantsOn(threadId),
-    });
+    if (created) {
+      created.dispatch();
+    } else {
+      ctx.notifications.notifyReply({
+        comment: { id: reply.id, threadId },
+        artifact,
+        author: ctx.user,
+        participantIds: ctx.comments.participantsOn(threadId),
+      });
+    }
 
     return textResult('Reply posted.');
   },
@@ -522,13 +494,7 @@ const resolveCommentThread: McpTool = {
     openWorldHint: false,
   },
   description: 'Mark a comment thread on an artifact this connection published as resolved.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      thread_id: { type: 'string' },
-    },
-    required: ['thread_id'],
-  },
+  inputSchema: inputSchemaFor('resolve_comment_thread'),
   run(args, ctx) {
     const threadId = requireArgString(args, 'thread_id');
     const artifact = docForThread(ctx, threadId, 'comment') ?? requireConnectionArtifactForThread(ctx, threadId);
@@ -552,6 +518,7 @@ const TOOLS: readonly McpTool[] = [
   replyToComment,
   resolveCommentThread,
   ...DOC_TOOLS,
+  ...DASHBOARD_TOOLS,
 ];
 
 /** list_comments with no artifact: every thread that asked for this person's agent. */

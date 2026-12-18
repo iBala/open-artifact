@@ -9,6 +9,8 @@
 import { useEffect, useState } from 'react';
 import * as Y from 'yjs';
 import { HocuspocusProvider } from '@hocuspocus/provider';
+import { withBase } from '../base-path';
+import { sessionRejected, sessionToken } from '../transport';
 
 export type LiveStatus =
   /** Not yet heard back from the server. */
@@ -34,7 +36,7 @@ export interface LiveDoc {
 
 export function realtimeUrl(): string {
   const { protocol, host } = window.location;
-  return `${protocol === 'https:' ? 'wss' : 'ws'}://${host}/realtime`;
+  return `${protocol === 'https:' ? 'wss' : 'ws'}://${host}${withBase('/realtime')}`;
 }
 
 export function useLiveDoc(artifactId: string): LiveDoc | null {
@@ -52,9 +54,15 @@ export function useLiveDoc(artifactId: string): LiveDoc | null {
       url: realtimeUrl(),
       name: artifactId,
       document: ydoc,
-      token: 'session',
+      // A frame on another origin has no cookie: it signs the socket in with
+      // the session token it holds in memory (transport.ts).
+      token: () => sessionToken() ?? 'session',
       onAuthenticated: ({ scope }) => current && setWritable(scope === 'read-write'),
-      onAuthenticationFailed: () => current && setStatus('refused'),
+      onAuthenticationFailed: () => {
+        if (!current) return;
+        setStatus('refused');
+        if (sessionToken()) sessionRejected();
+      },
       onSynced: () => {
         if (!current) return;
         setSynced(true);

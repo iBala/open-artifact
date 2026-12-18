@@ -22,12 +22,13 @@
  * public, standalone, with a way to sign in. Both use the same body.
  */
 
+import { appFetch } from '../transport';
+import { instanceUrl, withBase } from '../base-path';
 import { contentFormatOf } from '@open-artifact/shared';
-// The editor and its libraries load when a doc opens, not with the app.
-const LiveDocBody = lazy(() => import('../doc/LiveDocBody'));
-const DocReader = lazy(() => import('../doc/DocReader').then((module) => ({ default: module.DocReader })));
+// A type's own editor and reader load when one opens, not with the app.
+import { viewOf } from '../types/registry';
 import { useAiStatus } from '../doc/collab/useAiStatus';
-import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   endpoints,
   ApiError,
@@ -73,6 +74,9 @@ export function Artifact({ slug }: { slug: string }) {
   const [showComments, setShowComments] = useState(true);
   const [editing, setEditing] = useState(false);
   const [fullSource, setFullSource] = useState(false);
+  /** Set by a type whose content limits sharing (a sensitive dashboard cannot be public). */
+  const [publicBlocked, setPublicBlocked] = useState<string | null>(null);
+  const onSharePolicy = useCallback((policy: { publicBlocked: string | null }) => setPublicBlocked(policy.publicBlocked), []);
   /**
    * Filled in by the editor while it is open. Done is a way out of editing just
    * as Escape is, so it has to ask the same question before throwing away a
@@ -122,7 +126,7 @@ export function Artifact({ slug }: { slug: string }) {
           )}
         </Button>
 
-        {isOwner && artifact.type === 'markdown' && (
+        {isOwner && viewOf(artifact.type).sourceEditing && (
           <>
             {/* Editing is a mode for the whole document, the same class of thing
                 as sharing it. It belongs here with the rest of them rather than
@@ -165,11 +169,11 @@ export function Artifact({ slug }: { slug: string }) {
 
         {/* Copy, export and save as template. Hidden from readers where the
             owner asked them not to copy; the owner always keeps it. */}
-        {(artifact.type === 'doc' || artifact.type === 'markdown') &&
+        {viewOf(artifact.type).exports &&
           (isOwner || artifact.reading?.blockCopy !== true) && (
           <DocMoreMenu
             artifact={{ id: artifact.id, slug: artifact.slug, title: artifact.title ?? '', type: artifact.type }}
-            canSaveTemplate={artifact.type === 'doc'}
+            canSaveTemplate={viewOf(artifact.type).templates}
           />
         )}
       </Bar>
@@ -198,6 +202,7 @@ export function Artifact({ slug }: { slug: string }) {
           editing={editing}
           fullSource={fullSource}
           leaveGuard={leaveGuard}
+          onSharePolicy={onSharePolicy}
           onLeaveEditing={() => {
             setEditing(false);
             setFullSource(false);
@@ -217,7 +222,7 @@ export function Artifact({ slug }: { slug: string }) {
             onFocusThread={conversation.focusThread}
             onRevealThread={conversation.revealThread}
             onChanged={conversation.reload}
-            docFeatures={artifact.type === 'doc' ? { aiAvailable: ai.available } : undefined}
+            docFeatures={viewOf(artifact.type).ai ? { aiAvailable: ai.available } : undefined}
           />
         )}
       </div>
@@ -227,6 +232,7 @@ export function Artifact({ slug }: { slug: string }) {
           <ShareDialog
             artifact={artifact}
             open={sharingOpen}
+            publicBlockedReason={publicBlocked}
             onClose={() => setSharingOpen(false)}
             onChanged={({ isPublic, expiresAt }) =>
               setArtifact((current) =>
@@ -273,9 +279,8 @@ export function PublicArtifact({
   // up. The threads endpoint needs only view access, which a public artifact
   // grants to everyone.
   // A protected link's readers verified to read, not to see the discussion.
-  // A doc's reading view is the page alone: no comments and no AI reasoning
-  // (settled 2026-12-15). Its discussion is for the people it is shared with.
-  const isProtected = artifact.reading?.protected === true || artifact.type === 'doc';
+  // Some types' reading view is the page alone (a doc: settled 2026-12-15).
+  const isProtected = artifact.reading?.protected === true || !viewOf(artifact.type).publicDiscussion;
   const conversation = useComments(isProtected ? null : artifact.id, false);
   useLinkedThread(conversation.threads, conversation.revealThread);
   const [showComments, setShowComments] = useState(!isProtected);
@@ -336,7 +341,7 @@ export function PublicArtifact({
             onRevealThread={conversation.revealThread}
             onChanged={conversation.reload}
             onSignIn={onSignIn}
-            setupInstance={typeof window !== 'undefined' ? window.location.origin : ''}
+            setupInstance={typeof window !== 'undefined' ? instanceUrl() : ''}
           />
         )}
       </div>
@@ -481,7 +486,9 @@ function Body({
   leaveGuard,
   onFocusThread,
   onRevealThread,
+  onSharePolicy,
 }: {
+  onSharePolicy?: (policy: { publicBlocked: string | null }) => void;
   onFocusThread?: (threadId: string | null) => void;
   onRevealThread?: (threadId: string) => void;
   slug: string;
@@ -503,11 +510,12 @@ function Body({
   onLeaveEditing?: () => void;
   leaveGuard?: { current: (() => boolean) | null };
 }) {
-  if (artifact.type === 'doc' && person) {
+  const { Editor, Reader } = viewOf(artifact.type);
+  if (Editor && person) {
     return (
       <div className="oa-scroll min-h-0 flex-1 overflow-y-auto" data-oa-protected="">
         <Suspense fallback={<DocLoading />}>
-          <LiveDocBody
+          <Editor
             // A new doc starts fresh: its own connection, mode and permissions.
             key={artifact.id}
             artifact={artifact}
@@ -518,21 +526,22 @@ function Body({
             revealCount={revealCount ?? 0}
             canComment={canComment ?? false}
             isOwner={isArtifactOwner ?? false}
-            onFocusThread={onFocusThread ?? (() => undefined)}
-            onRevealThread={onRevealThread ?? (() => undefined)}
-            onThreadsChanged={onNewThread ?? (() => undefined)}
+            onFocusThread={onFocusThread ?? noop}
+            onRevealThread={onRevealThread ?? noop}
+            onThreadsChanged={onNewThread ?? noop}
+            onSharePolicy={onSharePolicy}
           />
         </Suspense>
       </div>
     );
   }
 
-  // Somebody reading without an account: the doc's blocks as the server draws them.
-  if (artifact.type === 'doc') {
+  // Somebody reading without an account: the page as the server draws it.
+  if (Reader) {
     return (
       <div className="oa-scroll min-h-0 flex-1 overflow-y-auto" data-oa-protected="">
         <Suspense fallback={<DocLoading />}>
-          <DocReader slug={slug} artifactId={artifact.id} />
+          <Reader slug={slug} artifactId={artifact.id} />
         </Suspense>
       </div>
     );
@@ -699,8 +708,8 @@ function FramedHtml({
   // The bridge is only served to somebody who may comment, so a reader who
   // cannot gets the artifact exactly as it was published.
   const source = canComment
-    ? `/a/${encodeURIComponent(slug)}/content?frame=1`
-    : `/a/${encodeURIComponent(slug)}/content`;
+    ? withBase(`/a/${encodeURIComponent(slug)}/content?frame=1`)
+    : withBase(`/a/${encodeURIComponent(slug)}/content`);
 
   useEffect(() => {
     if (!canComment) return undefined;
@@ -1028,7 +1037,7 @@ function RenderedMarkdown({
      */
     const fetchId = ++latestFetch.current;
 
-    fetch(`/a/${encodeURIComponent(slug)}/content`, { credentials: 'same-origin' })
+    appFetch(`/a/${encodeURIComponent(slug)}/content`)
       .then(async (response) => {
         if (!response.ok) return null;
         const header = Number(response.headers.get('X-Artifact-Version'));
@@ -1435,6 +1444,9 @@ export function useArtifact(slug: string) {
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   return { artifact, setArtifact, missing, expired, gate, retry };
 }
+
+/** One function, so a page's effects that depend on a callback do not re-run for a fresh arrow. */
+function noop(): void {}
 
 /**
  * While a doc's code loads: the page's own background and nothing else. It is

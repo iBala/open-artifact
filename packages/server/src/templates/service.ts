@@ -14,6 +14,7 @@ import { nowIso } from '../time.js';
 import { ApiError, notFound } from '../errors.js';
 import type { ArtifactService, ArtifactDetail } from '../artifacts/service.js';
 import type { AiService } from '../ai/service.js';
+import type { EventActor } from '../events/bus.js';
 import { renderMarkdown } from '../render/markdown.js';
 import { toPlainMarkdown } from '../export/markdown.js';
 import {
@@ -80,13 +81,14 @@ export class TemplateService {
   }
 
   /** Everything this person can start from: the gallery, then their own. */
-  list(userId: string | null): TemplateSummary[] {
+  list(userId: string | null, workspaceId?: string | null): TemplateSummary[] {
     const builtIn = this.builtIns.map((template) => summaryOf(template, 'builtin'));
     if (!userId) return builtIn;
+    // Personal templates belong to the workspace they were saved in.
     const personal = this.db
       .select()
       .from(templates)
-      .where(eq(templates.ownerId, userId))
+      .where(workspaceId ? and(eq(templates.ownerId, userId), eq(templates.workspaceId, workspaceId)) : eq(templates.ownerId, userId))
       .orderBy(desc(templates.updatedAt))
       .all()
       .map((row) => summaryOf(fromRow(row), 'personal'));
@@ -118,7 +120,7 @@ export class TemplateService {
     userId: string,
     id: string,
     fields: Record<string, string>,
-    options: { connectionId?: string | null } = {},
+    options: { connectionId?: string | null; workspaceId?: string | null; actor?: EventActor } = {},
   ): ArtifactDetail {
     const template = this.get(id, userId);
     const content = fillTemplate(template.body, template.fields, fields, today());
@@ -127,6 +129,8 @@ export class TemplateService {
       type: 'doc',
       content,
       connectionId: options.connectionId ?? null,
+      ...(options.workspaceId ? { workspaceId: options.workspaceId } : {}),
+      ...(options.actor ? { actor: options.actor } : {}),
     });
     // Letterheads and invoices print as pages; the icon shows above the title.
     const settings = template.layout ? JSON.stringify({ layout: template.layout }) : null;
@@ -182,6 +186,7 @@ export class TemplateService {
       fields: JSON.stringify(fields),
       createdAt: timestamp,
       updatedAt: timestamp,
+      workspaceId: this.db.select({ id: artifacts.workspaceId }).from(artifacts).where(eq(artifacts.id, artifactId)).get()?.id ?? 'wsp_default',
     };
     this.db.insert(templates).values(row).run();
     return this.get(row.id, userId);

@@ -23,7 +23,8 @@ export function setSessionCookie(
     httpOnly: true,
     secure: config.baseUrl.startsWith('https://'),
     sameSite: 'Lax',
-    path: '/',
+    // The base path when there is one (OA_COOKIE_PATH can say otherwise).
+    path: config.hosts.cookiePath,
     expires: new Date(expiresAt),
   });
 }
@@ -34,7 +35,7 @@ export function readSessionCookie(c: Context): string | undefined {
 
 export function clearSessionCookie(c: Context, config: Config): void {
   deleteCookie(c, SESSION_COOKIE, {
-    path: '/',
+    path: config.hosts.cookiePath,
     secure: config.baseUrl.startsWith('https://'),
     sameSite: 'Lax',
   });

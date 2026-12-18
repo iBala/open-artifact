@@ -1,0 +1,344 @@
+/*
+ * The dashboard page around the view: the status bar (mode, presence,
+ * history, more), comment buttons on widgets, the comment popover, the history
+ * drawer and embeds. App tokens (--color-*), not the dashboard's theme: this
+ * is the app's chrome.
+ */
+
+.oa-dpage {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.oa-dpage-bar {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--color-line-2);
+  background: color-mix(in srgb, var(--color-canvas) 94%, transparent);
+  backdrop-filter: blur(4px);
+  font-size: 12.5px;
+}
+.oa-dpage-spacer { flex: 1; }
+.oa-dpage-muted { color: var(--color-ink-3); font-size: 12px; }
+.oa-dpage-link {
+  padding: 3px 6px;
+  border-radius: 5px;
+  color: var(--color-ink-2);
+  font-size: 12.5px;
+}
+.oa-dpage-link:hover { background: var(--color-sunken); color: var(--color-ink); }
+.oa-dpage-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  color: var(--color-ink-2);
+  font-size: 16px;
+  line-height: 1;
+}
+.oa-dpage-icon:hover { background: var(--color-sunken); color: var(--color-ink); }
+
+.oa-dpage-seg {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 7px;
+  background: var(--color-sunken);
+}
+.oa-dpage-seg button {
+  padding: 3px 9px;
+  border-radius: 5px;
+  font-size: 12px;
+  color: var(--color-ink-2);
+}
+.oa-dpage-seg button[aria-checked='true'] {
+  background: var(--color-surface);
+  color: var(--color-ink);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+}
+.oa-dpage-pill {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--color-accent-wash);
+  color: var(--color-accent);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.oa-dpage-presence { display: flex; align-items: center; }
+.oa-dpage-face {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-left: -6px;
+  border-radius: 999px;
+  border: 2px solid var(--color-canvas);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+}
+.oa-dpage-face:first-child { margin-left: 0; }
+
+.oa-dpage-more { position: relative; }
+.oa-dpage-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  padding: 4px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-pop);
+}
+.oa-dpage-menu > button,
+.oa-dpage-menu > a {
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  text-align: left;
+  font-size: 13px;
+  color: var(--color-ink);
+  text-decoration: none;
+}
+.oa-dpage-menu > button:hover,
+.oa-dpage-menu > a:hover { background: var(--color-accent); color: #fff; }
+
+.oa-dpage-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 16px 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--color-accent-wash);
+  color: var(--color-ink);
+  font-size: 12.5px;
+}
+.oa-dpage-loading {
+  min-height: 240px;
+  margin: 16px;
+  border-radius: var(--radius);
+  background: var(--color-sunken);
+}
+
+/* ---- Comments on widgets ---------------------------------------------------- */
+
+.oa-dpage-chrome { display: inline-flex; gap: 2px; }
+.oa-dpage-chrome button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  color: var(--oa-muted, var(--color-ink-3));
+}
+.oa-dpage-chrome button:hover { background: color-mix(in srgb, var(--oa-accent, #3141f5) 10%, transparent); color: var(--oa-text, var(--color-ink)); }
+/* The comment button appears on hover (and for keyboard focus); a count stays. */
+.oa-dpage-chrome-button { opacity: 0; transition: opacity 120ms; }
+.oa-dash-widget:hover .oa-dpage-chrome-button,
+.oa-dpage-chrome-button:focus-visible { opacity: 1; }
+.oa-dpage-chrome-count { color: var(--oa-accent, var(--color-accent)) !important; font-weight: 600; }
+.oa-dpage[data-mode='reading'] [data-oa-datum-key] { cursor: pointer; }
+
+.oa-dash-widget.is-comment-active {
+  outline: 2px solid color-mix(in srgb, var(--oa-accent, #3141f5) 55%, transparent);
+  outline-offset: 2px;
+}
+.is-comment-datum { filter: brightness(0.85) saturate(1.3); }
+
+.oa-dpage-pop {
+  position: fixed;
+  z-index: 30;
+  width: 300px;
+  padding: 10px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-pop);
+}
+.oa-dpage-pop.is-small {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: auto;
+  padding: 4px;
+}
+.oa-dpage-pop-offer {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-ink-2);
+}
+.oa-dpage-pop-offer:hover { color: var(--color-ink); background: var(--color-sunken); }
+.oa-dpage-pop-close { padding: 2px 6px; color: var(--color-ink-3); }
+.oa-dpage-quote {
+  margin: 0 0 8px;
+  padding-left: 8px;
+  border-left: 2px solid var(--color-accent);
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--color-ink-2);
+}
+.oa-dpage-toast {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  z-index: 40;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: var(--color-ink);
+  color: var(--color-canvas);
+  font-size: 12.5px;
+}
+
+/* ---- History ---------------------------------------------------------------- */
+
+.oa-dpage-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  justify-content: flex-end;
+  background: rgb(18 20 25 / 0.25);
+}
+.oa-dpage-history {
+  display: flex;
+  flex-direction: column;
+  width: min(420px, 100vw);
+  height: 100%;
+  background: var(--color-surface);
+  box-shadow: var(--shadow-dialog);
+}
+.oa-dpage-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px 8px;
+}
+.oa-dpage-history-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.oa-dpage-history-save { display: flex; gap: 6px; padding: 0 16px 10px; }
+.oa-dpage-history-save input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-sm);
+  background: var(--color-canvas);
+  font-size: 12.5px;
+}
+.oa-dpage-history-save button,
+.oa-dpage-history-actions button {
+  padding: 4px 10px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  color: var(--color-ink);
+}
+.oa-dpage-history-actions button.is-primary,
+.oa-dpage-history-save button { background: var(--color-accent); border-color: var(--color-accent); color: #fff; }
+.oa-dpage-history-problem { margin: 0 16px 8px; color: var(--color-danger); font-size: 12px; }
+.oa-dpage-history-notice { margin: 0 16px 8px; color: var(--color-ink-2); font-size: 12px; }
+.oa-dpage-history-list {
+  flex: 1;
+  margin: 0;
+  padding: 0 8px 16px;
+  overflow-y: auto;
+  list-style: none;
+}
+.oa-dpage-history-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+}
+.oa-dpage-history-item:hover { background: var(--color-sunken); }
+.oa-dpage-history-what { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 12.5px; }
+.oa-dpage-history-label { font-weight: 600; }
+.oa-dpage-history-actions { display: flex; gap: 4px; flex-shrink: 0; }
+.oa-dpage-tag {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--color-accent-wash);
+  color: var(--color-accent);
+  font-size: 11px;
+}
+
+/* ---- Embeds ------------------------------------------------------------------- */
+
+.oa-dpage-embed {
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.oa-dpage-embed .oa-dash.is-embedded { min-height: 0; }
+.oa-dpage-embed .oa-dash.is-embedded .oa-dash-title { font-size: 17px; }
+.oa-dpage-embed-caption {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--color-line-2);
+  font-size: 12px;
+  color: var(--color-ink-2);
+}
+.oa-dpage-embed-missing { margin: 0; padding: 16px; color: var(--color-ink-3); font-size: 12.5px; }
+.oa-dpage-frame iframe { width: 100%; min-height: 240px; border: 0; background: #fff; }
+
+/* ---- Ask AI in the editor ---------------------------------------------------- */
+
+.oa-dpage-ask { margin: 8px 0; font-size: 12.5px; }
+.oa-dpage-ask-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 4px 10px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+}
+.oa-dpage-ask-spark { color: var(--color-mention-ai); }
+.oa-dpage-ask-form input { flex: 1; min-width: 0; border: 0; background: transparent; outline: none; font-size: 13px; color: var(--color-ink); }
+.oa-dpage-ask-form button,
+.oa-dpage-ask-actions button {
+  padding: 4px 10px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  color: var(--color-ink);
+}
+.oa-dpage-ask-form button,
+.oa-dpage-ask-actions button.is-primary { background: var(--color-accent); border-color: var(--color-accent); color: #fff; }
+.oa-dpage-ask-form button:disabled,
+.oa-dpage-ask-actions button:disabled { opacity: 0.55; }
+.oa-dpage-ask-preview {
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+  background: var(--color-sunken);
+}
+.oa-dpage-ask-preview p { margin: 0 0 6px; }
+.oa-dpage-ask-preview ul { margin: 0 0 6px; padding-left: 18px; }
+.oa-dpage-ask-warnings { color: var(--color-danger); }
+.oa-dpage-ask-actions { display: flex; gap: 6px; }
+.oa-dpage-ask-problem { margin: 6px 0 0; color: var(--color-danger); }

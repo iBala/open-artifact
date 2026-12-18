@@ -14,6 +14,7 @@ import type { ArtifactService, ArtifactDetail } from '../artifacts/service.js';
 import type { AssetService } from '../assets/service.js';
 import type { FolderService } from '../folders/service.js';
 import { ApiError } from '../errors.js';
+import type { EventActor } from '../events/bus.js';
 import { htmlToMarkdown, IMAGE_PLACEHOLDER, type ConversionNote } from './html-to-markdown.js';
 import {
   docxToHtml,
@@ -61,7 +62,7 @@ export class ImportService {
 
   async importFile(
     user: UserRow,
-    input: { filename: string; bytes: Uint8Array; folderId?: string | null },
+    input: { filename: string; bytes: Uint8Array; folderId?: string | null; workspaceId?: string | null; actor?: EventActor },
   ): Promise<ImportResult> {
     const filename = cleanName(input.filename);
     const kind = kindOf(filename);
@@ -74,10 +75,15 @@ export class ImportService {
       title: filename.replace(/\.[a-z0-9]+$/i, ''),
       source: { name: filename, bytes: input.bytes.byteLength, kind },
       folderId: input.folderId ?? null,
+      workspaceId: input.workspaceId ?? null,
+      ...(input.actor ? { actor: input.actor } : {}),
     });
   }
 
-  async importGoogleDoc(user: UserRow, input: { url: unknown; folderId?: string | null }): Promise<ImportResult> {
+  async importGoogleDoc(
+    user: UserRow,
+    input: { url: unknown; folderId?: string | null; workspaceId?: string | null; actor?: EventActor },
+  ): Promise<ImportResult> {
     const id = googleDocId(input.url);
     const fetched = await fetchGoogleDoc(id, IMPORT_MAX_BYTES, this.deps.fetchImpl);
     const prepared = await this.prepare('docx', fetched.bytes, 'google-doc.docx');
@@ -85,6 +91,8 @@ export class ImportService {
       title: fetched.title ?? 'Imported Google Doc',
       source: { name: fetched.title ?? 'Google Doc', bytes: fetched.bytes.byteLength, kind: 'google-doc' },
       folderId: input.folderId ?? null,
+      workspaceId: input.workspaceId ?? null,
+      ...(input.actor ? { actor: input.actor } : {}),
     });
   }
 
@@ -112,7 +120,7 @@ export class ImportService {
   private async create(
     user: UserRow,
     prepared: Prepared,
-    meta: { title: string; source: ImportReport['source']; folderId: string | null },
+    meta: { title: string; source: ImportReport['source']; folderId: string | null; workspaceId?: string | null; actor?: EventActor },
   ): Promise<ImportResult> {
     // Parse first, so a file that cannot become a doc fails before anything is made.
     let markdown = prepared.markdown;
@@ -122,7 +130,8 @@ export class ImportService {
     }
     parseMarkdown(markdown.replace(new RegExp(`${IMAGE_PLACEHOLDER}\\d+`, 'g'), 'https://example.invalid/x.png'));
 
-    const created = this.deps.artifacts.create({ ownerId: user.id, type: 'doc', content: '' });
+    const actor = meta.actor ? { actor: meta.actor } : {};
+    const created = this.deps.artifacts.create({ ownerId: user.id, type: 'doc', content: '', workspaceId: meta.workspaceId ?? null, ...actor });
     try {
       const notes = [...prepared.notes];
       markdown = await this.storeImages(user, created.id, markdown, prepared.images, notes);
@@ -130,7 +139,7 @@ export class ImportService {
       if (droppedLinks) notes.push({ what: 'Link to an unsafe address', became: 'Kept the text, dropped the link', count: droppedLinks });
       if (droppedImages) notes.push({ what: 'Image from an unsafe address', became: 'Left out', count: droppedImages });
 
-      const artifact = this.deps.artifacts.update(created.id, { content: markdown, baseVersion: created.version });
+      const artifact = this.deps.artifacts.update(created.id, { content: markdown, baseVersion: created.version, ...actor });
       if (meta.folderId) this.deps.folders.file(user.id, artifact.id, meta.folderId);
       return {
         artifact,
@@ -138,7 +147,7 @@ export class ImportService {
       };
     } catch (error) {
       // Leave nothing half-imported behind.
-      this.deps.artifacts.delete(created.id);
+      this.deps.artifacts.delete(created.id, meta.actor);
       throw error;
     }
   }

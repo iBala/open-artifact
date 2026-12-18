@@ -6,6 +6,7 @@
  * documents and a list is how you scan documents.
  */
 
+import { instanceUrl } from '../base-path';
 import { type ArtifactSummary, type SharedArtifact } from '../api.js';
 import { TYPE_LETTER } from '../type-letter.js';
 import type { ArtifactType } from '@open-artifact/shared';
@@ -15,6 +16,7 @@ import { Badge, EmptyState, RelativeTime } from '../components/primitives.js';
 import { SetupGuide } from '../components/SetupGuide.js';
 import { useFolders } from '../components/folders/FoldersProvider.js';
 import { useNewDoc } from '../components/folders/new-doc.js';
+import { useNewDashboard } from '../components/folders/new-dashboard.js';
 import { FolderGlyph, Glyph } from '../components/folders/icons.js';
 
 export function Home({
@@ -33,6 +35,7 @@ export function Home({
   const { user } = useAccount();
   const notConnected = user.connectedApps.length === 0;
   const newDoc = useNewDoc(onRetry);
+  const newDashboard = useNewDashboard(onRetry);
   const firstName = (user.displayName ?? '').trim().split(/\s+/)[0] || null;
 
   return (
@@ -43,6 +46,15 @@ export function Home({
           Home
         </span>
         <span className="flex-1" />
+        <button
+          type="button"
+          onClick={() => void newDashboard.create()}
+          disabled={newDashboard.busy}
+          className="inline-flex h-8 items-center gap-1.5 rounded-[--radius-sm] border border-line px-3 text-[13.5px] font-medium text-ink-2 transition-colors hover:bg-sunken hover:text-ink disabled:opacity-60"
+        >
+          <Glyph name="plus" size={13} />
+          New dashboard
+        </button>
         <button
           type="button"
           onClick={() => void newDoc.create()}
@@ -59,9 +71,9 @@ export function Home({
           {greeting()}
           {firstName ? `, ${firstName}` : ''}
         </h1>
-        {newDoc.error && (
+        {(newDoc.error ?? newDashboard.error) && (
           <p role="alert" className="mt-3 text-[13px] text-danger">
-            {newDoc.error}
+            {newDoc.error ?? newDashboard.error}
           </p>
         )}
 
@@ -86,7 +98,7 @@ export function Home({
           {!loading && mine.length === 0 && notConnected && (
             <div className="mt-2">
               <SetupGuide
-                instance={typeof window !== 'undefined' ? window.location.origin : ''}
+                instance={typeof window !== 'undefined' ? instanceUrl() : ''}
                 heading="Publish your own — paste this into your assistant"
                 intro="You have not published anything yet. Copy this into Claude, Cursor, Codex or whatever you use, and it sets itself up."
               />

@@ -4,8 +4,10 @@
  * contents strip and nothing else around it.
  */
 
+import { appFetch } from '../transport';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Backlinks, ContentsStrip, PageTop, SubPages, pageClasses, timeAgo, useBlockAnchor, usePageInfo, type ContentsItem } from './PageChrome';
+import { useDashboardEmbeds } from './reader-embeds';
 import './doc.css';
 
 export function DocReader({ slug, artifactId }: { slug: string; artifactId: string }) {
@@ -17,7 +19,7 @@ export function DocReader({ slug, artifactId }: { slug: string; artifactId: stri
 
   useEffect(() => {
     let live = true;
-    fetch(`/a/${encodeURIComponent(slug)}/content`, { credentials: 'same-origin' })
+    appFetch(`/a/${encodeURIComponent(slug)}/content`)
       .then((response) => (response.ok ? response.text() : Promise.reject(new Error(String(response.status)))))
       .then((text) => live && setHtml(text))
       .catch(() => live && setFailed(true));
@@ -83,6 +85,7 @@ export function DocReader({ slug, artifactId }: { slug: string; artifactId: stri
 
   const root = useCallback(() => article.current, []);
   useBlockAnchor(root, html !== null);
+  useDashboardEmbeds(root, html !== null);
 
   // React re-applies inner HTML whenever it reconciles the element, which would
   // undo the line and diagrams added above. Held stable, it is built once per text.

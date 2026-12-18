@@ -1,0 +1,416 @@
+/**
+ * A dashboard for somebody signed in: the page the type registry opens.
+ *
+ * - The structure is the live Y.Doc (useLiveDashboard), re-drawn on every
+ *   change from anybody: a person in the editor, an agent's ops, a refresh.
+ * - Rows load per dataset version from the rows endpoint (page/rows.ts);
+ *   values are computed in the browser.
+ * - Filters live in the address.
+ * - Reading or Editing, like a doc: editors and owners may switch; commenters
+ *   and viewers read. Editing loads its own chunk and sends ops to the server.
+ * - Comments on widgets and data points go to the app's comments margin.
+ */
+
+import { appUrl, withBase } from '../../base-path';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { DashboardStructure, FilterValues, OpAuthor, Widget } from '@open-artifact/dashboard';
+import type { LiveEditorProps } from '../../types/registry';
+import { ApiError } from '../../api';
+import { useRouter } from '../../router';
+import { DashboardView } from '../DashboardView';
+import { useDatasetLoader } from '../data';
+import { useDashboardFilters } from '../filters/useDashboardFilters';
+import { dashboardApi, slugOfUrl } from './api';
+import { DashboardHistory } from './DashboardHistory';
+import { EmbeddedArtifact } from './EmbeddedArtifact';
+import { createRowsLoader } from './rows';
+import { useLiveDashboard } from './useLiveDashboard';
+import { useServerMarkdown } from './useServerMarkdown';
+import { useWidgetComments } from './WidgetComments';
+import type { LiveDoc } from '../../doc/live';
+import './page.css';
+
+const EditingSurface = lazy(() => import('./EditingSurface'));
+
+type Mode = 'reading' | 'editing';
+
+const NO_DATASETS: DashboardStructure['datasets'] = [];
+const NO_FILTERS: DashboardStructure['filters'] = [];
+
+export const SENSITIVE_REASON = 'This dashboard is marked sensitive, so it can’t be shared with anybody who has the link.';
+
+export default function DashboardPage(props: LiveEditorProps) {
+  const { artifact, person, onTitle, onSharePolicy, onThreadsChanged } = props;
+  const canEdit = artifact.youMay?.edit ?? false;
+  const { live, structure } = useLiveDashboard(artifact.id, person);
+  const [chosen, setChosen] = useState<Mode | null>(null);
+  const [history, setHistory] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const { navigate } = useRouter();
+
+  // A new, empty dashboard opens ready to build; one with widgets opens to read.
+  useEffect(() => {
+    if (structure && chosen === null) setChosen(canEdit && structure.widgets.length === 0 ? 'editing' : 'reading');
+  }, [structure, chosen, canEdit]);
+  const mode: Mode = chosen === 'editing' && canEdit ? 'editing' : 'reading';
+
+  // The bar's title follows renames from anybody.
+  const title = structure?.title;
+  useEffect(() => {
+    if (title) onTitle?.(title);
+  }, [title, onTitle]);
+
+  // A sensitive dashboard cannot be public: the share dialog says why.
+  const sensitive = structure?.meta.sensitive === true;
+  useEffect(() => {
+    onSharePolicy?.({ publicBlocked: sensitive ? SENSITIVE_REASON : null });
+  }, [sensitive, onSharePolicy]);
+
+  const filters = useDashboardFilters(structure?.filters ?? NO_FILTERS);
+  const loader = useMemo(() => createRowsLoader(artifact.id), [artifact.id]);
+  // Per-viewer rows are asked for with the current filters (the host may narrow them).
+  const { data, status, reload } = useDatasetLoader(structure?.datasets ?? NO_DATASETS, loader, { filters: filters.values });
+  const refresh = useRefresh(artifact.id, structure, filters.values, reload, setNotice);
+  // Rows shown with a caveat: per-viewer rows the host could not refresh.
+  const notes = Object.values(status).flatMap((s) => (s.state === 'ready' && s.note ? [s.note] : []));
+  const serverMarkdown = useServerMarkdown(artifact.id, structure);
+
+  const comments = useWidgetComments({
+    artifactId: artifact.id,
+    structure,
+    threads: props.threads,
+    activeThreadId: props.activeThreadId,
+    revealCount: props.revealCount,
+    canComment: props.canComment,
+    isOwner: props.isOwner,
+    datumClicks: mode === 'reading',
+    onFocusThread: props.onFocusThread,
+    onRevealThread: props.onRevealThread,
+    onThreadsChanged,
+  });
+
+  // A widget added or deleted elsewhere can attach or detach threads: re-read them once things settle.
+  const widgetKey = structure?.widgets.map((w) => w.id).sort().join(',') ?? null;
+  const seenKey = useRef<string | null>(null);
+  useEffect(() => {
+    if (widgetKey === null) return;
+    if (seenKey.current === null) {
+      seenKey.current = widgetKey;
+      return;
+    }
+    if (seenKey.current === widgetKey) return;
+    seenKey.current = widgetKey;
+    const timer = window.setTimeout(onThreadsChanged, 2500);
+    return () => window.clearTimeout(timer);
+  }, [widgetKey, onThreadsChanged]);
+
+  const renderEmbed = useCallback((id: string, _widget: Widget) => <EmbeddedArtifact artifactId={id} depth={1} />, []);
+  const author: OpAuthor = useMemo(() => ({ id: person.id, kind: 'user', name: person.name }), [person.id, person.name]);
+
+  if (live?.status === 'refused') {
+    return (
+      <div className="oa-dpage">
+        <p className="oa-dpage-notice" role="alert">
+          This dashboard is no longer shared with you, or it was deleted.
+        </p>
+      </div>
+    );
+  }
+
+  const view = {
+    structure: structure!,
+    data,
+    datasetStatus: status,
+    filters,
+    renderEmbed,
+    renderWidgetChrome: comments.renderWidgetChrome,
+  };
+
+  return (
+    <div className="oa-dpage" ref={comments.root} onClick={comments.onClick} data-oa-dashboard-page={artifact.id} data-mode={mode}>
+      <StatusBar
+        artifactId={artifact.id}
+        slug={artifact.slug}
+        live={live}
+        structure={structure}
+        selfId={person.id}
+        canEdit={canEdit}
+        mode={mode}
+        onMode={setChosen}
+        onHistory={() => setHistory(true)}
+        onDuplicated={(url) => navigate(`/a/${slugOfUrl(url)}`)}
+        onNotice={setNotice}
+        refresh={refresh}
+      />
+      {notes.map((note) => (
+        <p key={note} className="oa-dpage-notice" role="status">
+          {note}
+        </p>
+      ))}
+      {notice && (
+        <p className="oa-dpage-notice" role="status">
+          {notice}
+          <button type="button" className="oa-dpage-link" onClick={() => setNotice(null)}>
+            Dismiss
+          </button>
+        </p>
+      )}
+      {!structure ? (
+        <div className="oa-dpage-loading" aria-busy="true" aria-label="Loading the dashboard" />
+      ) : mode === 'editing' && live ? (
+        <Suspense fallback={<DashboardView {...view} renderMarkdown={serverMarkdown} />}>
+          <EditingSurface {...view} artifactId={artifact.id} ydoc={live.ydoc} author={author} />
+        </Suspense>
+      ) : (
+        <DashboardView {...view} renderMarkdown={serverMarkdown} />
+      )}
+      {comments.overlay}
+      {history && (
+        <DashboardHistory
+          artifactId={artifact.id}
+          canEdit={canEdit}
+          onClose={() => setHistory(false)}
+          onRestored={(message) => {
+            if (message) setNotice(message);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Above the dashboard
+// ---------------------------------------------------------------------------
+
+function StatusBar({
+  artifactId,
+  slug,
+  live,
+  structure,
+  selfId,
+  canEdit,
+  mode,
+  onMode,
+  onHistory,
+  onDuplicated,
+  onNotice,
+  refresh,
+}: {
+  artifactId: string;
+  slug: string;
+  live: LiveDoc | null;
+  structure: DashboardStructure | null;
+  selfId: string;
+  canEdit: boolean;
+  mode: Mode;
+  onMode: (mode: Mode) => void;
+  onHistory: () => void;
+  onDuplicated: (url: string) => void;
+  onNotice: (message: string) => void;
+  refresh: Refresh;
+}) {
+  const waiting = structure?.suggestions.length ?? 0;
+  return (
+    <div className="oa-dpage-bar">
+      {canEdit && (
+        <div className="oa-dpage-seg" role="radiogroup" aria-label="Mode">
+          {(['reading', 'editing'] as const).map((entry) => (
+            <button key={entry} type="button" role="radio" aria-checked={mode === entry} onClick={() => onMode(entry)}>
+              {entry === 'reading' ? 'Reading' : 'Editing'}
+            </button>
+          ))}
+        </div>
+      )}
+      {waiting > 0 && mode === 'reading' && (
+        <button type="button" className="oa-dpage-pill" disabled={!canEdit} onClick={() => onMode('editing')} title={canEdit ? 'Review in the editor' : 'An editor can accept or reject them'}>
+          {waiting} suggestion{waiting === 1 ? '' : 's'}
+        </button>
+      )}
+      <span className="oa-dpage-spacer" />
+      {live && live.status === 'offline' && <span className="oa-dpage-muted">Offline: changes show when you reconnect</span>}
+      {live && live.status === 'connecting' && !live.synced && <span className="oa-dpage-muted">Connecting…</span>}
+      {live && <Presence live={live} selfId={selfId} />}
+      {refresh.available && (
+        <button type="button" className="oa-dpage-link" disabled={refresh.busy} onClick={refresh.run} title="Load new rows from the app this data comes from">
+          {refresh.busy ? 'Refreshing…' : 'Refresh'}
+        </button>
+      )}
+      <button type="button" className="oa-dpage-link" onClick={onHistory}>
+        History
+      </button>
+      <MoreMenu artifactId={artifactId} slug={slug} structure={structure} canEdit={canEdit} onDuplicated={onDuplicated} onNotice={onNotice} />
+    </div>
+  );
+}
+
+interface Refresh {
+  available: boolean;
+  busy: boolean;
+  run: () => void;
+}
+
+/**
+ * The Refresh button: every dataset with a source asks its host app for new
+ * rows. A shared one gets a new version, which arrives over the live doc and
+ * loads like any other; a per-viewer one is fetched again for this person.
+ * On failure the data shown stays, and the server's message (it starts
+ * "Couldn't refresh: …") is shown.
+ */
+function useRefresh(
+  artifactId: string,
+  structure: DashboardStructure | null,
+  filterValues: FilterValues,
+  reload: (datasetId: string) => void,
+  onNotice: (message: string | null) => void,
+): Refresh {
+  const [busy, setBusy] = useState(false);
+  const datasets = structure?.datasets;
+  const sourced = useMemo(() => (datasets ?? []).filter((d) => d.source), [datasets]);
+  const run = useCallback(() => {
+    if (busy) return;
+    setBusy(true);
+    void (async () => {
+      const problems: string[] = [];
+      for (const dataset of sourced) {
+        try {
+          // Per-viewer rows are pulled for the filters on screen; a shared dataset is the same for everybody.
+          await dashboardApi.pull(artifactId, dataset.id, dataset.access === 'per_viewer' ? filterValues : undefined);
+          if (dataset.access === 'per_viewer') reload(dataset.id);
+        } catch (error) {
+          problems.push(error instanceof ApiError ? error.message : `Couldn't refresh ${dataset.name}.`);
+        }
+      }
+      setBusy(false);
+      onNotice(problems.length ? problems.join(' ') : null);
+    })();
+  }, [busy, sourced, artifactId, filterValues, reload, onNotice]);
+  return { available: sourced.length > 0, busy, run };
+}
+
+/** Everybody with the dashboard open, by name and colour. */
+function Presence({ live, selfId }: { live: LiveDoc; selfId: string }) {
+  const awareness = live.provider.awareness;
+  const [people, setPeople] = useState<{ key: string; name: string; color: string }[]>([]);
+  useEffect(() => {
+    if (!awareness) return;
+    const read = () => {
+      const seen = new Map<string, { key: string; name: string; color: string }>();
+      awareness.getStates().forEach((state, key) => {
+        if (key === awareness.clientID) return;
+        const user = state.user as { name?: string; color?: string; id?: string } | undefined;
+        if (!user?.name || user.id === selfId) return;
+        seen.set(user.id ?? user.name, { key: user.id ?? String(key), name: user.name, color: user.color ?? '#5E6A7D' });
+      });
+      setPeople([...seen.values()]);
+    };
+    read();
+    awareness.on('change', read);
+    return () => awareness.off('change', read);
+  }, [awareness, selfId]);
+  if (people.length === 0) return null;
+  return (
+    <div className="oa-dpage-presence" aria-label={`Also here: ${people.map((p) => p.name).join(', ')}`}>
+      {people.slice(0, 4).map((p) => (
+        <span key={p.key} className="oa-dpage-face" style={{ background: p.color }} title={p.name}>
+          {initials(p.name)}
+        </span>
+      ))}
+      {people.length > 4 && <span className="oa-dpage-muted">+{people.length - 4}</span>}
+    </div>
+  );
+}
+
+function initials(name: string): string {
+  const words = name.replace(/@.*/, '').split(/[\s._-]+/).filter(Boolean);
+  return ((words[0]?.[0] ?? '?') + (words[1]?.[0] ?? '')).toUpperCase();
+}
+
+/** Copy link, exports, duplicate. Deleting and sharing stay in the app's bar, as for every artifact. */
+function MoreMenu({
+  artifactId,
+  slug,
+  structure,
+  canEdit,
+  onDuplicated,
+  onNotice,
+}: {
+  artifactId: string;
+  slug: string;
+  structure: DashboardStructure | null;
+  canEdit: boolean;
+  onDuplicated: (url: string) => void;
+  onNotice: (message: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (event: MouseEvent) => {
+      if (!box.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && setOpen(false);
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const exportAllowed = canEdit || structure?.settings.export_allowed !== false;
+  const datasets = (structure?.datasets ?? []).filter((d) => d.access === 'shared' && d.version > 0);
+
+  const duplicate = async () => {
+    setBusy(true);
+    try {
+      const copy = await dashboardApi.duplicate(artifactId);
+      setOpen(false);
+      onDuplicated(copy.url);
+    } catch (error) {
+      onNotice(error instanceof Error ? error.message : 'The copy was not made.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="oa-dpage-more" ref={box}>
+      <button type="button" className="oa-dpage-icon" aria-label="More" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        ⋯
+      </button>
+      {open && (
+        <div className="oa-dpage-menu" role="menu">
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              void navigator.clipboard?.writeText(appUrl(`/a/${slug}`)).then(
+                () => onNotice('Link copied'),
+                () => onNotice('Copying did not work in this browser'),
+              );
+            }}
+          >
+            Copy link
+          </button>
+          <a role="menuitem" href={withBase(dashboardApi.exportJsonUrl(artifactId))} download={`${slug}.json`} onClick={() => setOpen(false)}>
+            Export as JSON
+          </a>
+          {exportAllowed &&
+            datasets.map((d) => (
+              <a key={d.id} role="menuitem" href={withBase(dashboardApi.datasetCsvUrl(artifactId, d.id))} download onClick={() => setOpen(false)}>
+                Download {d.name} (CSV)
+              </a>
+            ))}
+          {exportAllowed && (
+            <button type="button" role="menuitem" disabled={busy} onClick={() => void duplicate()}>
+              {busy ? 'Making a copy…' : 'Duplicate'}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

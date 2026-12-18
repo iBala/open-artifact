@@ -9,7 +9,10 @@
 import type { Hono } from 'hono';
 import type { AppContext, AppEnv } from '../app.js';
 import { ApiError } from '../../errors.js';
-import { requireUser, currentUser } from '../session.js';
+import { requireUser, currentUser, callerOf, currentCaller } from '../session.js';
+import { requireScope, requireTypeGrant } from '../../auth/caller.js';
+import { driverFor } from '../../types/registry.js';
+import { actorOf } from '../../events/bus.js';
 import { readJsonObject, jsonBodyCap } from '../body.js';
 import { requireAccess, canAccess, accessReason } from '../../artifacts/access.js';
 import { readerFacts } from '../reader-pass.js';
@@ -34,11 +37,18 @@ export function registerArtifactRoutes(app: Hono<AppEnv>, context: AppContext): 
   /** Publish a new artifact. It belongs to whoever published it. */
   app.post('/api/artifacts', requireUser, publishLimit, async (c) => {
     const body = await readJsonObject(c.req.raw, bodyCap);
+    const caller = currentCaller(c);
+    const type = requireString(body, 'type');
+    requireScope(caller, 'artifacts:write');
+    requireTypeGrant(caller, type, 'write');
     const created = artifacts.create({
       ownerId: currentUser(c).id,
-      type: requireString(body, 'type'),
+      type,
       content: requireString(body, 'content'),
       title: optionalString(body, 'title'),
+      // It lands in the workspace the caller is working in.
+      workspaceId: caller.workspace?.id ?? null,
+      actor: actorOf(caller),
     });
     return c.json(withUrl(created, config.baseUrl), 201);
   });
@@ -121,7 +131,7 @@ export function registerArtifactRoutes(app: Hono<AppEnv>, context: AppContext): 
   /** Read one artifact, including its content. */
   app.get('/api/artifacts/:id', (c) => {
     const artifact = artifacts.get(c.req.param('id'));
-    requireAccess(c.get('user') ?? null, readerFacts(c, context, artifact), 'view');
+    requireAccess(callerOf(c), readerFacts(c, context, artifact), 'view');
     return c.json(withUrl(artifact, config.baseUrl));
   });
 
@@ -130,7 +140,7 @@ export function registerArtifactRoutes(app: Hono<AppEnv>, context: AppContext): 
     const userId = currentUser(c).id;
     const starred = artifacts.starredArtifactIdsFor(userId);
     return c.json({
-      artifacts: artifacts.listOwnedBy(userId).map((artifact) => ({
+      artifacts: artifacts.listOwnedBy(userId, callerOf(c).workspace?.id).map((artifact) => ({
         ...withUrl(artifact, config.baseUrl),
         starred: starred.has(artifact.id),
       })),
@@ -140,9 +150,9 @@ export function registerArtifactRoutes(app: Hono<AppEnv>, context: AppContext): 
   /** Replace an artifact's content. The URL stays the same. */
   app.put('/api/artifacts/:id', requireUser, publishLimit, async (c) => {
     const artifact = artifacts.get(c.req.param('id'));
-    requireAccess(currentUser(c), sharing.accessFactsFor(artifact), 'manage');
+    requireAccess(currentCaller(c), sharing.accessFactsFor(artifact), 'manage');
     // A locked page is read-only for everyone, owner included, on every path.
-    if (artifact.type === 'doc') context.pages.requireUnlocked(artifact.id);
+    if (driverFor(artifact.type).pages) context.pages.requireUnlocked(artifact.id);
 
     const body = await readJsonObject(c.req.raw, bodyCap);
     const updated = artifacts.update(artifact.id, {
@@ -150,6 +160,7 @@ export function registerArtifactRoutes(app: Hono<AppEnv>, context: AppContext): 
       type: optionalString(body, 'type'),
       title: optionalString(body, 'title'),
       baseVersion: requireInteger(body, 'baseVersion'),
+      actor: actorOf(currentCaller(c)),
     });
 
     // Every anchored comment is re-checked against the new content. Ones whose
@@ -170,8 +181,10 @@ export function registerArtifactRoutes(app: Hono<AppEnv>, context: AppContext): 
    * slightly wrong.
    */
   app.delete('/api/artifacts/:id', requireUser, (c) => {
+    requireScope(callerOf(c), 'artifacts:delete');
     const artifact = artifacts.get(c.req.param('id'));
-    requireAccess(currentUser(c), sharing.accessFactsFor(artifact), 'manage');
+    requireAccess(currentCaller(c), sharing.accessFactsFor(artifact), 'manage');
+    requireTypeGrant(currentCaller(c), artifact.type, 'delete');
 
     if (c.req.query('confirm') !== 'true') {
       throw new ApiError(
@@ -179,8 +192,8 @@ export function registerArtifactRoutes(app: Hono<AppEnv>, context: AppContext): 
         'Deleting is permanent. Repeat the request with ?confirm=true to go ahead.',
       );
     }
-    artifacts.delete(artifact.id);
-    context.realtime.reauthorize(artifact.id);
+    // Announces artifact.deleted; open live connections close (a subscriber).
+    artifacts.delete(artifact.id, actorOf(currentCaller(c)));
     return c.body(null, 204);
   });
 
@@ -191,7 +204,7 @@ export function registerArtifactRoutes(app: Hono<AppEnv>, context: AppContext): 
    */
   app.put('/api/artifacts/:id/star', requireUser, (c) => {
     const artifact = artifacts.get(c.req.param('id'));
-    requireAccess(currentUser(c), sharing.accessFactsFor(artifact), 'view');
+    requireAccess(currentCaller(c), sharing.accessFactsFor(artifact), 'view');
     const starred = artifacts.setStar(currentUser(c).id, artifact.id, true);
     return c.json({ starred });
   });
@@ -199,7 +212,7 @@ export function registerArtifactRoutes(app: Hono<AppEnv>, context: AppContext): 
   /** Remove your star. Idempotent — unstarring what is not starred is fine. */
   app.delete('/api/artifacts/:id/star', requireUser, (c) => {
     const artifact = artifacts.get(c.req.param('id'));
-    requireAccess(currentUser(c), sharing.accessFactsFor(artifact), 'view');
+    requireAccess(currentCaller(c), sharing.accessFactsFor(artifact), 'view');
     const starred = artifacts.setStar(currentUser(c).id, artifact.id, false);
     return c.json({ starred });
   });

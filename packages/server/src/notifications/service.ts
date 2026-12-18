@@ -513,11 +513,11 @@ export class NotificationService {
   // ---------------------------------------------------------------------------
 
   /** Somebody's notifications, newest first. Held ones are not theirs to see yet. */
-  list(userId: string, limit = 50): NotificationView[] {
+  list(userId: string, limit = 50, workspaceId?: string | null): NotificationView[] {
     const rows = this.db
       .select()
       .from(notifications)
-      .where(and(eq(notifications.userId, userId), eq(notifications.held, 0)))
+      .where(and(eq(notifications.userId, userId), eq(notifications.held, 0), inWorkspace(workspaceId)))
       .orderBy(desc(notifications.createdAt))
       .limit(limit)
       .all();
@@ -525,10 +525,10 @@ export class NotificationService {
     return rows.map((row) => this.view(row));
   }
 
-  unreadCount(userId: string): number {
+  unreadCount(userId: string, workspaceId?: string | null): number {
     const row = this.db.get<{ count: number }>(
       sql`select count(*) as count from notifications
-          where user_id = ${userId} and read_at is null and held = 0`,
+          where user_id = ${userId} and read_at is null and held = 0 and ${inWorkspace(workspaceId) ?? sql`1 = 1`}`,
     );
     return row?.count ?? 0;
   }
@@ -627,4 +627,13 @@ function summarise(type: NotificationType, who: string, what: string): string {
     case 'access-request':
       return `${who} wants to add somebody to ${what}`;
   }
+}
+
+/**
+ * Notifications about artifacts in one workspace (and those about no
+ * artifact), for a person working there. Undefined: no filter.
+ */
+function inWorkspace(workspaceId: string | null | undefined) {
+  if (!workspaceId) return undefined;
+  return sql`(${notifications.artifactId} is null or ${notifications.artifactId} in (select id from artifacts where workspace_id = ${workspaceId}))`;
 }

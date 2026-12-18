@@ -24,6 +24,7 @@ import { sanitizeDoc } from './safety.js';
 import { docNodeFromJSON, getDocSchema } from './schema.js';
 import type { SuggestionAttrs } from './suggest/marks.js';
 import { applyDocToYDoc, yDocToDoc } from './ydoc.js';
+import { docOpSchema } from './op-schema.js';
 
 export type DocOp =
   /** New blocks, written in extended Markdown, after a block (null: at the top) or before one. */
@@ -185,8 +186,17 @@ export function revisionOf(json: JSONContent): string {
   return fnv1a(JSON.stringify(json));
 }
 
-/** Checks the shape of an op from outside (an agent's JSON), before applying anything. */
+/**
+ * Checks the shape of an op from outside (an agent's JSON), before applying
+ * anything. The Zod schema (op-schema.ts) decides; the messages below say what
+ * to send instead, in words an agent can act on.
+ */
 export function validateOpShape(value: unknown, index: number): OpError | null {
+  if (docOpSchema.safeParse(value).success) return null;
+  return explainOpShape(value, index) ?? { index, rule: 'invalid_op', message: 'That op does not have the shape doc_guide describes.' };
+}
+
+function explainOpShape(value: unknown, index: number): OpError | null {
   const bad = (message: string): OpError => ({ index, rule: 'invalid_op', message });
   if (typeof value !== 'object' || value === null) return bad('Each op is an object, such as { "op": "delete", "id": "k3f9x2ab" }.');
   const op = value as Record<string, unknown>;
