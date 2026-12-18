@@ -187,7 +187,12 @@ class ViewerCache {
     for (const key of [...this.entries.keys()]) if (key.startsWith(`${artifactId}|`)) this.delete(key);
   }
 
-  get size(): number {
+  /** Forgets one person's rows (their sessions were revoked, or a share removed). */
+  forgetUser(userId: string): void {
+    for (const key of [...this.entries.keys()]) if (key.endsWith(`|${userId}`)) this.delete(key);
+  }
+
+    get size(): number {
     return this.entries.size;
   }
 
@@ -232,6 +237,11 @@ export class PullService {
     this.options = { ...defaultPullOptions(context), ...options };
     this.cache = new ViewerCache(() => ({ entries: this.options.cacheEntries, bytes: this.options.cacheBytes }));
     context.events.on('artifact.deleted', (event) => this.cache.forgetArtifact(event.data.artifactId));
+    context.events.on('share.changed', (event) => {
+      // Access may have narrowed: drop this artifact's rows so the next load
+      // asks the host again, after the access check.
+      this.cache.forgetArtifact(event.data.artifactId);
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -485,8 +495,9 @@ export class PullService {
    * sees it); a per_viewer dataset gets fresh rows for this viewer only.
    *
    * Anyone who can view the dashboard may pull: the rows come from the host,
-   * not from them. A shared version is written as the dashboard's owner
-   * (credited to them, data.refreshed included), because a viewer may not edit.
+   * not from them. A shared version is written with the owner's access,
+   * because a viewer may not edit, but the version and data.refreshed name the
+   * viewer who pressed Refresh, with reason 'pull_refresh'.
    */
   async pull(caller: Caller, reference: string, datasetId: string, filters?: FilterValues) {
     if (!caller.user) throw new ApiError('unauthenticated', 'You need to be signed in to do this.');
@@ -532,7 +543,7 @@ export class PullService {
       artifact.id,
       writer,
       [{ op: 'put_dataset', dataset: ref.id, schema: result.schema, rows: result.rows, as_of: result.asOf }],
-      { mode: 'direct' },
+      { mode: 'direct', ...(writer !== caller ? { triggeredBy: { caller, reason: 'pull_refresh' } } : {}) },
     );
     const written = ((batch.extra?.datasets as Array<{ id: string; version: number; row_count: number; as_of: string }> | undefined) ?? []).find(
       (entry) => entry.id === ref.id,

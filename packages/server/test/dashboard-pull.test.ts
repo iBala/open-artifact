@@ -20,7 +20,7 @@ import { createTestServer, signIn, jsonBody, TEST_BASE_URL, type TestServer, typ
 import { signJwt, decodeJwt, verifySignature, publicKeyFromJwk } from '../src/hosts/jwt.js';
 import { contextOf } from '../src/http/app.js';
 import { pullOf } from '../src/dashboards/index.js';
-import { artifacts, blobRefs, blobs, datasetVersions } from '../src/db/schema.js';
+import { artifacts, artifactVersions, blobRefs, blobs, datasetVersions } from '../src/db/schema.js';
 import { isBlockedAddress, postToHost } from '../src/hosts/data-call.js';
 import { DATA_REQUEST_TYP } from '../src/dashboards/pull.js';
 
@@ -135,6 +135,7 @@ function hostJwt(claims: Record<string, unknown>): string {
 
 interface HostPerson {
   token: string;
+  userId: string;
   as: (path: string, init?: RequestInit) => Promise<Response>;
 }
 
@@ -145,9 +146,11 @@ async function launch(sub: string): Promise<HostPerson> {
     jsonBody({ launch_token: hostJwt({ aud: TEST_BASE_URL, sub, wid: workspaceId, email: `${sub}@acme.test`, name: sub, roles: ['analyst'] }), delivery: 'token' }),
   );
   expect(response.status, await response.clone().text()).toBe(200);
-  const token = ((await response.json()) as { sessionToken: string }).sessionToken;
+  const launched = (await response.json()) as { sessionToken: string; user: { id: string } };
+  const token = launched.sessionToken;
   return {
     token,
+    userId: launched.user.id,
     as: (path, init = {}) => server.request(path, { ...init, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(init.headers ?? {}) } }),
   };
 }
@@ -349,6 +352,27 @@ describe('per_viewer datasets', () => {
     expect(seen[3]!.body.filters).toEqual({ 'f:x': 'North' });
   });
 
+  it('forgets a person’s rows when the host revokes them, and everyone’s when sharing changes', async () => {
+    const id = await createDashboard();
+    const path = `/api/v1/dashboards/${id}/datasets/${ds('d:pv')}/viewer`;
+    await creator.as(path);
+    await masked.as(path);
+    const cache = pullOf(contextOf(server.app)).cache;
+    expect(cache.size).toBe(2);
+
+    const revoke = await server.request('/api/v1/hosts/sessions/revoke', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${hostJwt({ aud: `${TEST_BASE_URL}/api/v1/hosts` })}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sub: 'u-2' }),
+    });
+    expect(revoke.status, await revoke.clone().text()).toBe(200);
+    expect(cache.size).toBe(1);
+
+    const unshared = await creator.as(`/api/artifacts/${id}/sharing/workspace`, { method: 'PUT', body: JSON.stringify({ role: null }) });
+    expect(unshared.status, await unshared.clone().text()).toBe(200);
+    expect(cache.size).toBe(0);
+  });
+
   it('exports CSV from the caller’s own rows', async () => {
     const id = await createDashboard();
     const csv = await (await creator.as(`/api/v1/dashboards/${id}/datasets/${ds('d:pv')}/csv`)).text();
@@ -413,6 +437,20 @@ describe('shared datasets', () => {
     // Everyone reads the new rows from storage.
     const rows = await creator.as(`/api/v1/dashboards/${id}/datasets/${ds('d:po')}`, { headers: { 'Accept-Encoding': 'identity' } });
     expect(((await rows.json()) as { rows: unknown[] }).rows).toHaveLength(2);
+  });
+
+  it('a viewer’s pull names the viewer in the version and the event, not the owner', async () => {
+    const id = await createDashboard();
+    const events: Array<{ actor: { userId?: string | null } }> = [];
+    contextOf(server.app).events.on('data.refreshed', (event) => events.push(event as never));
+
+    const pulled = await masked.as(`/api/v1/dashboards/${id}/datasets/${ds('d:po')}/pull`, { method: 'POST' });
+    expect(pulled.status, await pulled.clone().text()).toBe(200);
+
+    const db = contextOf(server.app).database.db;
+    const latest = db.select().from(artifactVersions).where(eq(artifactVersions.artifactId, id)).all().at(-1)!;
+    expect(latest).toMatchObject({ reason: 'pull_refresh', createdByUserId: masked.userId });
+    expect(events.at(-1)?.actor.userId).toBe(masked.userId);
   });
 
   it('identical concurrent pulls share one host call', async () => {

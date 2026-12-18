@@ -60,6 +60,13 @@ export interface BatchOptions {
    * access is checked. Server-internal; never taken from a request.
    */
   author?: OpsAuthor;
+  /**
+   * Who set the change off, when the caller writes on their behalf: a viewer
+   * pressing Refresh on a shared dataset, written as the owner because a viewer
+   * may not edit. The version and the event name this person, and the version's
+   * reason says why. Server-internal; never taken from a request.
+   */
+  triggeredBy?: { caller: Caller; reason: string };
 }
 
 export interface BatchResult {
@@ -110,6 +117,8 @@ export interface BatchPlanner {
     ops: unknown[];
     options: OpsApplyOptions;
     dryRun: boolean;
+    /** Who events should name: the caller, or whoever set the change off. */
+    actor: EventActor;
   }): Promise<PlannedBatch>;
 }
 
@@ -230,7 +239,10 @@ export class OpsKernel {
       }
     }
 
-    const author = options.author ?? this.authorOf(caller);
+    const author = options.author ?? this.authorOf(options.triggeredBy?.caller ?? caller);
+    const versionReason = options.triggeredBy?.reason ?? (author.kind === 'user' ? 'saved' : author.kind);
+    const eventActor = actorOf(options.triggeredBy?.caller ?? caller);
+    const versionUserId = options.triggeredBy ? (options.triggeredBy.caller.user?.id ?? null) : author.kind === 'user' ? author.id : null;
     const applyOptions = {
       mode,
       author,
@@ -248,9 +260,9 @@ export class OpsKernel {
     const planner = this.planners.get(artifact.type);
     if (planner) {
       outcome = await this.runPlanned(planner, artifact.id, caller, rawOps, applyOptions, !!options.dry_run, {
-        reason: author.kind === 'user' ? 'saved' : author.kind,
-        userId: author.kind === 'user' ? author.id : null,
-        actor: actorOf(caller),
+        reason: versionReason,
+        userId: versionUserId,
+        actor: eventActor,
       });
     } else if (options.dry_run) {
       const copy = await realtime.snapshotState(artifact.id);
@@ -263,10 +275,11 @@ export class OpsKernel {
       // 8. A batch that lands is stored at once and recorded as a version,
       // which also announces artifact.updated (9).
       outcome = await realtime.applyBatch(artifact.id, (document) => driver.ops!.apply(document, rawOps, applyOptions), {
-        reason: author.kind === 'user' ? 'saved' : author.kind,
-        userId: author.kind === 'user' ? author.id : null,
-        // The event names who made the change: the caller, even when the AI is credited with it.
-        actor: actorOf(caller),
+        reason: versionReason,
+        userId: versionUserId,
+        // The event names who made the change: the caller (or whoever set it
+        // off), even when the AI is credited with it.
+        actor: eventActor,
       });
     }
     if (!outcome.ok) throw opsRefused(outcome.errors);
@@ -302,7 +315,7 @@ export class OpsKernel {
       const state = await realtime.snapshotState(artifactId);
       let planned: PlannedBatch;
       try {
-        planned = await planner.plan({ artifactId, caller, state, ops, options, dryRun });
+        planned = await planner.plan({ artifactId, caller, state, ops, options, dryRun, actor: version.actor });
       } finally {
         state.destroy();
       }

@@ -232,3 +232,4 @@ Filter values by filter type:
 
 - In cross-origin frame mode the session exists only as a bearer token. Things the browser loads by address can't send it: stored images (`/api/assets/…`) on a private doc or dashboard, and HTML artifacts embedded inside a doc. Those show only when they're public, or in same-origin cookie mode.
 - An embedded doc is read-only, and the embed has no comment UI. `oa:comment-created` reports comments written elsewhere, such as in the app or by an agent.
+- Host tokens work on the REST API (`{base}/api/...`), not on `{base}/mcp`. Your backend and its agents call the REST endpoints with the access token from client credentials. `/mcp` is for people connecting their own assistant (Claude, ChatGPT), and it accepts only tokens issued by its own OAuth sign-in.

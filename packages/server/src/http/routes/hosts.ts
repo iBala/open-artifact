@@ -17,6 +17,7 @@
  * (routes/oauth.ts), which hands that grant to HostService.
  */
 
+import { pullOf } from '../../dashboards/index.js';
 import { publicPath } from '../base-path.js';
 import type { Context, Hono } from 'hono';
 import { setCookie } from 'hono/cookie';
@@ -195,7 +196,11 @@ export function registerHostRoutes(app: Hono<AppEnv>, context: AppContext): void
     const body = await readJsonObject(c.req.raw, BODY_CAP);
     if (typeof body.sub !== 'string' || !body.sub) throw new ApiError('validation_failed', 'sub is required.');
     const revoked = hosts.revoke(host.id, body.sub);
-    if (revoked.userId) context.realtime.disconnectUser(revoked.userId);
+    if (revoked.userId) {
+      context.realtime.disconnectUser(revoked.userId);
+      // Rows a host sent for this person alone go too, not only their sessions.
+      pullOf(context).cache.forgetUser(revoked.userId);
+    }
     return c.json({ sub: body.sub, revoked: { sessions: revoked.sessions, tokens: revoked.tokens } });
   });
 }

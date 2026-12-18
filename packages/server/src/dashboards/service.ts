@@ -244,7 +244,7 @@ export class DashboardService {
   // -------------------------------------------------------------------------
 
   private async plan(input: Parameters<BatchPlanner['plan']>[0]): Promise<PlannedBatch> {
-    const { artifactId, caller, state, ops, options, dryRun } = input;
+    const { artifactId, caller, state, ops, options, dryRun, actor } = input;
     const current = yDocToStructure(state);
     const baseRevision = structureRevision(current);
 
@@ -323,7 +323,7 @@ export class DashboardService {
           this.context.events.emit(
             'data.refreshed',
             { artifactId, datasetId: write.dataset.id, version: assigned.get(write.dataset.id) ?? write.dataset.version },
-            actorOf(caller),
+            actor,
           );
         }
       },
