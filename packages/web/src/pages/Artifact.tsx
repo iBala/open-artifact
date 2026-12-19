@@ -71,7 +71,6 @@ export function Artifact({ slug }: { slug: string }) {
   const { artifact, setArtifact, missing, expired, gate, retry } = useArtifact(slug);
   const [sharingOpen, setSharingOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [showComments, setShowComments] = useState(true);
   const [editing, setEditing] = useState(false);
   const [fullSource, setFullSource] = useState(false);
   /** Set by a type whose content limits sharing (a sensitive dashboard cannot be public). */
@@ -115,16 +114,7 @@ export function Artifact({ slug }: { slug: string }) {
 
         <BarStar id={artifact.id} />
 
-        <Button
-          size="sm"
-          tone={showComments ? 'default' : 'ghost'}
-          onClick={() => setShowComments((shown) => !shown)}
-        >
-          Comments
-          {conversation.openCount > 0 && (
-            <span className="ml-0.5 tabular-nums text-ink-3">{conversation.openCount}</span>
-          )}
-        </Button>
+        <CommentsToggle conversation={conversation} />
 
         {isOwner && viewOf(artifact.type).sourceEditing && (
           <>
@@ -191,7 +181,8 @@ export function Artifact({ slug }: { slug: string }) {
           threads={conversation.threads}
           activeThreadId={conversation.activeThreadId}
           revealCount={conversation.revealCount}
-          onNewThread={conversation.reload}
+          onNewThread={conversation.reloadAndShow}
+          onThreadsChanged={conversation.reload}
           onFocusThread={conversation.focusThread}
           onRevealThread={conversation.revealThread}
           canComment={conversation.canComment}
@@ -209,7 +200,7 @@ export function Artifact({ slug }: { slug: string }) {
           }}
         />
 
-        {showComments && (
+        {conversation.shown && (
           <CommentsPanel
             artifactId={artifact.id}
             threads={conversation.threads}
@@ -283,7 +274,6 @@ export function PublicArtifact({
   const isProtected = artifact.reading?.protected === true || !viewOf(artifact.type).publicDiscussion;
   const conversation = useComments(isProtected ? null : artifact.id, false);
   useLinkedThread(conversation.threads, conversation.revealThread);
-  const [showComments, setShowComments] = useState(!isProtected);
   useDiscourageCopying(artifact.reading?.blockCopy === true);
 
   return (
@@ -298,16 +288,7 @@ export function PublicArtifact({
         <ThemeControl className="mr-0.5" />
 
         {!isProtected && (
-          <Button
-            size="sm"
-            tone={showComments ? 'default' : 'ghost'}
-            onClick={() => setShowComments((shown) => !shown)}
-          >
-            Comments
-            {conversation.openCount > 0 && (
-              <span className="ml-0.5 tabular-nums text-ink-3">{conversation.openCount}</span>
-            )}
-          </Button>
+          <CommentsToggle conversation={conversation} />
         )}
         <Button size="sm" onClick={onSignIn}>
           Sign in
@@ -327,7 +308,7 @@ export function PublicArtifact({
           publishCta
         />
 
-        {showComments && (
+        {conversation.shown && !isProtected && (
           <CommentsPanel
             artifactId={artifact.id}
             threads={conversation.threads}
@@ -486,6 +467,7 @@ function Body({
   leaveGuard,
   onFocusThread,
   onRevealThread,
+  onThreadsChanged,
   onSharePolicy,
 }: {
   onSharePolicy?: (policy: { publicBlocked: string | null }) => void;
@@ -500,6 +482,11 @@ function Body({
   activeThreadId?: string | null;
   revealCount?: number;
   onNewThread?: () => void;
+  /**
+   * A live type re-reading its threads, which a dashboard also does by itself
+   * when widgets change. It opens no panel: a thread it starts is gone to.
+   */
+  onThreadsChanged?: () => void;
   canComment?: boolean;
   isArtifactOwner?: boolean;
   /** Show the reader a quiet way to publish their own, at the end. */
@@ -528,7 +515,7 @@ function Body({
             isOwner={isArtifactOwner ?? false}
             onFocusThread={onFocusThread ?? noop}
             onRevealThread={onRevealThread ?? noop}
-            onThreadsChanged={onNewThread ?? noop}
+            onThreadsChanged={onThreadsChanged ?? onNewThread ?? noop}
             onSharePolicy={onSharePolicy}
           />
         </Suspense>
@@ -1356,9 +1343,20 @@ function useComments(artifactId: string | null, canComment: boolean) {
     setFocus((current) => (current.id === id ? current : { id, reveal: current.reveal }));
   }, []);
 
+  // The panel starts closed, so the page gets the whole width. It opens itself
+  // whenever somebody deliberately goes to a thread (a highlight pressed, a
+  // link from a notification) or starts one, since either way they want it.
+  const [shown, setShown] = useState(false);
+
   const revealThread = useCallback((id: string) => {
     setFocus((current) => ({ id, reveal: current.reveal + 1 }));
+    setShown(true);
   }, []);
+
+  const reloadAndShow = useCallback(() => {
+    reload();
+    setShown(true);
+  }, [reload]);
 
   return {
     threads,
@@ -1369,6 +1367,9 @@ function useComments(artifactId: string | null, canComment: boolean) {
     focusThread,
     revealThread,
     reload,
+    reloadAndShow,
+    shown,
+    setShown,
     openCount: threads.filter((thread) => thread.status === 'open').length,
   };
 }
@@ -1588,6 +1589,49 @@ function DeleteDialog({
         </>
       }
     />
+  );
+}
+
+/**
+ * The comments panel's switch: an icon, with the number of open threads beside
+ * it when there are any, so a closed panel still says there is a conversation.
+ */
+function CommentsToggle({
+  conversation,
+}: {
+  conversation: { shown: boolean; setShown: (update: (shown: boolean) => boolean) => void; openCount: number };
+}) {
+  const { shown, setShown, openCount } = conversation;
+  const label = shown
+    ? 'Hide comments'
+    : openCount > 0
+      ? `Show comments (${openCount} open)`
+      : 'Show comments';
+  return (
+    <Button
+      size="sm"
+      tone={shown ? 'default' : 'ghost'}
+      aria-pressed={shown}
+      aria-label={label}
+      title={label}
+      onClick={() => setShown((open) => !open)}
+    >
+      <CommentIcon />
+      {openCount > 0 && <span className="tabular-nums">{openCount}</span>}
+    </Button>
+  );
+}
+
+function CommentIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M2.5 3.75c0-.69.56-1.25 1.25-1.25h8.5c.69 0 1.25.56 1.25 1.25v6c0 .69-.56 1.25-1.25 1.25H6.5L3.75 13.5V11h0c-.69 0-1.25-.56-1.25-1.25v-6Z"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+    </svg>
   );
 }
 

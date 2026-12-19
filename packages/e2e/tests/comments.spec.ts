@@ -80,6 +80,28 @@ async function openTheReport(page: Page, context: Parameters<typeof server.signI
   return artifact;
 }
 
+test('the comments panel starts closed, counts what is open, and opens on a comment', async ({
+  page,
+  context,
+}) => {
+  const artifact = await openTheReport(page, context);
+  await expect(page.getByRole('button', { name: 'Comment on the whole document' })).toBeHidden();
+
+  // Starting a thread opens the panel, without the switch.
+  await selectText(page, 'Europe was flat this quarter');
+  await page.getByPlaceholder('Comment on this').fill('Is this right?');
+  await page.getByRole('button', { name: 'Send' }).click();
+  await expect(page.locator('aside').last().getByText('Is this right?')).toBeVisible();
+
+  // Next visit: closed again, but the switch says one is open.
+  await page.goto(`${server.baseUrl}/a/${artifact.slug}`);
+  const toggle = page.getByRole('button', { name: 'Show comments (1 open)' });
+  await expect(toggle).toHaveText('1');
+  await expect(page.getByText('Is this right?')).toBeHidden();
+  await toggle.click();
+  await expect(page.locator('aside').last().getByText('Is this right?')).toBeVisible();
+});
+
 test('highlighting a passage offers to comment, without stealing the selection', async ({
   page,
   context,
@@ -194,6 +216,8 @@ test('the client and the server agree on which occurrence was selected', async (
 test('a comment about the whole document needs no selection', async ({ page, context }) => {
   await openTheReport(page, context);
 
+  // The panel starts closed; its switch opens it.
+  await page.getByRole('button', { name: /show comments/i }).click();
   await page.getByRole('button', { name: 'Comment on the whole document' }).click();
   await page.getByPlaceholder('A note about the whole document').fill('Reads well.');
   await page.getByRole('button', { name: 'Send' }).click();
@@ -231,6 +255,8 @@ test('replying, resolving and reopening a thread', async ({ page, context }) => 
 test('editing marks the comment as edited, and deleting removes it', async ({ page, context }) => {
   await openTheReport(page, context);
 
+  // The panel starts closed; its switch opens it.
+  await page.getByRole('button', { name: /show comments/i }).click();
   await page.getByRole('button', { name: 'Comment on the whole document' }).click();
   await page.getByPlaceholder('A note about the whole document').fill('Reeds well.');
   await page.getByRole('button', { name: 'Send' }).click();
@@ -294,6 +320,7 @@ test('a comment says so when its passage is gone after a re-publish', async ({ p
   });
 
   await page.reload();
+  await page.getByRole('button', { name: /show comments/i }).click();
 
   // Said out loud, rather than the comment quietly appearing to be about
   // whatever text now sits where it used to point.

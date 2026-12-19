@@ -269,8 +269,15 @@ function SuggestionsMenu({
 
   return (
     <div className="oa-sugg">
-      <button type="button" className="oa-sugg-pill" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+      <button
+        type="button"
+        className="oa-sugg-pill"
+        aria-expanded={open}
+        title={canDecide ? 'Accept or reject them here, or click a change in the text' : undefined}
+        onClick={() => setOpen((v) => !v)}
+      >
         {changes.length} suggestion{changes.length === 1 ? '' : 's'}
+        {canDecide && <span className="oa-sugg-pill-action">Review</span>}
       </button>
       {open && (
         <div className="oa-sugg-pop" role="dialog" aria-label="Suggestions">
@@ -320,6 +327,87 @@ function SuggestionsMenu({
 }
 
 /**
+ * One suggestion, opened by clicking it in the text: who suggested what, and
+ * Accept or Reject (or Take back, for your own). Closes once decided, on
+ * Escape, on a press elsewhere, or when the change is decided by someone else.
+ */
+function SuggestionCard({
+  editor,
+  suggestionId,
+  person,
+  canDecide,
+  style,
+  onClose,
+}: {
+  editor: Editor;
+  suggestionId: string;
+  person: { id: string };
+  canDecide: boolean;
+  style: React.CSSProperties;
+  onClose: () => void;
+}) {
+  const card = useRef<HTMLDivElement>(null);
+  const [, rerender] = useState(0);
+
+  useEffect(() => {
+    const update = () => rerender((n) => n + 1);
+    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose();
+    const onDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement;
+      if (card.current?.contains(target) || target.closest('ins[data-suggestion], del[data-suggestion]')) return;
+      onClose();
+    };
+    editor.on('update', update);
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('mousedown', onDown);
+    return () => {
+      editor.off('update', update);
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('mousedown', onDown);
+    };
+  }, [editor, onClose]);
+
+  const change = groupChanges(listSuggestions(editor.state.doc)).find((one) => one.ids.includes(suggestionId));
+  useEffect(() => {
+    if (!change) onClose();
+  }, [change, onClose]);
+  if (!change) return null;
+
+  const mine = change.authorId === person.id;
+  const act = (decision: 'accept' | 'reject') => {
+    decide(editor.view, change.ids, decision);
+    onClose();
+  };
+
+  return (
+    <div ref={card} className="oa-float oa-sugg-card" style={style} role="dialog" aria-label="Suggestion">
+      <p className="oa-sugg-who">
+        <span className={change.authorKind === 'user' ? '' : 'oa-ai-name'}>{change.authorName}</span>
+        <span className="oa-sugg-verb">{change.removed && change.added ? ' suggested a change' : change.added ? ' suggested adding' : ' suggested removing'}</span>
+      </p>
+      <p className="oa-sugg-what">
+        {change.removed && <del>{clip(change.removed)}</del>}
+        {change.removed && change.added && ' → '}
+        {change.added && <ins>{clip(change.added)}</ins>}
+      </p>
+      <div className="oa-sugg-actions">
+        {canDecide && (
+          <button type="button" onClick={() => act('accept')}>
+            Accept
+          </button>
+        )}
+        {(canDecide || mine) && (
+          <button type="button" onClick={() => act('reject')}>
+            {canDecide ? 'Reject' : 'Take back'}
+          </button>
+        )}
+        {!canDecide && !mine && <span className="oa-sugg-wait">The doc’s editors decide.</span>}
+      </div>
+    </div>
+  );
+}
+
+/**
  * One entry per change. A replacement is a deletion and an insertion; they
  * share an id, or (from the AI or an agent) the thread that asked for them.
  */
@@ -358,6 +446,8 @@ function CollabOverlay({ editor, mode, options }: { editor: Editor; mode: DocMod
   const [composing, setComposing] = useState<{ place: BlockPlace; top: number; left: number } | null>(null);
   const [asking, setAsking] = useState<{ from: number; to: number; top: number; left: number } | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  /** A suggestion somebody clicked in the text, to accept or reject right there. */
+  const [deciding, setDeciding] = useState<{ id: string; top: number; left: number } | null>(null);
   const candidates = useMentionCandidates(options.artifactId, options.canComment);
 
   // Threads into the editor, for highlights.
@@ -375,6 +465,18 @@ function CollabOverlay({ editor, mode, options }: { editor: Editor; mode: DocMod
   useEffect(() => {
     const dom = editor.view.dom;
     const onClick = (event: MouseEvent) => {
+      // A suggestion is decided where it is: a small card with Accept and Reject.
+      const suggested = (event.target as HTMLElement).closest<HTMLElement>('ins[data-suggestion], del[data-suggestion]');
+      if (suggested?.dataset.suggestion && editor.state.selection.empty) {
+        const box = editor.view.dom.closest('.oa-doc')?.getBoundingClientRect();
+        const at = suggested.getBoundingClientRect();
+        setDeciding({
+          id: suggested.dataset.suggestion,
+          top: at.bottom - (box?.top ?? 0) + 8,
+          left: Math.max(0, Math.min(at.left - (box?.left ?? 0), (box?.width ?? 800) - 340)),
+        });
+        return;
+      }
       const marked = (event.target as HTMLElement).closest<HTMLElement>('[data-oa-thread]');
       if (marked?.dataset.oaThread && editor.state.selection.empty) latest.current.options.onRevealThread(marked.dataset.oaThread);
     };
@@ -515,6 +617,17 @@ function CollabOverlay({ editor, mode, options }: { editor: Editor; mode: DocMod
           range={asking}
           onClose={() => setAsking(null)}
           style={{ top: asking.top, left: asking.left }}
+        />
+      )}
+
+      {deciding && (
+        <SuggestionCard
+          editor={editor}
+          suggestionId={deciding.id}
+          person={options.person}
+          canDecide={options.canEdit}
+          style={{ top: deciding.top, left: deciding.left }}
+          onClose={() => setDeciding(null)}
         />
       )}
 

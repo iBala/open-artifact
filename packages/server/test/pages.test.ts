@@ -126,7 +126,16 @@ describe('page settings', () => {
     expect(response.status).toBe(200);
     const page = (await response.json()) as PageInfo;
     expect(page.icon).toBe('🚀');
-    expect(page.settings).toEqual({ fullWidth: true, smallText: false, font: 'serif', locked: false });
+    expect(page.settings).toEqual({
+      fullWidth: true,
+      smallText: false,
+      font: 'serif',
+      locked: false,
+      layout: 'doc',
+      header: null,
+      footer: null,
+      watermark: null,
+    });
 
     const commenter = await signIn(server, 'commenter@example.com');
     await share(owner, parent.id, 'commenter@example.com', 'commenter');

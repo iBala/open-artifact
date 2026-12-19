@@ -52,7 +52,7 @@ function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
 
 export async function htmlToPdf(
   html: string,
-  options: { chromiumPath: string | null; pageSize: PageSize; pageNumbers: boolean },
+  options: { chromiumPath: string | null; pageSize: PageSize; footerTemplate: string },
 ): Promise<Uint8Array> {
   if (!options.chromiumPath) {
     throw new ApiError('unsupported_type', 'This instance cannot make PDFs. Use your browser\'s Print and choose "Save as PDF".');
@@ -63,7 +63,7 @@ export async function htmlToPdf(
 
 async function print(
   html: string,
-  options: { chromiumPath: string; pageSize: PageSize; pageNumbers: boolean },
+  options: { chromiumPath: string; pageSize: PageSize; footerTemplate: string },
 ): Promise<Uint8Array> {
   let instance: Browser;
   try {
@@ -86,11 +86,9 @@ async function print(
       format: options.pageSize,
       printBackground: true,
       preferCSSPageSize: true,
-      displayHeaderFooter: options.pageNumbers,
+      displayHeaderFooter: options.footerTemplate !== '<span></span>',
       headerTemplate: '<span></span>',
-      footerTemplate: options.pageNumbers
-        ? '<div style="width:100%;font:9px -apple-system,Segoe UI,Arial,sans-serif;color:#8A96A6;text-align:center;"><span class="pageNumber"></span> / <span class="totalPages"></span></div>'
-        : '<span></span>',
+      footerTemplate: options.footerTemplate,
     }), PRINT_TIMEOUT_MS);
     return new Uint8Array(pdf);
   } finally {

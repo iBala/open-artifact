@@ -54,6 +54,7 @@ import {
   assets,
   artifactVersions,
   aiUsage,
+  brands,
 } from '../db/schema.js';
 import { nowIso } from '../time.js';
 import { ApiError } from '../errors.js';
@@ -217,6 +218,8 @@ export function deleteAccount(db: Db, userId: string): AccountDeletionSummary {
     tx.delete(folderItems).where(eq(folderItems.userId, userId)).run();
     tx.delete(folders).where(eq(folders.userId, userId)).run();
     tx.delete(templates).where(eq(templates.ownerId, userId)).run();
+    // Brands they made, logos included. Docs they were applied to keep their copy.
+    tx.delete(brands).where(eq(brands.ownerId, userId)).run();
     tx.delete(commentReactions).where(eq(commentReactions.userId, userId)).run();
 
     // Proof they read somebody else's verified link: a pass still in a browser

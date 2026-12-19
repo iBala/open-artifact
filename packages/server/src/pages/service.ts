@@ -17,15 +17,23 @@ import { canAccess } from '../artifacts/access.js';
 import { ApiError } from '../errors.js';
 import type { EventActor } from '../events/bus.js';
 import { nowIso } from '../time.js';
+import type { AssetService } from '../assets/service.js';
+import { DEFAULT_DESIGN, applyDesignChange, readDesign, type PageDesign } from './design.js';
 
-export interface PageSettings {
+export interface PageSettings extends PageDesign {
   fullWidth: boolean;
   smallText: boolean;
   font: 'sans' | 'serif' | 'mono';
   locked: boolean;
 }
 
-export const DEFAULT_PAGE_SETTINGS: PageSettings = { fullWidth: false, smallText: false, font: 'sans', locked: false };
+export const DEFAULT_PAGE_SETTINGS: PageSettings = {
+  fullWidth: false,
+  smallText: false,
+  font: 'sans',
+  locked: false,
+  ...DEFAULT_DESIGN,
+};
 
 export interface PageRef {
   id: string;
@@ -68,6 +76,8 @@ export class PageService {
     private readonly db: Db,
     private readonly artifacts: ArtifactService,
     private readonly sharing: SharingService,
+    /** For checking a header's logo is a file on the same doc. */
+    private readonly assets?: AssetService,
   ) {}
 
   /** Keeps doc_links in step with a doc's text. Never throws: links are derived data. */
@@ -137,7 +147,10 @@ export class PageService {
     }
     if ('settings' in input) {
       if (!input.settings || typeof input.settings !== 'object') {
-        throw new ApiError('validation_failed', 'settings must be an object of fullWidth, smallText, font and locked.');
+        throw new ApiError(
+          'validation_failed',
+          'settings must be an object of fullWidth, smallText, font, locked, layout, header, footer and watermark.',
+        );
       }
       const given = input.settings as Record<string, unknown>;
       const next = { ...parseSettings(row.pageSettings) };
@@ -153,6 +166,10 @@ export class PageService {
         }
         next.font = given.font;
       }
+      Object.assign(
+        next,
+        applyDesignChange(next, given, (assetId) => this.assets?.belongsTo(assetId, artifactId) ?? false),
+      );
       changes.pageSettings = JSON.stringify(next);
     }
     if (Object.keys(changes).length) {
@@ -309,12 +326,14 @@ export class PageService {
 export function parseSettings(stored: string | null): PageSettings {
   if (!stored) return { ...DEFAULT_PAGE_SETTINGS };
   try {
-    const value = JSON.parse(stored) as Partial<PageSettings>;
+    const value = JSON.parse(stored) as Record<string, unknown>;
+    if (!value || typeof value !== 'object') return { ...DEFAULT_PAGE_SETTINGS };
     return {
       fullWidth: value.fullWidth === true,
       smallText: value.smallText === true,
       font: value.font === 'serif' || value.font === 'mono' ? value.font : 'sans',
       locked: value.locked === true,
+      ...readDesign(value),
     };
   } catch {
     return { ...DEFAULT_PAGE_SETTINGS };

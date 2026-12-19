@@ -4,6 +4,9 @@ category: finance
 description: Priced scope with assumptions and how long the price holds
 icon: 💬
 layout: page
+header_style: modern
+header_name: {{company}}
+footer: {{company}} · quote {{quote_number}} · valid until {{valid_until}}
 fields:
   - company: Your company | Northwind Labs Ltd
   - client: Client | Harbour & Co. Ltd

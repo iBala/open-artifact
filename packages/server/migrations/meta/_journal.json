@@ -169,6 +169,13 @@
       "when": 1797503531413,
       "tag": "0023_host_data_catalogue",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1797664799720,
+      "tag": "0024_doc_brands",
+      "breakpoints": true
     }
   ]
 }

@@ -467,12 +467,65 @@ export interface PageRef {
   icon: string | null;
 }
 
+export type HeaderStyle = 'classic' | 'modern' | 'minimal';
+export type PageFont = 'sans' | 'serif' | 'mono';
+
+/** A letterhead across the top of the doc. */
+export interface PageHeader {
+  style: HeaderStyle;
+  /** A logo stored on the doc (/api/assets/<id>), or null. */
+  logo: string | null;
+  name: string;
+  tagline: string;
+  /** One item per line: address, phone, email, website. */
+  details: string;
+  color: string;
+}
+
+export interface PageFooter {
+  text: string;
+  pageNumbers: boolean;
+}
+
 export interface PageSettings {
   fullWidth: boolean;
   smallText: boolean;
-  font: 'sans' | 'serif' | 'mono';
+  font: PageFont;
   locked: boolean;
+  /** 'page': drawn as a sheet of paper, and printed like a letter. */
+  layout: 'doc' | 'page';
+  header: PageHeader | null;
+  footer: PageFooter | null;
+  watermark: { text: string } | null;
 }
+
+/** A change to the page settings: header and footer merge over what is there. */
+export type PageSettingsChange = Partial<Omit<PageSettings, 'header' | 'footer'>> & {
+  header?: Partial<PageHeader> | null;
+  footer?: Partial<PageFooter> | null;
+};
+
+/** A company's look, kept once and applied to docs. */
+export interface Brand {
+  id: string;
+  name: string;
+  tagline: string;
+  address: string;
+  contact: string;
+  website: string;
+  color: string;
+  font: PageFont;
+  headerStyle: HeaderStyle;
+  footerText: string;
+  watermarkText: string;
+  logoUrl: string | null;
+  shared: boolean;
+  mine: boolean;
+  canEdit: boolean;
+  updatedAt: string;
+}
+
+export type BrandInput = Partial<Omit<Brand, 'id' | 'logoUrl' | 'mine' | 'canEdit' | 'updatedAt'>>;
 
 export interface PageInfo {
   icon: string | null;
@@ -510,8 +563,20 @@ export const endpoints = {
 
   // Pages: icon and settings, sub-pages, backlinks and search.
   page: (artifactId: string) => api<PageInfo>(`/api/artifacts/${artifactId}/page`),
-  updatePage: (artifactId: string, input: { icon?: string | null; settings?: Partial<PageSettings> }) =>
+  updatePage: (artifactId: string, input: { icon?: string | null; settings?: PageSettingsChange }) =>
     api<PageInfo>(`/api/artifacts/${artifactId}/page`, { method: 'PATCH', body: JSON.stringify(input) }),
+  applyBrand: (artifactId: string, brandId: string) =>
+    api<PageInfo>(`/api/artifacts/${artifactId}/page/brand`, post({ brandId })),
+
+  // Brands: yours, and the ones shared with your workspace.
+  brands: () => api<{ brands: Brand[] }>('/api/brands'),
+  createBrand: (input: BrandInput & { name: string }) => api<Brand>('/api/brands', post(input)),
+  updateBrand: (id: string, input: BrandInput) =>
+    api<Brand>(`/api/brands/${id}`, { method: 'PATCH', body: JSON.stringify(input) }),
+  deleteBrand: (id: string) => api<void>(`/api/brands/${id}`, { method: 'DELETE' }),
+  setBrandLogo: (id: string, file: Blob) =>
+    api<Brand>(`/api/brands/${id}/logo`, { method: 'PUT', body: file, headers: { 'Content-Type': 'application/octet-stream' } }),
+  removeBrandLogo: (id: string) => api<Brand>(`/api/brands/${id}/logo`, { method: 'DELETE' }),
   createSubPage: (parentId: string, title?: string) =>
     api<PageRef & { url: string }>(`/api/artifacts/${parentId}/subpages`, post({ title })),
   pageTree: () => api<{ children: Record<string, PageRef[]> }>('/api/page-tree'),

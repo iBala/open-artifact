@@ -1348,3 +1348,44 @@ export type HostAppRow = typeof hostApps.$inferSelect;
 export type HostIdentityRow = typeof hostIdentities.$inferSelect;
 export type HostAccessTokenRow = typeof hostAccessTokens.$inferSelect;
 export type WebhookEndpointRow = typeof webhookEndpoints.$inferSelect;
+
+/**
+ * A company's look, kept once and applied to docs: name and details for a
+ * letterhead, a logo, a colour, a font, and footer and watermark text.
+ *
+ * Owned by a person, inside one workspace. An admin can share one with the
+ * whole workspace. Applying a brand copies it into the doc's page settings,
+ * so editing a brand later never rewrites docs already sent.
+ */
+export const brands = sqliteTable(
+  'brands',
+  {
+    id: text('id').primaryKey(),
+    ownerId: text('owner_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    /** 1: every member of the workspace can apply it. Set by a workspace admin. */
+    shared: integer('shared').notNull().default(0),
+    name: text('name').notNull(),
+    tagline: text('tagline').notNull().default(''),
+    address: text('address').notNull().default(''),
+    contact: text('contact').notNull().default(''),
+    website: text('website').notNull().default(''),
+    color: text('color').notNull().default('#3141F5'),
+    font: text('font').notNull().default('sans'),
+    headerStyle: text('header_style').notNull().default('modern'),
+    footerText: text('footer_text').notNull().default(''),
+    watermarkText: text('watermark_text').notNull().default(''),
+    /** A raster logo (PNG, JPEG, WebP or GIF), small enough to keep in the row. */
+    logo: blob('logo', { mode: 'buffer' }),
+    logoType: text('logo_type'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [index('brands_workspace_idx').on(table.workspaceId), index('brands_owner_idx').on(table.ownerId)],
+);
+
+export type BrandRow = typeof brands.$inferSelect;

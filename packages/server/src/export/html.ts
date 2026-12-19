@@ -6,6 +6,8 @@
 
 import { renderMarkdown } from '../render/markdown.js';
 import { toPlainMarkdown } from './markdown.js';
+import { designStyles, footerHtml, headerHtml, watermarkHtml } from './page-design.js';
+import type { PageDesign, PageFont } from '../pages/design.js';
 
 export type PageSize = 'A4' | 'Letter';
 
@@ -14,6 +16,11 @@ export interface HtmlExportOptions {
   /** Replaces each image src with what the file should carry, or null to leave it. */
   inlineImage: (src: string) => Promise<string | null>;
   pageSize?: PageSize;
+  /** The doc's letterhead header, footer and watermark. */
+  design?: PageDesign;
+  font?: PageFont;
+  /** Printing to PDF: the footer goes on every page from the printer instead. */
+  forPrint?: boolean;
 }
 
 export async function docToHtml(markdown: string, options: HtmlExportOptions): Promise<string> {
@@ -24,6 +31,11 @@ export async function docToHtml(markdown: string, options: HtmlExportOptions): P
     const inlined = await options.inlineImage(decodeEntities(src)).catch(() => null);
     if (inlined) body = body.split(`src="${src}"`).join(`src="${inlined}"`);
   }
+  const design = options.design;
+  const logo = design?.header?.logo ? await options.inlineImage(design.header.logo).catch(() => null) : null;
+  const header = design?.header ? headerHtml(design.header, logo) : '';
+  const footer = design?.footer?.text && !options.forPrint ? footerHtml(design.footer.text) : '';
+  const watermark = design?.watermark ? watermarkHtml(design.watermark.text) : '';
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -31,11 +43,11 @@ export async function docToHtml(markdown: string, options: HtmlExportOptions): P
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="generator" content="Open Artifact">
 <title>${escapeHtml(options.title)}</title>
-<style>${STYLES(options.pageSize ?? 'A4')}</style>
+<style>${STYLES(options.pageSize ?? 'A4')}${designStyles(options.font ?? 'sans')}</style>
 </head>
 <body>
-<main class="doc">
-${body}
+${watermark}<main class="doc">
+${header}${body}${footer}
 </main>
 </body>
 </html>

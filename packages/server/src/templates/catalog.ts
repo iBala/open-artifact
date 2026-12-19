@@ -61,6 +61,18 @@ export interface BuiltInTemplate {
   popular: number | null;
   fields: TemplateField[];
   body: string;
+  /** A letterhead header and footer, filled from the fields like the body. */
+  page: TemplatePage | null;
+}
+
+/**
+ * A page template's header and footer, with {{placeholders}}. In the front
+ * matter: header_style, header_name, header_tagline, header_details (lines
+ * separated by \n) and footer.
+ */
+export interface TemplatePage {
+  header: { style: 'classic' | 'modern' | 'minimal'; name: string; tagline: string; details: string } | null;
+  footer: string | null;
 }
 
 export const FIELD_PATTERN = /\{\{\s*([a-z][a-z0-9_]*)\s*\}\}/g;
@@ -88,7 +100,7 @@ export function parseTemplateFile(id: string, source: string): BuiltInTemplate {
       fields.push({ key: fieldLine[1]!, label, ...(example ? { example } : {}) });
       continue;
     }
-    const setting = /^([a-z]+)\s*:\s*(.*)$/.exec(raw);
+    const setting = /^([a-z_]+)\s*:\s*(.*)$/.exec(raw);
     if (!setting) throw new TemplateFormatError(`${id}: cannot read "${raw}"`);
     inFields = setting[1] === 'fields';
     if (!inFields) settings[setting[1]!] = setting[2]!.trim();
@@ -100,7 +112,9 @@ export function parseTemplateFile(id: string, source: string): BuiltInTemplate {
 
   // Every placeholder in the body must be declared, so the form asks for it.
   const declared = new Set(fields.map((field) => field.key).concat('today'));
-  for (const [, key] of body.matchAll(FIELD_PATTERN)) {
+  const page = pageOf(id, settings);
+  const pageText = page ? [page.header?.name, page.header?.tagline, page.header?.details, page.footer].join(' ') : '';
+  for (const [, key] of `${body} ${pageText}`.matchAll(FIELD_PATTERN)) {
     if (!declared.has(key!)) throw new TemplateFormatError(`${id}: {{${key}}} is used but not declared`);
   }
 
@@ -114,7 +128,52 @@ export function parseTemplateFile(id: string, source: string): BuiltInTemplate {
     popular: settings.popular ? Number(settings.popular) : null,
     fields,
     body: body.replace(/^\n+/, ''),
+    page,
   };
+}
+
+function pageOf(id: string, settings: Record<string, string>): TemplatePage | null {
+  const given = settings.header_style;
+  if (given !== undefined && given !== 'classic' && given !== 'modern' && given !== 'minimal') {
+    throw new TemplateFormatError(`${id}: header_style must be classic, modern or minimal`);
+  }
+  const style: 'classic' | 'modern' | 'minimal' = given ?? 'modern';
+  const header = settings.header_name
+    ? {
+        style,
+        name: settings.header_name,
+        tagline: settings.header_tagline ?? '',
+        details: (settings.header_details ?? '').replace(/\\n/g, '\n'),
+      }
+    : null;
+  const footer = settings.footer || null;
+  return header || footer ? { header, footer } : null;
+}
+
+/**
+ * A header or footer line with its fields put in. Plain text, not Markdown: a
+ * blank field leaves nothing, rather than a [Label], and a line that comes out
+ * empty is dropped along with the separators around it.
+ */
+export function fillPageText(text: string, values: Record<string, string>, today: string): string {
+  const valueOf = (key: string) => (key === 'today' ? today : (values[key]?.replace(/\s+/g, ' ').trim() ?? ''));
+  return text
+    .split('\n')
+    .map((line) =>
+      line
+        .split(' · ')
+        .filter((part) => {
+          // "VAT {{vat_number}}" with no number says nothing: a part whose
+          // fields are all blank goes, words around them included.
+          const keys = [...part.matchAll(FIELD_PATTERN)].map((match) => match[1]!);
+          return keys.length === 0 || keys.some((key) => valueOf(key));
+        })
+        .map((part) => part.replace(FIELD_PATTERN, (_whole, key: string) => valueOf(key)).trim())
+        .filter(Boolean)
+        .join(' · '),
+    )
+    .filter(Boolean)
+    .join('\n');
 }
 
 /** Reads every template under the root: <root>/<category>/<slug>.md. */

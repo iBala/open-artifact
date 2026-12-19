@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Extension } from '@tiptap/core';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
-import { endpoints, type PageInfo, type PageRef, type PageSettings } from '../api';
+import { endpoints, type PageInfo, type PageRef, type PageSettings, type PageSettingsChange } from '../api';
 import { Link } from '../router';
 import { EmojiPicker } from './EmojiPicker';
 import { flash } from './flash';
@@ -37,16 +37,38 @@ export function usePageInfo(artifactId: string) {
     };
   }, [artifactId]);
 
-  const update = async (input: { icon?: string | null; settings?: Partial<PageSettings> }) => {
+  const update = async (input: { icon?: string | null; settings?: PageSettingsChange }) => {
     // Show it at once; the server's answer replaces it.
-    setPage((current) => (current ? { ...current, ...('icon' in input ? { icon: input.icon ?? null } : {}), settings: { ...current.settings, ...input.settings } } : current));
+    setPage((current) =>
+      current
+        ? {
+            ...current,
+            ...('icon' in input ? { icon: input.icon ?? null } : {}),
+            settings: input.settings ? mergeSettings(current.settings, input.settings) : current.settings,
+          }
+        : current,
+    );
     try {
       setPage(await endpoints.updatePage(artifactId, input));
     } catch {
       setPage(await endpoints.page(artifactId).catch(() => null));
     }
   };
-  return { page, update };
+  return { page, update, replace: setPage };
+}
+
+/**
+ * A settings change as the server will apply it: header and footer merge
+ * over what is there, null takes them away. Used to show a change at once.
+ */
+export function mergeSettings(current: PageSettings, change: PageSettingsChange): PageSettings {
+  const { header, footer, ...rest } = change;
+  const next: PageSettings = { ...current, ...rest };
+  if (header !== undefined) {
+    next.header = header === null ? null : { ...(current.header ?? { style: 'modern', logo: null, name: '', tagline: '', details: '', color: '#3141F5' }), ...header };
+  }
+  if (footer !== undefined) next.footer = footer === null ? null : { ...(current.footer ?? { text: '', pageNumbers: true }), ...footer };
+  return next;
 }
 
 /** Classes a page's settings put on its column. */
@@ -163,9 +185,12 @@ export function timeAgo(iso: string, now = Date.now()): string {
 export function PageSettingsMenu({
   page,
   onChange,
+  onDesign,
 }: {
   page: PageInfo;
-  onChange: (settings: Partial<PageSettings>) => void;
+  onChange: (settings: PageSettingsChange) => void;
+  /** Opens the page design panel: brand, letterhead, footer, watermark. */
+  onDesign?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -192,6 +217,26 @@ export function PageSettingsMenu({
       </button>
       {open && (
         <div className="oa-menu oa-settings-menu" role="menu">
+          {onDesign && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                className="oa-menu-row oa-setting oa-design-entry"
+                onClick={() => {
+                  setOpen(false);
+                  onDesign();
+                }}
+              >
+                <span>
+                  Brand and page design
+                  <span className="oa-setting-hint">Letterhead, footer, watermark, printed page</span>
+                </span>
+                <span aria-hidden="true">›</span>
+              </button>
+              <hr />
+            </>
+          )}
           <p className="oa-menu-label">Style</p>
           <div className="oa-fonts" role="radiogroup" aria-label="Font">
             {(['sans', 'serif', 'mono'] as const).map((font) => (

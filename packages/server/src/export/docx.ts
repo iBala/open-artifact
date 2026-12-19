@@ -9,21 +9,27 @@ import {
   BorderStyle,
   Document,
   ExternalHyperlink,
+  Footer,
+  Header,
   HeadingLevel,
   ImageRun,
   LevelFormat,
   Packer,
+  PageNumber,
   Paragraph,
   ShadingType,
   Table,
   TableCell,
   TableRow,
+  TabStopPosition,
+  TabStopType,
   TextRun,
   WidthType,
   type IParagraphOptions,
   type ParagraphChild,
 } from 'docx';
 import type { JSONContent } from '@open-artifact/doc';
+import type { PageDesign, PageFont, PageHeader } from '../pages/design.js';
 
 export interface DocxImage {
   bytes: Uint8Array;
@@ -46,7 +52,12 @@ interface Context {
   nextList: number;
 }
 
-export async function docToDocx(doc: JSONContent, options: { title: string; loadImage: ImageLoader }): Promise<Uint8Array> {
+const FONTS: Record<PageFont, string> = { sans: 'Calibri', serif: 'Georgia', mono: CODE_FONT };
+
+export async function docToDocx(
+  doc: JSONContent,
+  options: { title: string; loadImage: ImageLoader; design?: PageDesign; font?: PageFont },
+): Promise<Uint8Array> {
   const context: Context = { images: new Map(), nextList: 0 };
   // Load every image first; building the document is synchronous.
   const sources = new Set<string>();
@@ -54,6 +65,10 @@ export async function docToDocx(doc: JSONContent, options: { title: string; load
   for (const src of sources) context.images.set(src, await options.loadImage(src).catch(() => null));
 
   const children = (doc.content ?? []).flatMap((block) => blockToDocx(block, context, 0));
+  const design = options.design;
+  const logo = design?.header?.logo ? await options.loadImage(design.header.logo).catch(() => null) : null;
+  const header = design?.header ? letterhead(design.header, logo) : null;
+  const footer = design?.footer && (design.footer.text || design.footer.pageNumbers) ? pageFooter(design.footer.text, design.footer.pageNumbers) : null;
   const lists = Array.from({ length: Math.max(context.nextList, 1) }, (_, index) => ({
     reference: `ordered-${index}`,
     levels: [0, 1, 2, 3, 4].map((level) => ({
@@ -69,10 +84,18 @@ export async function docToDocx(doc: JSONContent, options: { title: string; load
     title: options.title,
     creator: 'Open Artifact',
     styles: {
-      default: { document: { run: { font: 'Calibri', size: 22 } } },
+      default: { document: { run: { font: FONTS[options.font ?? 'sans'], size: 22 } } },
     },
     numbering: { config: lists },
-    sections: [{ children: children.length ? children : [new Paragraph('')] }],
+    sections: [
+      {
+        // The letterhead heads the first page only, as on paper; the footer runs on every page.
+        properties: { titlePage: header !== null },
+        ...(header ? { headers: { first: header, default: new Header({ children: [new Paragraph('')] }) } } : {}),
+        ...(footer ? { footers: { first: footer, default: footer } } : {}),
+        children: children.length ? children : [new Paragraph('')],
+      },
+    ],
   });
   return new Uint8Array(await Packer.toBuffer(document));
 }
@@ -287,4 +310,81 @@ function headerSize(bytes: Uint8Array): { type: DocxImage['type']; width: number
     }
   }
   return null;
+}
+
+/** The letterhead as Word paragraphs: logo, name, tagline, details, and a rule in the brand colour. */
+function letterhead(header: PageHeader, logo: DocxImage | null): Header {
+  const color = header.color.replace('#', '');
+  const alignment = header.style === 'classic' ? AlignmentType.CENTER : AlignmentType.LEFT;
+  const paragraphs: Paragraph[] = [];
+  if (logo) {
+    const height = header.style === 'minimal' ? 24 : 44;
+    const width = Math.round((logo.width / logo.height) * height);
+    paragraphs.push(
+      new Paragraph({
+        alignment,
+        spacing: { after: 120 },
+        children: [new ImageRun({ type: logo.type, data: logo.bytes, transformation: { width, height }, altText: { name: 'Logo', description: header.name, title: header.name } })],
+      }),
+    );
+  }
+  if (header.name) {
+    paragraphs.push(
+      new Paragraph({
+        alignment,
+        children: [
+          new TextRun({
+            text: header.style === 'minimal' ? header.name.toUpperCase() : header.name,
+            bold: true,
+            size: header.style === 'classic' ? 36 : header.style === 'modern' ? 30 : 18,
+            ...(header.style === 'classic' ? { font: 'Georgia' } : {}),
+            ...(header.style === 'minimal' ? { color, characterSpacing: 40 } : {}),
+          }),
+        ],
+      }),
+    );
+  }
+  if (header.tagline && header.style !== 'minimal') {
+    paragraphs.push(new Paragraph({ alignment, children: [new TextRun({ text: header.tagline, italics: header.style === 'classic', size: 20, color: '5B6677' })] }));
+  }
+  const lines = header.details.split('\n').filter(Boolean);
+  lines.forEach((line, index) => {
+    paragraphs.push(
+      new Paragraph({
+        alignment,
+        spacing: index === 0 ? { before: 80 } : {},
+        children: [new TextRun({ text: header.style === 'classic' ? line.toUpperCase() : line, size: 17, color: '5B6677' })],
+      }),
+    );
+  });
+  // The rule under it, in the brand's colour.
+  paragraphs.push(
+    new Paragraph({
+      spacing: { after: 240 },
+      border: { bottom: { style: BorderStyle.SINGLE, size: header.style === 'minimal' ? 4 : 12, color: header.style === 'minimal' ? 'DBE1E8' : color, space: 6 } },
+      children: [],
+    }),
+  );
+  return new Header({ children: paragraphs });
+}
+
+/** The footer: its text on the left, "Page n of m" on the right. */
+function pageFooter(footerText: string, numbers: boolean): Footer {
+  const children: ParagraphChild[] = [];
+  if (footerText) children.push(new TextRun({ text: footerText, size: 16, color: '7A8698' }));
+  if (numbers) {
+    children.push(
+      new TextRun({ children: [footerText ? '\t' : '', 'Page ', PageNumber.CURRENT, ' of ', PageNumber.TOTAL_PAGES], size: 16, color: '7A8698' }),
+    );
+  }
+  return new Footer({
+    children: [
+      new Paragraph({
+        alignment: footerText ? AlignmentType.LEFT : AlignmentType.CENTER,
+        tabStops: [{ type: TabStopType.RIGHT, position: TabStopPosition.MAX }],
+        border: { top: { style: BorderStyle.SINGLE, size: 4, color: 'DBE1E8', space: 6 } },
+        children,
+      }),
+    ],
+  });
 }

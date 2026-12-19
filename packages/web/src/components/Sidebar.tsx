@@ -666,6 +666,18 @@ function AccountRow() {
               </div>
               <div className="my-1 border-t border-line-2" />
 
+              <button
+                role="menuitem"
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  navigate('/settings/brands');
+                }}
+                className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[12.5px] text-ink-2 transition-colors hover:bg-sunken hover:text-ink"
+              >
+                <BrandIcon />
+                Brands
+              </button>
               <a
                 role="menuitem"
                 href="mailto:hello@open-artifact.com?subject=Open%20Artifact"
@@ -705,6 +717,16 @@ function GearIcon() {
         strokeWidth="1.3"
         strokeLinecap="round"
       />
+    </svg>
+  );
+}
+
+function BrandIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect x="2.25" y="1.75" width="11.5" height="12.5" rx="1.5" stroke="currentColor" strokeWidth="1.25" />
+      <path d="M2.25 4.75h11.5" stroke="currentColor" strokeWidth="1.25" />
+      <path d="M5 7.75h6M5 10.25h4" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
     </svg>
   );
 }

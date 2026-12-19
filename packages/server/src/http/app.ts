@@ -35,6 +35,8 @@ import { ReaderService } from '../artifacts/readers.js';
 import { registerReaderRoutes } from './routes/readers.js';
 import { registerAssetRoutes } from './routes/assets.js';
 import { registerPageRoutes } from './routes/pages.js';
+import { registerBrandRoutes } from './routes/brands.js';
+import { BrandService } from '../brands/service.js';
 import { PageService } from '../pages/service.js';
 import { AssetService, diskAssetStore, memoryAssetStore } from '../assets/service.js';
 import { createRealtime, type Realtime } from '../realtime/server.js';
@@ -139,6 +141,7 @@ export interface AppContext {
   readers: ReaderService;
   assets: AssetService;
   pages: PageService;
+  brands: BrandService;
   realtime: Realtime;
   comments: CommentService;
   notifications: NotificationService;
@@ -267,6 +270,7 @@ export function createApp({
     responder: undefined as unknown as CommentResponder,
     versions: undefined as unknown as VersionService,
     pages: undefined as unknown as PageService,
+    brands: new BrandService(database.db, (workspaceId, user) => workspaces.isAdmin(workspaceId, user)),
     templates: undefined as unknown as TemplateService,
     imports: undefined as unknown as ImportService,
     exporter: undefined as unknown as ExportService,
@@ -279,7 +283,7 @@ export function createApp({
     devices: new DeviceFlowService({ db: database.db, auth, baseUrl: config.baseUrl }),
   };
 
-  context.pages = new PageService(database.db, context.artifacts, sharing);
+  context.pages = new PageService(database.db, context.artifacts, sharing, context.assets);
   context.artifacts.events = events;
   // A new artifact with no workspace named lands in its owner's default.
   context.artifacts.workspaceFor = (ownerId) => {
@@ -392,6 +396,7 @@ export function createApp({
   registerReaderRoutes(app, context);
   registerAssetRoutes(app, context);
   registerPageRoutes(app, context);
+  registerBrandRoutes(app, context);
   registerCommentRoutes(app, context);
   registerCollabRoutes(app, context);
   registerDocOpsRoutes(app, context);

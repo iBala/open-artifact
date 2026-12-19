@@ -5,6 +5,11 @@ description: Centred name and address over a traditional letter body
 icon: ✉️
 layout: page
 popular: 1
+header_style: classic
+header_name: {{company}}
+header_tagline: {{tagline}}
+header_details: {{address}}\n{{contact}}
+footer: {{company}} · {{address}}
 fields:
   - company: Company name | Northwind Labs Ltd
   - tagline: Tagline | Applied research for retail
@@ -14,19 +19,14 @@ fields:
   - recipient_address: Recipient's address | Harbour & Co. Ltd, 4 Wharf Road, Leeds LS1 2AB
   - sender: Your name | Priya Nair
   - sender_role: Your role | Head of Partnerships
+  - subject: Subject | Your eight-week forecasting pilot
 ---
-# {{company}}
-
-*{{tagline}}*
-
-{{address}} · {{contact}}
-
----
-
 {{today}}
 
 {{recipient}}  
 {{recipient_address}}
+
+## {{subject}}
 
 Dear {{recipient}},
 
@@ -40,7 +40,3 @@ Yours sincerely,
 
 **{{sender}}**  
 {{sender_role}}, {{company}}
-
----
-
-*{{company}} · {{address}}*

@@ -253,6 +253,7 @@ test('the panel says when the page was rewritten under a comment', async ({ page
     baseVersion: 1,
   });
   await page.reload();
+  await page.getByRole('button', { name: /show comments/i }).click();
 
   await expect(panel.getByText(/rewritten since the comment was left/i)).toBeVisible();
 });
@@ -272,6 +273,7 @@ test('the panel says when the element a comment was on is gone', async ({ page, 
     baseVersion: 1,
   });
   await page.reload();
+  await page.getByRole('button', { name: /show comments/i }).click();
 
   await expect(panel.getByText(/no longer in the page/i)).toBeVisible();
 });
