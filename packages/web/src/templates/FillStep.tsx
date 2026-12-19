@@ -7,6 +7,43 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Spinner } from '../components/primitives.js';
 import { CloseButton, SparkleIcon } from './Modal.js';
 import { templateApi, messageOf, type TemplateSummary } from './api.js';
+import { endpoints, type Brand } from '../api.js';
+import { Letterhead, PageFooterView } from '../doc/PageDesign.js';
+import '../doc/doc.css';
+import '../doc/page-design.css';
+
+/** Template fields a brand can fill, by the names templates give them. */
+const BRAND_FIELDS: Record<string, (brand: Brand) => string> = {
+  company: (brand) => brand.name,
+  tagline: (brand) => brand.tagline,
+  address: (brand) => brand.address,
+  company_address: (brand) => brand.address,
+  contact: (brand) => brand.contact,
+  email: (brand) => /\S+@\S+/.exec(brand.contact)?.[0] ?? brand.contact,
+  website: (brand) => brand.website,
+};
+
+/** A header or footer line with the fields put in, as the server will (templates/catalog.ts). */
+function fillLine(text: string, values: Record<string, string>): string {
+  const today = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+  const valueOf = (key: string) => (key === 'today' ? today : (values[key]?.replace(/\s+/g, ' ').trim() ?? ''));
+  const field = /\{\{\s*([a-z][a-z0-9_]*)\s*\}\}/g;
+  return text
+    .split('\n')
+    .map((line) =>
+      line
+        .split(' · ')
+        .filter((part) => {
+          const keys = [...part.matchAll(field)].map((match) => match[1]!);
+          return keys.length === 0 || keys.some((key) => valueOf(key));
+        })
+        .map((part) => part.replace(field, (_whole, key: string) => valueOf(key)).trim())
+        .filter(Boolean)
+        .join(' · '),
+    )
+    .filter(Boolean)
+    .join('\n');
+}
 
 export function FillStep({
   template,
@@ -27,7 +64,7 @@ export function FillStep({
   creating: boolean;
   error: string | null;
   onBack: () => void;
-  onCreate: (fields: Record<string, string>) => void;
+  onCreate: (fields: Record<string, string>, brandId: string | null) => void;
   onClose: () => void;
 }) {
   const [values, setValues] = useState<Record<string, string>>(initial);
@@ -37,6 +74,38 @@ export function FillStep({
   const [fillError, setFillError] = useState<string | null>(null);
   const [html, setHtml] = useState<string>(template.preview);
   const first = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
+  const letterhead = template.page?.header ?? null;
+  const [brands, setBrands] = useState<Brand[]>([]);
+  const [brandId, setBrandId] = useState<string | null>(null);
+  const brand = brands.find((one) => one.id === brandId) ?? null;
+
+  /** A brand's details go into the fields it knows, over whatever was there. */
+  const pickBrand = (chosen: Brand | null) => {
+    setBrandId(chosen?.id ?? null);
+    if (!chosen) return;
+    const known = Object.fromEntries(
+      template.fields.filter((field) => BRAND_FIELDS[field.key]).map((field) => [field.key, BRAND_FIELDS[field.key]!(chosen)]),
+    );
+    setValues((current) => ({ ...current, ...known }));
+  };
+
+  // A letterhead template starts with your first brand, when you have one.
+  useEffect(() => {
+    if (!template.page) return;
+    let live = true;
+    endpoints.brands().then(
+      (answer) => {
+        if (!live) return;
+        setBrands(answer.brands);
+        if (answer.brands[0] && Object.keys(initial).length === 0) pickBrand(answer.brands[0]);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+    // Once per template: pickBrand reads the template it was made with.
+  }, [template.id]);
 
   useEffect(() => first.current?.focus(), []);
 
@@ -92,7 +161,7 @@ export function FillStep({
         className="flex w-[360px] shrink-0 flex-col border-r border-line"
         onSubmit={(event) => {
           event.preventDefault();
-          onCreate(values);
+          onCreate(values, brandId);
         }}
       >
         <header className="flex items-start gap-2 px-5 pb-2 pt-5">
@@ -148,6 +217,28 @@ export function FillStep({
                 </button>
               </div>
               {fillError && <p className="mt-2 text-[12px] text-danger">{fillError}</p>}
+            </div>
+          )}
+
+          {template.page && brands.length > 0 && (
+            <div className="mb-4 flex flex-col gap-1.5">
+              <label htmlFor="oa-fill-brand" className="text-[12.5px] font-medium text-ink-2">
+                Brand
+              </label>
+              <select
+                id="oa-fill-brand"
+                value={brandId ?? ''}
+                onChange={(event) => pickBrand(brands.find((one) => one.id === event.target.value) ?? null)}
+                className="h-9 rounded-[--radius-sm] border border-line bg-surface px-2 text-[13px] text-ink outline-none focus:border-accent"
+              >
+                <option value="">No brand</option>
+                {brands.map((one) => (
+                  <option key={one.id} value={one.id}>
+                    {one.name}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[11.5px] text-ink-3">Fills the company details, and adds its logo, colour and font.</p>
             </div>
           )}
 
@@ -208,7 +299,7 @@ export function FillStep({
           {template.fields.length > 0 && (
             <button
               type="button"
-              onClick={() => onCreate({})}
+              onClick={() => onCreate({}, null)}
               disabled={creating}
               className="inline-flex h-8 items-center rounded-[--radius-sm] border border-line bg-surface px-3 text-[13px] font-medium text-ink hover:bg-sunken disabled:opacity-50"
             >
@@ -231,10 +322,33 @@ export function FillStep({
           <CloseButton onClick={onClose} />
         </div>
         <div className="oa-scroll min-h-0 flex-1 overflow-y-auto px-8 py-8">
-          <div className="oa-preview-page" data-layout={template.layout ?? 'doc'}>
-            {/* Sanitized on the server by the same pipeline as published pages. */}
-            <div className="oa-page-render" dangerouslySetInnerHTML={{ __html: marked }} />
-          </div>
+          {template.page ? (
+            // Drawn as the doc will be: the sheet, its letterhead and footer.
+            <div className={`oa-doc is-sheet oa-fill-sheet${brand && brand.font !== 'sans' ? ` is-font-${brand.font}` : ''}`}>
+              <div className="oa-doc-page">
+                {letterhead && (
+                  <Letterhead
+                    header={{
+                      style: letterhead.style,
+                      logo: null,
+                      name: fillLine(letterhead.name, values),
+                      tagline: fillLine(letterhead.tagline, values),
+                      details: fillLine(letterhead.details, values),
+                      color: brand?.color ?? '#3141F5',
+                    }}
+                    logoSrc={brand?.logoUrl ?? null}
+                  />
+                )}
+                <div className="oa-page-render" dangerouslySetInnerHTML={{ __html: marked }} />
+                {template.page.footer && <PageFooterView text={fillLine(template.page.footer, values)} />}
+              </div>
+            </div>
+          ) : (
+            <div className="oa-preview-page" data-layout={template.layout ?? 'doc'}>
+              {/* Sanitized on the server by the same pipeline as published pages. */}
+              <div className="oa-page-render" dangerouslySetInnerHTML={{ __html: marked }} />
+            </div>
+          )}
         </div>
       </section>
     </div>

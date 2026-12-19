@@ -27,6 +27,7 @@ import { ReaderGate } from './components/share/ReaderGate.js';
 import type { ReaderGate as ReaderGateInfo } from './api.js';
 import { Home } from './pages/Home.jsx';
 import { Sessions } from './pages/Sessions.jsx';
+import { Brands } from './pages/Brands.jsx';
 import { NotFound } from './pages/NotFound.jsx';
 import { AppFrame } from './components/Sidebar.jsx';
 import { StarsProvider, useStars } from './stars.jsx';
@@ -176,6 +177,8 @@ function SignedIn({ path }: { path: string }) {
         <Home mine={mine} shared={shared} loading={loading} failed={failed} onRetry={load} />
       ) : path === '/settings/sessions' ? (
         <Sessions />
+      ) : path === '/settings/brands' ? (
+        <Brands />
       ) : (
         <NotFound />
       )}

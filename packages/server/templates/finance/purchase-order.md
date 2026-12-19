@@ -4,6 +4,9 @@ category: finance
 description: What you are ordering, from whom, and where it should go
 icon: 📦
 layout: page
+header_style: modern
+header_name: {{company}}
+footer: {{company}} · {{po_number}}
 fields:
   - company: Your company | Harbour & Co. Ltd
   - supplier: Supplier | Greenfield Packaging Ltd

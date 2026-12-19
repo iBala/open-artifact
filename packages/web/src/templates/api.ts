@@ -31,6 +31,11 @@ export interface TemplateSummary {
   icon: string | null;
   layout: 'page' | null;
   popular: number | null;
+  /** A page template's letterhead header and footer, with {{fields}}. */
+  page: {
+    header: { style: 'classic' | 'modern' | 'minimal'; name: string; tagline: string; details: string } | null;
+    footer: string | null;
+  } | null;
   source: 'builtin' | 'personal';
   fields: TemplateField[];
   preview: string;
@@ -73,8 +78,11 @@ export const templateApi = {
   },
   render: (id: string, fields: Record<string, string>) =>
     api<{ markdown: string; html: string }>(`/api/templates/${encodeURIComponent(id)}/render`, json({ fields })),
-  use: (id: string, fields: Record<string, string>, folderId: string | null) =>
-    api<CreatedDoc>(`/api/templates/${encodeURIComponent(id)}/use`, json({ fields, ...(folderId ? { folderId } : {}) })),
+  use: (id: string, fields: Record<string, string>, folderId: string | null, brandId: string | null = null) =>
+    api<CreatedDoc>(
+      `/api/templates/${encodeURIComponent(id)}/use`,
+      json({ fields, ...(folderId ? { folderId } : {}), ...(brandId ? { brandId } : {}) }),
+    ),
   fill: (id: string, brief: string) =>
     api<{ fields: Record<string, string> }>(`/api/templates/${encodeURIComponent(id)}/fill`, json({ brief })),
   suggest: (brief: string) => api<{ templateId: string; fields: Record<string, string> }>('/api/templates/suggest', json({ brief })),

@@ -63,6 +63,7 @@ test('naming somebody in a comment tells them', async ({ page, context, browser 
   await server.signInBrowser(context);
   await page.goto(`${server.baseUrl}/a/${artifact.slug}`);
 
+  await page.getByRole('button', { name: /show comments/i }).click();
   await page.getByRole('button', { name: 'Comment on the whole document' }).click();
   const composer = page.getByPlaceholder('A note about the whole document');
   await composer.fill('Please look at this ');
@@ -88,6 +89,7 @@ test('the mention box never lists everybody on the instance', async ({ page, con
   await server.signInBrowser(context);
   await page.goto(`${server.baseUrl}/a/${artifact.slug}`);
 
+  await page.getByRole('button', { name: /show comments/i }).click();
   await page.getByRole('button', { name: 'Comment on the whole document' }).click();
   await page.getByPlaceholder('A note about the whole document').type('@');
 
@@ -199,6 +201,7 @@ test('the owner tagging a new address shares the document in one step', async ({
   await server.signInBrowser(context);
   await page.goto(`${server.baseUrl}/a/${artifact.slug}`);
 
+  await page.getByRole('button', { name: /show comments/i }).click();
   await page.getByRole('button', { name: 'Comment on the whole document' }).click();
   const composer = page.getByPlaceholder('A note about the whole document');
   await composer.fill('Bringing you in ');

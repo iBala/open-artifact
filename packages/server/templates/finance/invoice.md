@@ -5,6 +5,10 @@ description: Line items, tax and payment terms
 icon: 🧾
 layout: page
 popular: 2
+header_style: modern
+header_name: {{company}}
+header_details: {{company_address}}\nVAT {{vat_number}}
+footer: {{company}} · {{company_address}} · VAT {{vat_number}}
 fields:
   - company: Your company | Northwind Labs Ltd
   - company_address: Your address | 12 Harbour Street, Bristol BS1 4QA
@@ -45,7 +49,3 @@ Please pay within 30 days, quoting **{{invoice_number}}** as the reference.
 {{bank}}
 
 Questions about this invoice? Reply to the email it came with and we will answer within one working day.
-
----
-
-*{{company}} · {{company_address}} · VAT {{vat_number}}*

@@ -21,11 +21,13 @@ import {
   TEMPLATE_CATEGORIES,
   FIELD_PATTERN,
   fillTemplate,
+  fillPageText,
   isTemplateCategory,
   loadBuiltInTemplates,
   type BuiltInTemplate,
   type TemplateCategory,
   type TemplateField,
+  type TemplatePage,
 } from './catalog.js';
 
 export interface TemplateSummary {
@@ -36,6 +38,8 @@ export interface TemplateSummary {
   icon: string | null;
   layout: 'page' | null;
   popular: number | null;
+  /** The letterhead header and footer a page template draws, with its {{fields}}. */
+  page: TemplatePage | null;
   /** 'builtin' for the gallery, 'personal' for one this person saved. */
   source: 'builtin' | 'personal';
   fields: TemplateField[];
@@ -132,8 +136,9 @@ export class TemplateService {
       ...(options.workspaceId ? { workspaceId: options.workspaceId } : {}),
       ...(options.actor ? { actor: options.actor } : {}),
     });
-    // Letterheads and invoices print as pages; the icon shows above the title.
-    const settings = template.layout ? JSON.stringify({ layout: template.layout }) : null;
+    // Letterheads and invoices print as pages, under a letterhead header filled
+    // from the same fields; the icon shows above the title.
+    const settings = template.layout || template.page ? JSON.stringify(pageSettingsOf(template, fields)) : null;
     if (settings || template.icon) {
       this.db
         .update(artifacts)
@@ -343,6 +348,7 @@ function summaryOf(template: BuiltInTemplate, source: 'builtin' | 'personal'): T
     popular: template.popular,
     source,
     fields: template.fields,
+    page: template.page,
   };
 }
 
@@ -363,7 +369,28 @@ function fromRow(row: TemplateRow): BuiltInTemplate {
     popular: null,
     fields,
     body: row.body,
+    page: null,
   };
+}
+
+/** The page settings a template starts a doc with: layout, header and footer. */
+export function pageSettingsOf(template: BuiltInTemplate, fields: Record<string, string>, when: string = today()): Record<string, unknown> {
+  const settings: Record<string, unknown> = { layout: template.layout ?? 'doc' };
+  const header = template.page?.header;
+  if (header) {
+    settings.header = {
+      style: header.style,
+      logo: null,
+      name: fillPageText(header.name, fields, when),
+      tagline: fillPageText(header.tagline, fields, when),
+      details: fillPageText(header.details, fields, when),
+      color: '#3141F5',
+    };
+  }
+  if (template.page?.footer) {
+    settings.footer = { text: fillPageText(template.page.footer, fields, when), pageNumbers: true };
+  }
+  return settings;
 }
 
 function cleanText(value: unknown, max: number): string | null {

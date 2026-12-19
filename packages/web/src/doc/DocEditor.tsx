@@ -39,6 +39,9 @@ import {
 import { looksLikeMarkdown, delimitedRows, tableFromRows } from './paste';
 import type { DocAddons } from './collab/DocCollab';
 import './doc.css';
+import './page-design.css';
+import { Letterhead, PageFooterView, Watermark, designClasses } from './PageDesign';
+import { PageDesignPanel, type DesignSection } from './PageDesignPanel';
 
 interface Person {
   id: string;
@@ -136,8 +139,10 @@ function LiveEditor({
   const [media, setMedia] = useState<MediaKind>('image');
   const fileInput = useRef<HTMLInputElement>(null);
   const uploadRef = useRef<(files: File[], at?: number, kind?: MediaKind) => void>(() => undefined);
-  const { page, update: updatePage } = usePageInfo(artifactId);
+  const { page, update: updatePage, replace: replacePage } = usePageInfo(artifactId);
   const locked = page?.settings.locked ?? false;
+  /** The page design panel, and the part of it to show first. */
+  const [design, setDesign] = useState<DesignSection | null | false>(false);
   const metaElement = useMemo(() => {
     const element = document.createElement('div');
     element.className = 'oa-doc-meta';
@@ -453,24 +458,57 @@ function LiveEditor({
 
   if (!live.synced || !editor) return <DocSkeleton />;
 
+  // The design is the page's, like its settings: whoever may edit (not just
+  // suggest), when it is not locked.
+  const canDesign = formatting && !locked && page !== null;
+  const sheet = page?.settings.layout === 'page';
+
   return (
-    <div className={`oa-doc ${pageClasses(page?.settings)}`}>
+    <div className={`oa-doc ${pageClasses(page?.settings)} ${designClasses(page?.settings)}`}>
       <div className="oa-doc-status" role="status" aria-live="polite">
         {!editable && !addons && live.status !== 'refused' && <span className="oa-doc-pill">View only</span>}
         {locked && <span className="oa-doc-pill">🔒 Locked</span>}
         {addons?.status(editor, live)}
         <StatusText status={live.status} />
         {notice && <span className="oa-doc-notice">{notice}</span>}
-        {editable && page && <PageSettingsMenu page={page} onChange={(settings) => void updatePage({ settings })} />}
+        {editable && page && (
+          <PageSettingsMenu
+            page={page}
+            onChange={(settings) => void updatePage({ settings })}
+            onDesign={locked ? undefined : () => setDesign('brand')}
+          />
+        )}
+        {design !== false && page && canDesign && (
+          <PageDesignPanel
+            artifactId={artifactId}
+            page={page}
+            focus={design}
+            onChange={(settings) => void updatePage({ settings })}
+            onApplied={replacePage}
+            onClose={() => setDesign(false)}
+          />
+        )}
       </div>
 
       <div className="oa-doc-page">
+        {page?.settings.watermark && <Watermark text={page.settings.watermark.text} />}
         <ContentsStrip items={contents} />
+        {page?.settings.header && (
+          <Letterhead header={page.settings.header} onEdit={canDesign ? () => setDesign('header') : undefined} />
+        )}
         <PageTop page={page} editable={editable && !locked} onIcon={(icon) => void updatePage({ icon })} />
         <EditorContent editor={editor} />
         {page && <SubPages pages={page.children} shown={cardIds} />}
-        {page && <Backlinks links={page.backlinks} />}
+        {page?.settings.footer && (
+          <PageFooterView text={page.settings.footer.text} onEdit={canDesign ? () => setDesign('footer') : undefined} />
+        )}
+        {page && !sheet && <Backlinks links={page.backlinks} />}
       </div>
+      {page && sheet && page.backlinks.length > 0 && (
+        <div className="oa-doc-after">
+          <Backlinks links={page.backlinks} />
+        </div>
+      )}
 
       {formatting && !locked && (
         <>

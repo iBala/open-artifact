@@ -12,6 +12,8 @@ import { docToDocx, imageSize, type DocxImage } from './docx.js';
 import { docToHtml, type PageSize } from './html.js';
 import { toPlainMarkdown } from './markdown.js';
 import { htmlToPdf } from './pdf.js';
+import { pdfFooterTemplate } from './page-design.js';
+import type { PageDesign, PageFont } from '../pages/design.js';
 
 export const EXPORT_FORMATS = ['md', 'html', 'docx', 'pdf'] as const;
 export type ExportFormat = (typeof EXPORT_FORMATS)[number];
@@ -22,6 +24,8 @@ export interface ExportOptions {
   directives?: boolean;
   pageSize?: PageSize;
   pageNumbers?: boolean;
+  /** The doc's page settings: letterhead header, footer, watermark and font. */
+  page?: { design: PageDesign; font: PageFont };
 }
 
 export interface ExportFile {
@@ -49,12 +53,16 @@ export class ExportService {
         return { bytes: utf8(markdown), contentType: 'text/markdown; charset=utf-8', filename: `${base}.md` };
       }
       case 'html': {
-        const html = await this.html(artifact, title, pageSize);
+        const html = await this.html(artifact, title, pageSize, options.page, false);
         return { bytes: utf8(html), contentType: 'text/html; charset=utf-8', filename: `${base}.html` };
       }
       case 'docx': {
         const { doc } = parseMarkdown(artifact.content);
-        const bytes = await docToDocx(doc, { title, loadImage: (src) => this.docxImage(artifact.id, src) });
+        const bytes = await docToDocx(doc, {
+          title,
+          loadImage: (src) => this.docxImage(artifact.id, src),
+          ...(options.page ? { design: options.page.design, font: options.page.font } : {}),
+        });
         return {
           bytes,
           contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -62,21 +70,29 @@ export class ExportService {
         };
       }
       case 'pdf': {
-        const html = await this.html(artifact, title, pageSize);
+        const html = await this.html(artifact, title, pageSize, options.page, true);
         const bytes = await htmlToPdf(html, {
           chromiumPath: this.deps.chromiumPath,
           pageSize,
-          pageNumbers: options.pageNumbers ?? true,
+          footerTemplate: pdfFooterTemplate(options.page?.design ?? { layout: 'doc', header: null, footer: null, watermark: null }, options.pageNumbers ?? true),
         });
         return { bytes, contentType: 'application/pdf', filename: `${base}.pdf` };
       }
     }
   }
 
-  private html(artifact: ArtifactDetail, title: string, pageSize: PageSize): Promise<string> {
+  private html(
+    artifact: ArtifactDetail,
+    title: string,
+    pageSize: PageSize,
+    page: ExportOptions['page'],
+    forPrint: boolean,
+  ): Promise<string> {
     return docToHtml(artifact.content, {
       title,
       pageSize,
+      forPrint,
+      ...(page ? { design: page.design, font: page.font } : {}),
       inlineImage: async (src) => {
         const bytes = await this.assetBytes(artifact.id, src);
         if (!bytes) return null;

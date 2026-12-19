@@ -5,6 +5,7 @@
  */
 
 import type { Hono } from 'hono';
+import type { PageSettings } from '../../pages/service.js';
 import type { AppContext, AppEnv } from '../app.js';
 import { requireAccess, canAccess } from '../../artifacts/access.js';
 import { ApiError } from '../../errors.js';
@@ -41,6 +42,8 @@ export function registerExportRoutes(app: Hono<AppEnv>, context: AppContext): vo
       pageSize,
       directives: c.req.query('directives') === '1' || c.req.query('directives') === 'true',
       pageNumbers: c.req.query('pageNumbers') !== '0',
+      // A doc carries its letterhead, footer, watermark and font into every format.
+      ...(driverFor(artifact.type).pages ? { page: pageDesignOf(context.pages.info(artifact, null).settings) } : {}),
     });
     return new Response(new Uint8Array(file.bytes) as Uint8Array<ArrayBuffer>, {
       headers: {
@@ -51,4 +54,11 @@ export function registerExportRoutes(app: Hono<AppEnv>, context: AppContext): vo
       },
     });
   });
+}
+
+function pageDesignOf(settings: PageSettings) {
+  return {
+    design: { layout: settings.layout, header: settings.header, footer: settings.footer, watermark: settings.watermark },
+    font: settings.font,
+  };
 }

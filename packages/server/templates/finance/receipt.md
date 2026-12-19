@@ -4,6 +4,9 @@ category: finance
 description: Proof of payment with what was bought and how it was paid
 icon: ✅
 layout: page
+header_style: modern
+header_name: {{company}}
+footer: {{company}} · issued {{today}}
 fields:
   - company: Your company | Northwind Labs Ltd
   - customer: Customer | Harbour & Co. Ltd
@@ -26,7 +29,3 @@ fields:
 **Balance outstanding:** £0.00
 
 Thank you for your payment. Keep this receipt for your records.
-
----
-
-*{{company}} · issued {{today}}*

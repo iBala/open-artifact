@@ -4,6 +4,10 @@ category: letters
 description: A bold header band, reference line and a clean letter body
 icon: 🏢
 layout: page
+header_style: modern
+header_name: {{company}}
+header_details: {{address}}\n{{website}}
+footer: {{company}} · {{address}} · {{website}}
 fields:
   - company: Company name | Northwind Labs
   - website: Website | northwind.example
@@ -14,11 +18,9 @@ fields:
   - sender: Your name | Priya Nair
   - sender_role: Your role | Head of Partnerships
 ---
-# {{company}}
-
-| Address | Web | Reference | Date |
-| --- | --- | --- | --- |
-| {{address}} | {{website}} | {{reference}} | {{today}} |
+| Reference | Date |
+| --- | --- |
+| {{reference}} | {{today}} |
 
 ## {{subject}}
 
@@ -36,7 +38,3 @@ Kind regards,
 
 **{{sender}}**  
 {{sender_role}}
-
----
-
-*{{company}} · {{address}} · {{website}}*

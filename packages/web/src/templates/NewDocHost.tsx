@@ -117,11 +117,11 @@ export function NewDocHost() {
     }
   };
 
-  const createFrom = async (template: TemplateSummary, fields: Record<string, string>) => {
+  const createFrom = async (template: TemplateSummary, fields: Record<string, string>, brandId: string | null = null) => {
     setBusy(template.id);
     setError(null);
     try {
-      finish(await templateApi.use(template.id, fields, null));
+      finish(await templateApi.use(template.id, fields, null, brandId));
     } catch (failure) {
       setError(messageOf(failure, 'The doc was not made. Try again.'));
       setBusy(null);
@@ -206,7 +206,7 @@ export function NewDocHost() {
               setError(null);
               setStep({ kind: 'gallery' });
             }}
-            onCreate={(fields) => void createFrom(step.template, fields)}
+            onCreate={(fields, brandId) => void createFrom(step.template, fields, brandId)}
             onClose={close}
           />
         )}

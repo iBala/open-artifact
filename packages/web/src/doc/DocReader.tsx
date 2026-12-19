@@ -9,6 +9,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Backlinks, ContentsStrip, PageTop, SubPages, pageClasses, timeAgo, useBlockAnchor, usePageInfo, type ContentsItem } from './PageChrome';
 import { useDashboardEmbeds } from './reader-embeds';
 import './doc.css';
+import './page-design.css';
+import { Letterhead, PageFooterView, Watermark, designClasses } from './PageDesign';
 
 export function DocReader({ slug, artifactId }: { slug: string; artifactId: string }) {
   const [html, setHtml] = useState<string | null>(null);
@@ -114,15 +116,24 @@ export function DocReader({ slug, artifactId }: { slug: string; artifactId: stri
       </div>
     );
   }
+  const sheet = page?.settings.layout === 'page';
   return (
-    <div className={`oa-doc ${pageClasses(page?.settings)}`}>
+    <div className={`oa-doc ${pageClasses(page?.settings)} ${designClasses(page?.settings)}`}>
       <div className="oa-doc-page">
+        {page?.settings.watermark && <Watermark text={page.settings.watermark.text} />}
         <ContentsStrip items={contents} />
+        {page?.settings.header && <Letterhead header={page.settings.header} />}
         <PageTop page={page} editable={false} onIcon={() => undefined} />
         {body}
         {page && <SubPages pages={page.children} shown={new Set(Array.from(html.matchAll(/data-kind="subPage" href="\/a\/([^"]+)"/g), (m) => m[1]!))} />}
-        {page && <Backlinks links={page.backlinks} />}
+        {page?.settings.footer?.text && <PageFooterView text={page.settings.footer.text} />}
+        {page && !sheet && <Backlinks links={page.backlinks} />}
       </div>
+      {page && sheet && page.backlinks.length > 0 && (
+        <div className="oa-doc-after">
+          <Backlinks links={page.backlinks} />
+        </div>
+      )}
     </div>
   );
 }

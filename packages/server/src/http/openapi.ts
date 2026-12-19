@@ -539,14 +539,14 @@ export const API_OPERATIONS: Record<string, Operation> = {
   'GET /api/artifacts/:id/page': {
     summary: 'A doc’s page: icon, settings, parent, sub-pages and backlinks',
     description:
-      'Sub-pages and backlinks list only docs you can open. settings is { fullWidth, smallText, font, locked }.',
+      'Sub-pages and backlinks list only docs you can open. settings is { fullWidth, smallText, font, locked, layout, header, footer, watermark }: layout is "doc" or "page" (a printed sheet); header is a letterhead { style, logo, name, tagline, details, color } or null; footer is { text, pageNumbers } or null; watermark is { text } or null.',
     auth: 'optional',
     responses: { '200': 'The page', '404': 'No such artifact you can open' },
   },
   'PATCH /api/artifacts/:id/page': {
     summary: 'Change a doc’s icon or page settings',
     description:
-      'Body: { icon?, settings? }. icon is an emoji, or null to remove it. Needs edit access. Locking a page makes it read-only for everyone until an editor unlocks it.',
+      'Body: { icon?, settings? }. icon is an emoji, or null to remove it. settings may change any of fullWidth, smallText, font, locked, layout, header, footer and watermark; header, footer and watermark merge over what is there, and null removes them. A header logo must be an image uploaded to the same doc. Needs edit access. Locking a page makes it read-only for everyone until an editor unlocks it.',
     auth: 'required',
     responses: {
       '200': 'Changed',
@@ -554,6 +554,54 @@ export const API_OPERATIONS: Record<string, Operation> = {
       '401': 'Not signed in',
       '404': 'No such doc you can edit',
     },
+  },
+  'POST /api/artifacts/:id/page/brand': {
+    summary: 'Apply a brand to a doc',
+    description:
+      'Body: { brandId }. Sets the printed-page layout, the brand\u2019s letterhead header, footer, font and (if it has one) watermark. The logo is copied onto the doc. Later changes to the brand do not change the doc.',
+    auth: 'required',
+    responses: { '200': 'The page, with the brand applied', '401': 'Not signed in', '403': 'The page is locked', '404': 'No such doc you can edit, or brand you can see' },
+  },
+  'GET /api/brands': {
+    summary: 'Your brands and the ones shared with your workspace',
+    description: 'Each brand: { id, name, tagline, address, contact, website, color, font, headerStyle, footerText, watermarkText, logoUrl, shared, mine, canEdit, updatedAt }.',
+    auth: 'required',
+    responses: { '200': '{ brands }', '401': 'Not signed in' },
+  },
+  'POST /api/brands': {
+    summary: 'Make a brand',
+    description:
+      'Body: { name, tagline?, address?, contact?, website?, color? (#RRGGBB), font? (sans, serif, mono), headerStyle? (classic, modern, minimal), footerText?, watermarkText? }. It belongs to you, in the workspace you are working in.',
+    auth: 'required',
+    responses: { '201': 'The brand', '400': 'A field that is not allowed', '401': 'Not signed in' },
+  },
+  'PATCH /api/brands/:id': {
+    summary: 'Change a brand',
+    description: 'Body: any of the fields of POST /api/brands, and shared (true or false), which only a workspace admin can change.',
+    auth: 'required',
+    responses: { '401': 'Not signed in', '200': 'The brand', '400': 'A field that is not allowed', '403': 'Not yours to change', '404': 'No such brand you can see' },
+  },
+  'DELETE /api/brands/:id': {
+    summary: 'Delete a brand',
+    description: 'Docs it was applied to keep their header.',
+    auth: 'required',
+    responses: { '401': 'Not signed in', '204': 'Deleted', '403': 'Not yours to delete', '404': 'No such brand you can see' },
+  },
+  'PUT /api/brands/:id/logo': {
+    summary: 'Set a brand\u2019s logo',
+    description: 'Body: the image bytes. PNG, JPEG, WebP or GIF, up to 1 MB. SVG is refused: export it as PNG.',
+    auth: 'required',
+    responses: { '401': 'Not signed in', '200': 'The brand', '400': 'Not a supported image', '413': 'Larger than 1 MB', '404': 'No such brand you can see' },
+  },
+  'DELETE /api/brands/:id/logo': {
+    summary: 'Remove a brand\u2019s logo',
+    auth: 'required',
+    responses: { '401': 'Not signed in', '200': 'The brand', '404': 'No such brand you can see' },
+  },
+  'GET /api/brands/:id/logo': {
+    summary: 'A brand\u2019s logo',
+    auth: 'required',
+    responses: { '401': 'Not signed in', '200': 'The image', '404': 'No such brand, or it has no logo' },
   },
   'POST /api/artifacts/:id/subpages': {
     summary: 'Make a sub-page under a doc',

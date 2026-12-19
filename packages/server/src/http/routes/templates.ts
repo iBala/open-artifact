@@ -7,6 +7,7 @@
  */
 
 import type { Hono } from 'hono';
+import { copyLogoToDoc } from '../../brands/service.js';
 import type { AppContext, AppEnv } from '../app.js';
 import { requireUser, currentUser, callerOf } from '../session.js';
 import { readJsonObject } from '../body.js';
@@ -63,11 +64,23 @@ export function registerTemplateRoutes(app: Hono<AppEnv>, context: AppContext): 
     if (typeof folderId === 'string' && !folders.list(user.id).folders.some((folder) => folder.id === folderId)) {
       throw notFound('folder');
     }
+    if (body.brandId !== undefined && typeof body.brandId !== 'string') {
+      throw new ApiError('validation_failed', 'brandId must be a brand id, or left out.');
+    }
+    // Checked before the doc is made too: a brand they cannot see leaves nothing behind.
+    const brand = typeof body.brandId === 'string' ? context.brands.visible(body.brandId, user) : null;
     const created = templates.use(user.id, c.req.param('id'), fieldsFrom(body.fields), {
       workspaceId: callerOf(c).workspace?.id ?? null,
       actor: actorOf(callerOf(c)),
     });
     if (typeof folderId === 'string') folders.file(user.id, created.id, folderId);
+    // A brand chosen while filling it in: its logo, colour and font. The
+    // header's words came from the fields, which the brand filled.
+    if (brand) {
+      const logo = await copyLogoToDoc(context.assets, brand, created.id, user.id);
+      const hasHeader = context.pages.info(created, user).settings.header !== null;
+      context.pages.update(created.id, { settings: { font: brand.font, ...(hasHeader ? { header: { logo, color: brand.color } } : {}) } }, user);
+    }
     return c.json({ ...created, url: `${config.baseUrl}/a/${created.slug}` }, 201);
   });
 

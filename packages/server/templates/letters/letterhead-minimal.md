@@ -4,18 +4,24 @@ category: letters
 description: A single line of company details and plenty of white space
 icon: 📄
 layout: page
+header_style: minimal
+header_name: {{company}}
+header_details: {{address}}\n{{email}}
+footer: {{company}} · {{email}}
 fields:
   - company: Company name | Northwind Labs
   - address: Address | 12 Harbour Street, Bristol BS1 4QA
   - email: Email | hello@northwind.example
   - recipient: Recipient | Sam Patel
   - sender: Your name | Priya Nair
+  - subject: Subject | The figures you asked for
 ---
-**{{company}}** · {{address}} · {{email}}
 
 ---
 
 {{today}}
+
+## {{subject}}
 
 Dear {{recipient}},
 
