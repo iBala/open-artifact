@@ -22,14 +22,19 @@ import {
   type JSONContent,
 } from '@open-artifact/doc';
 import { canAccess } from '../artifacts/access.js';
+import { requireScope } from '../auth/caller.js';
+import { isValidEmail } from '../auth/email-address.js';
 import type { ArtifactDetail } from '../artifacts/service.js';
 import { artifactYdocs, artifacts as artifactsTable, commentThreads } from '../db/schema.js';
 import { ApiError, notFound } from '../errors.js';
 import type { AppContext } from '../http/app.js';
+import { instanceNameFrom } from '../http/routes/auth.js';
+import { sharedFolderEmail } from '../mail/templates.js';
 import { TemplateService } from '../templates/service.js';
 import { findDriver } from '../types/registry.js';
 import { nowIso } from '../time.js';
 import { actorOf } from '../events/bus.js';
+import { DEFAULT_SHARE_ROLE, describeRemaining, parseExpiry, type ExpirySpec, type ShareRole } from '@open-artifact/shared';
 import { DOC_GUIDE } from './doc-guide.js';
 import type { BatchResult } from '../types/kernel.js';
 import type { OpsError } from '../types/driver.js';
@@ -407,7 +412,7 @@ const listFolders: McpTool = {
     idempotentHint: true,
     openWorldHint: false,
   },
-  description: 'List your folders, nested, with their ids and how many artifacts each holds. Folders are private to you.',
+  description: 'List your folders, nested, with their ids and how many artifacts each holds. Shared folders are marked.',
   inputSchema: inputSchemaFor('list_folders'),
   run(_args, ctx) {
     const { folders, items } = app(ctx).folders.list(ctx.user.id, callerOfTool(ctx).workspace?.id);
@@ -417,7 +422,8 @@ const listFolders: McpTool = {
     const lines: string[] = [];
     const walk = (parentId: string | null, depth: number) => {
       for (const folder of folders.filter((f) => f.parentId === parentId).sort((a, b) => a.position - b.position)) {
-        lines.push(`${'  '.repeat(depth)}${folder.name} — folder_id: ${folder.id} (${counts.get(folder.id) ?? 0} items)`);
+        const tag = folder.shared ? ' [shared]' : '';
+        lines.push(`${'  '.repeat(depth)}${folder.name} — folder_id: ${folder.id} (${counts.get(folder.id) ?? 0} items)${tag}`);
         walk(folder.id, depth + 1);
       }
     };
@@ -437,7 +443,7 @@ const fileArtifact: McpTool = {
   },
   description:
     'Put an artifact you can open into one of your folders, or take it out with folder_id null. ' +
-    'Folders are your own way of keeping things; filing changes nobody\'s access.',
+    'If the folder is shared, filing an artifact you own into it shares it with everyone the folder is shared with.',
   inputSchema: inputSchemaFor('file_artifact'),
   run(args, ctx) {
     const artifact = resolveArtifact(ctx, requireArgString(args, 'artifact_id'));
@@ -448,8 +454,132 @@ const fileArtifact: McpTool = {
     if (folderId !== null && typeof folderId !== 'string') {
       throw new ApiError('validation_failed', 'folder_id must be a folder id from list_folders, or null.');
     }
-    app(ctx).folders.file(ctx.user.id, artifact.id, folderId);
+    const server = app(ctx);
+    const before = server.folders.folderOf(ctx.user.id, artifact.id);
+    const affectsAccess =
+      artifact.ownerId === ctx.user.id &&
+      before !== folderId &&
+      (server.folderSharing.affectsAccess(before) || server.folderSharing.affectsAccess(folderId));
+    if (affectsAccess) {
+      const committed = server.events.atomically((record) => {
+        server.folders.file(ctx.user.id, artifact.id, folderId);
+        record('share.changed', { artifactId: artifact.id, change: 'other' }, actorOf(callerOfTool(ctx)));
+      });
+      committed.dispatch();
+    } else {
+      server.folders.file(ctx.user.id, artifact.id, folderId);
+    }
     return textResult(folderId === null ? `Took "${artifact.title}" out of its folder.` : `Filed "${artifact.title}".`);
+  },
+};
+
+const shareFolder: McpTool = {
+  name: 'share_folder',
+  // Reaches past this instance like share_artifact: emails a person who may
+  // not have an account yet and hands them access to every artifact the user
+  // owns in the folder and its subfolders.
+  annotations: {
+    title: 'Share a folder with someone',
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: true,
+  },
+  description:
+    'Share one of your folders with one person, by email address. They get access to every ' +
+    'artifact you own in the folder and its subfolders (including ones you file later), with ' +
+    'the role you pick. Artifacts other people own are never shared. The share expires in 90 ' +
+    'days unless expires_in says sooner. To share with a domain, with your workspace, to make ' +
+    'the folder public, or to set no expiry, use the browser.',
+  inputSchema: inputSchemaFor('share_folder'),
+  async run(args, ctx) {
+    const caller = callerOfTool(ctx);
+    requireScope(caller, 'share:named');
+    const server = app(ctx);
+    const folder = server.folderSharing.requireOwn(ctx.user.id, requireArgString(args, 'folder_id'));
+    const email = requireArgString(args, 'email').trim();
+
+    if (!email.includes('@') || email.startsWith('@')) {
+      return errorResult(
+        'Sharing with a whole domain is not available over this connection. Open the folder in the browser to share with a domain.',
+      );
+    }
+    if (!isValidEmail(email)) {
+      return errorResult(`"${email}" is not an email address. Share with one person's address.`);
+    }
+
+    const roleArg = optionalArgString(args, 'role');
+    const role: ShareRole = (roleArg as ShareRole | undefined) ?? DEFAULT_SHARE_ROLE;
+
+    const requested = optionalArgString(args, 'expires_in');
+    let expiry: ExpirySpec | null = null;
+    if (requested !== undefined) {
+      const parsed = parseExpiry(requested);
+      if (!parsed) {
+        return errorResult(`"${requested}" is not a duration. Give one like "12h" or "30d".`);
+      }
+      if (parsed.hours === null) {
+        return errorResult(
+          'Giving a folder share no expiry is not available over this connection. Open the folder in the browser to set it to forever.',
+        );
+      }
+      expiry = parsed;
+    }
+
+    const limited = checkLimit(ctx, 'share', ctx.config.limits.sharesPerHour);
+    if (limited) return limited;
+
+    const covered = server.folderSharing.coveredArtifactIds(folder.id);
+    const committed = server.events.atomically((record) => {
+      const made = server.folderSharing.shareWithEmail(folder.id, email, ctx.user.id, role);
+      for (const artifactId of covered) {
+        record('share.changed', { artifactId, change: 'person' }, actorOf(caller));
+      }
+      return made;
+    });
+    const { share, isNew } = committed.result;
+
+    const deadline = expiry
+      ? server.folderSharing.shortenTo(folder.id, expiry)
+      : server.folderSharing.state(folder.id).expiresAt;
+
+    if (isNew && share.notifiedAt === null) {
+      const content = sharedFolderEmail({
+        sharedBy: ctx.user.displayName ?? ctx.user.email,
+        folderName: folder.name,
+        url: `${ctx.config.baseUrl}/`,
+        instanceName: instanceNameFrom(ctx.config.baseUrl),
+        recipientHasAccount: share.userId !== null,
+      });
+      await ctx.mailer.send({
+        to: share.email,
+        subject: content.subject,
+        text: content.text,
+        html: content.html,
+      });
+      server.folderSharing.markNotified(share.id);
+    }
+
+    committed.dispatch();
+    if (isNew) {
+      for (const artifactId of covered) {
+        ctx.notifications.releaseHeldFor(share.email, artifactId);
+      }
+    }
+
+    const until =
+      deadline === null
+        ? ' The share does not expire.'
+        : ` The share expires ${describeRemaining(deadline, nowIso())}, on ${deadline}.`;
+    const covers = ` It currently covers ${covered.length === 1 ? '1 artifact' : `${covered.length} artifacts`}.`;
+
+    return textResult(
+      (isNew
+        ? `Shared folder "${folder.name}" with ${share.email} as ${share.role}.`
+        : `Folder "${folder.name}" was already shared with ${share.email} (role: ${share.role}).`) +
+        covers +
+        until,
+    );
   },
 };
 
@@ -462,6 +592,7 @@ export const DOC_TOOLS: readonly McpTool[] = [
   createFromTemplate,
   listFolders,
   fileArtifact,
+  shareFolder,
 ];
 
 // ---------------------------------------------------------------------------

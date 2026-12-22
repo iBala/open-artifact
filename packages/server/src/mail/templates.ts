@@ -185,6 +185,38 @@ export function sharedArtifactEmail({
   };
 }
 
+export interface SharedFolderEmailInput {
+  sharedBy: string;
+  folderName: string;
+  url: string;
+  instanceName: string;
+  recipientHasAccount: boolean;
+}
+
+/**
+ * "Somebody shared a folder with you." The folder turns up in their sidebar,
+ * with everything in it, so the link goes to the app rather than to one doc.
+ */
+export function sharedFolderEmail({
+  sharedBy,
+  folderName,
+  url,
+  instanceName,
+  recipientHasAccount,
+}: SharedFolderEmailInput): EmailContent {
+  const subject = `${sharedBy} shared the folder "${folderName}" with you`;
+  const opening = `${sharedBy} shared the folder ${folderName} with you on ${instanceName}. You will find it, and everything in it, under “Shared folders” in your sidebar.`;
+  const howToOpen = recipientHasAccount
+    ? 'Open it with the link below.'
+    : 'Open the link below. You will be asked for your email address and sent a sign-in code, and then the folder will be there waiting for you.';
+  const text = [opening, '', howToOpen, '', url].join('\n');
+  return {
+    subject,
+    text,
+    html: layout(subject, [paragraph(opening), button('Open it', url), recipientHasAccount ? '' : footnote(howToOpen)]),
+  };
+}
+
 export interface MentionEmailInput {
   /** Who named them. */
   mentionedBy: string;

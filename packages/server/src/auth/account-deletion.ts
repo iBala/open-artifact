@@ -40,6 +40,8 @@ import {
   artifacts,
   artifactShares,
   artifactDomainShares,
+  folderShares,
+  folderDomainShares,
   commentThreads,
   comments,
   commentMentions,
@@ -151,6 +153,10 @@ export function deleteAccount(db: Db, userId: string): AccountDeletionSummary {
       .delete(artifactShares)
       .where(or(eq(artifactShares.userId, userId), eq(artifactShares.email, email)))
       .run();
+    tx
+      .delete(folderShares)
+      .where(or(eq(folderShares.userId, userId), eq(folderShares.email, email)))
+      .run();
 
     // Shares they created on somebody else's artifact. The share stays, because
     // taking it away would take somebody else's access with it; only the name of
@@ -164,6 +170,12 @@ export function deleteAccount(db: Db, userId: string): AccountDeletionSummary {
       .update(artifactDomainShares)
       .set({ createdByUserId: null })
       .where(eq(artifactDomainShares.createdByUserId, userId))
+      .run();
+    tx.update(folderShares).set({ createdByUserId: null }).where(eq(folderShares.createdByUserId, userId)).run();
+    tx
+      .update(folderDomainShares)
+      .set({ createdByUserId: null })
+      .where(eq(folderDomainShares.createdByUserId, userId))
       .run();
 
     // Being named in somebody else's comment. The row is only there so the

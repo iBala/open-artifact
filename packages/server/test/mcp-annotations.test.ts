@@ -22,7 +22,7 @@ const byName = new Map(TOOLS.map((tool) => [tool.name, tool]));
 
 describe('every tool is annotated', () => {
   it('carries all five flags and a title', () => {
-    expect(TOOLS).toHaveLength(43);
+    expect(TOOLS).toHaveLength(44);
     for (const tool of TOOLS) {
       expect(tool.title, `${tool.name} has no title`).toBeTruthy();
       expect(tool.annotations.title).toBe(tool.title);
@@ -81,6 +81,7 @@ describe('what the flags claim, tool by tool', () => {
       'edit_doc',
       'create_from_template',
       'file_artifact',
+      'share_folder',
     ]) {
       expect(byName.get(name)?.annotations.readOnlyHint, name).toBe(false);
     }
@@ -109,11 +110,11 @@ describe('what the flags claim, tool by tool', () => {
     ]);
   });
 
-  it('calls only share_artifact open-world, because only it emails somebody', () => {
+  it('calls only the sharing tools open-world, because only they email somebody', () => {
     // reply_to_comment tells people too, but through in-app notifications that
     // never leave the instance. If replying ever starts sending mail, this fails.
     const openWorld = TOOLS.filter((tool) => tool.annotations.openWorldHint).map((t) => t.name);
-    expect(openWorld).toEqual(['share_artifact']);
+    expect(openWorld).toEqual(['share_artifact', 'share_folder']);
   });
 
   it('marks the two that stack up as not idempotent', () => {

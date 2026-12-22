@@ -31,6 +31,8 @@ import { registerOAuthRoutes } from './routes/oauth.js';
 import { registerDocOpsRoutes } from './routes/doc-ops.js';
 import { registerFolderRoutes } from './routes/folders.js';
 import { FolderService } from '../folders/service.js';
+import { FolderSharingService } from '../folders/sharing.js';
+import { registerFolderSharingRoutes } from './routes/folder-sharing.js';
 import { ReaderService } from '../artifacts/readers.js';
 import { registerReaderRoutes } from './routes/readers.js';
 import { registerAssetRoutes } from './routes/assets.js';
@@ -139,6 +141,8 @@ export interface AppContext {
   devices: DeviceFlowService;
   sharing: SharingService;
   folders: FolderService;
+  /** Who each folder is shared with, and the folders shared with somebody. */
+  folderSharing: FolderSharingService;
   /** Readers of links that require email verification. */
   readers: ReaderService;
   assets: AssetService;
@@ -257,6 +261,7 @@ export function createApp({
     auth,
     sharing,
     folders: new FolderService(database.db),
+    folderSharing: new FolderSharingService(database.db, sharing),
     readers: new ReaderService(database.db),
     assets: new AssetService({
       db: database.db,
@@ -396,6 +401,7 @@ export function createApp({
   registerArtifactRoutes(app, context);
   registerSharingRoutes(app, context);
   registerFolderRoutes(app, context);
+  registerFolderSharingRoutes(app, context);
   registerReaderRoutes(app, context);
   registerAssetRoutes(app, context);
   registerPageRoutes(app, context);

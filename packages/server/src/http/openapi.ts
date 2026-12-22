@@ -758,6 +758,79 @@ export const API_OPERATIONS: Record<string, Operation> = {
       '404': 'No such artifact you can open, or no such folder of yours',
     },
   },
+
+  // --- Folder sharing --------------------------------------------------------
+
+  'GET /api/folders/:id/sharing': {
+    summary: 'Who a folder of yours is shared with',
+    description:
+      'A shared folder shares every artifact you own and filed in it or in a folder below it, including ones filed later, on top of each artifact’s own sharing. Artifacts in it that somebody else owns are never shared by it. Returns { folderId, name, isPublic, people, domains, expiresAt, workspace, artifactCount, inheritedFrom }.',
+    auth: 'required',
+    responses: { '200': 'The folder’s sharing state', '401': 'Not signed in', '404': 'No such folder of yours' },
+  },
+  'POST /api/folders/:id/sharing/people': {
+    summary: 'Share a folder with somebody',
+    description:
+      'Body: { email, role? } with role "viewer", "commenter" or "editor". They must be in the folder’s workspace. A new share emails them once; sharing again with another role changes the role. Sharing a folder for the first time sets it to expire in 90 days.',
+    auth: 'required',
+    responses: {
+      '200': 'Already shared; role updated if it changed',
+      '201': 'Shared, and they were emailed',
+      '400': 'Not an email address, your own, or not a member of the workspace',
+      '401': 'Not signed in',
+      '404': 'No such folder of yours',
+      '429': 'Too many shares this hour',
+    },
+  },
+  'DELETE /api/folders/:id/sharing/people/:email': {
+    summary: 'Stop sharing a folder with somebody',
+    description: 'Takes effect on their next request, and open live connections are re-checked.',
+    auth: 'required',
+    responses: { '200': 'The folder’s sharing state', '401': 'Not signed in', '404': 'No such folder of yours, or not shared with them' },
+  },
+  'POST /api/folders/:id/sharing/domains': {
+    summary: 'Share a folder with everybody at a domain',
+    description: 'Body: { domain, role? }. Public email providers such as gmail.com are refused.',
+    auth: 'required',
+    responses: {
+      '200': 'Already shared; role updated if it changed',
+      '201': 'Shared',
+      '400': 'Not a domain, or a public email provider',
+      '401': 'Not signed in',
+      '404': 'No such folder of yours',
+    },
+  },
+  'DELETE /api/folders/:id/sharing/domains/:domain': {
+    summary: 'Stop sharing a folder with a domain',
+    auth: 'required',
+    responses: { '200': 'The folder’s sharing state', '401': 'Not signed in', '404': 'No such folder of yours, or not shared with that domain' },
+  },
+  'PUT /api/folders/:id/sharing/workspace': {
+    summary: 'Share a folder with everybody in its workspace, or stop',
+    description: 'Body: { role: "viewer" | "commenter" | "editor" | null }. Needs the share:workspace scope.',
+    auth: 'required',
+    responses: { '200': 'The folder’s sharing state', '400': 'A bad role', '401': 'Not signed in', '404': 'No such folder of yours' },
+  },
+  'PUT /api/folders/:id/sharing/public': {
+    summary: 'Make every artifact in a folder readable by anybody with its link, or stop',
+    description:
+      'Body: { isPublic }. Each artifact’s own email-verification rule still applies, and a dashboard marked sensitive is never public. Going public brings the folder’s deadline in to 7 days unless it is already sooner.',
+    auth: 'required',
+    responses: { '200': 'The folder’s sharing state', '400': 'isPublic missing', '401': 'Not signed in', '403': 'The workspace does not allow public links', '404': 'No such folder of yours' },
+  },
+  'PUT /api/folders/:id/sharing/expiry': {
+    summary: 'Set when a folder’s sharing stops',
+    description: 'Body: { expiresIn } — "12h", "30d", or "forever". After it, the folder grants nothing; each artifact keeps its own sharing.',
+    auth: 'required',
+    responses: { '200': 'The folder’s sharing state', '400': 'Not a duration', '401': 'Not signed in', '404': 'No such folder of yours' },
+  },
+  'GET /api/shared-folders': {
+    summary: 'Folders other people shared with you',
+    description:
+      'Returns { folders, items, artifacts }: each shared folder tree from its top down (parentId null at the top), where its owner filed things in it, and the artifacts you can open. Public folders are not listed.',
+    auth: 'required',
+    responses: { '200': '{ folders, items, artifacts }', '401': 'Not signed in' },
+  },
   'DELETE /api/artifacts/:id/star': {
     summary: 'Remove your star from an artifact',
     auth: 'required',

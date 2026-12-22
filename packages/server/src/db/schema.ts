@@ -754,10 +754,12 @@ export const notifications = sqliteTable(
 );
 
 /**
- * A person's own folder. Folders are private filing, like stars: they never
- * grant or reveal anything, and nobody else sees them. Nested through parentId.
- * Deleting a folder takes its subfolders with it but never an artifact; the
- * artifacts in it simply become unfiled.
+ * A person's own folder. Folders are private filing, like stars, until the
+ * owner shares one: then everybody it is shared with reaches every artifact
+ * the owner owns and filed in it (or in a subfolder), with the role of their
+ * share (migration 0026). Nested through parentId. Deleting a folder takes its
+ * subfolders and their shares with it but never an artifact; the artifacts in
+ * it simply become unfiled.
  */
 export const folders = sqliteTable(
   'folders',
@@ -778,8 +780,60 @@ export const folders = sqliteTable(
     updatedAt: text('updated_at').notNull(),
     /** The workspace it files things in (migration 0020). */
     workspaceId: text('workspace_id').notNull().default('wsp_default'),
+    /** 1: every artifact the owner filed in it is readable by anybody with its link. */
+    isPublic: integer('is_public').notNull().default(0),
+    /** When the folder's grants stop counting. Null means never. */
+    expiresAt: text('expires_at'),
+    /** The role every member of its workspace gets, or null when not shared that way. */
+    workspaceRole: text('workspace_role'),
   },
   (table) => [index('folders_user_idx').on(table.userId, table.parentId)],
+);
+
+/**
+ * Sharing a folder with a person, by address, like artifact_shares. Grants the
+ * role on every artifact the folder's owner owns and filed in it or below it.
+ */
+export const folderShares = sqliteTable(
+  'folder_shares',
+  {
+    id: text('id').primaryKey(),
+    folderId: text('folder_id')
+      .notNull()
+      .references(() => folders.id, { onDelete: 'cascade' }),
+    /** Always lowercased. */
+    email: text('email').notNull(),
+    /** Filled in once somebody signs in with this address. */
+    userId: text('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    role: text('role').notNull().default('viewer'),
+    createdAt: text('created_at').notNull(),
+    createdByUserId: text('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    notifiedAt: text('notified_at'),
+  },
+  (table) => [
+    uniqueIndex('folder_shares_folder_email_idx').on(table.folderId, table.email),
+    index('folder_shares_email_idx').on(table.email),
+  ],
+);
+
+/** Sharing a folder with everybody at an email domain. */
+export const folderDomainShares = sqliteTable(
+  'folder_domain_shares',
+  {
+    id: text('id').primaryKey(),
+    folderId: text('folder_id')
+      .notNull()
+      .references(() => folders.id, { onDelete: 'cascade' }),
+    /** Always lowercased, never a public provider like gmail.com. */
+    domain: text('domain').notNull(),
+    role: text('role').notNull().default('viewer'),
+    createdAt: text('created_at').notNull(),
+    createdByUserId: text('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  },
+  (table) => [
+    uniqueIndex('folder_domain_shares_folder_domain_idx').on(table.folderId, table.domain),
+    index('folder_domain_shares_domain_idx').on(table.domain),
+  ],
 );
 
 /**
@@ -872,6 +926,8 @@ export type ArtifactRow = typeof artifacts.$inferSelect;
 export type ArtifactVersionRow = typeof artifactVersions.$inferSelect;
 export type FolderRow = typeof folders.$inferSelect;
 export type FolderItemRow = typeof folderItems.$inferSelect;
+export type FolderShareRow = typeof folderShares.$inferSelect;
+export type FolderDomainShareRow = typeof folderDomainShares.$inferSelect;
 export type AssetRow = typeof assets.$inferSelect;
 export type ArtifactYdocRow = typeof artifactYdocs.$inferSelect;
 

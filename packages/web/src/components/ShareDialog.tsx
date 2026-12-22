@@ -120,7 +120,8 @@ export function ShareDialog({
     !state.isPublic &&
     state.people.length === 0 &&
     state.domains.length === 0 &&
-    !state.workspace?.role;
+    !state.workspace?.role &&
+    (state.sharedThroughFolders ?? []).length === 0;
 
   return (
     <Dialog
@@ -218,6 +219,14 @@ export function ShareDialog({
               />
             )}
 
+            {(state.sharedThroughFolders ?? []).length > 0 && (
+              <p className="mt-2 rounded-[--radius-sm] bg-sunken px-2.5 py-2 text-[12px] leading-relaxed text-ink-2">
+                Also shared through the folder{state.sharedThroughFolders!.length === 1 ? '' : 's'}{' '}
+                {state.sharedThroughFolders!.map((folder) => `“${folder.name}”`).join(', ')}. Everybody that folder is
+                shared with can reach this too; change that from the folder’s Share option in the sidebar.
+              </p>
+            )}
+
             <Divider className="my-3" />
 
             <label className="flex cursor-pointer items-start gap-2.5">
@@ -291,7 +300,7 @@ export function ShareDialog({
  * is no way back from it to the "30d" somebody picked last week, so showing one
  * as chosen would be a guess.
  */
-function ExpiryRow({
+export function ExpiryRow({
   expiresAt,
   disabled,
   onChange,
@@ -357,7 +366,7 @@ function ExpiryRow({
   );
 }
 
-function describeDeadline(expiresAt: string | null, gone: boolean): string {
+export function describeDeadline(expiresAt: string | null, gone: boolean): string {
   if (expiresAt === null) {
     return 'Never. It keeps working until you remove people or turn off the link.';
   }
@@ -379,7 +388,7 @@ function describeDeadline(expiresAt: string | null, gone: boolean): string {
 }
 
 /** Everybody in the artifact's workspace, with one role or none. */
-function WorkspaceRow({
+export function WorkspaceRow({
   name,
   members,
   role,
@@ -431,7 +440,7 @@ const ROLE_LABEL: Record<ShareRole, string> = {
 };
 
 /** Who can do what, picked per share. Each role includes the ones above it. */
-function RolePicker({
+export function RolePicker({
   value,
   onChange,
   disabled,
@@ -463,7 +472,7 @@ function RolePicker({
   );
 }
 
-function Row({
+export function Row({
   label,
   badge,
   role,

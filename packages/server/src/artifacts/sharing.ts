@@ -17,8 +17,10 @@ import {
   users,
   verifiedReads,
   readerPasses,
+  folderShares,
   type ArtifactShareRow,
 } from '../db/schema.js';
+import { folderGrantsFor } from '../folders/grants.js';
 import { newId } from '../ids.js';
 import { nowIso } from '../time.js';
 import { ApiError } from '../errors.js';
@@ -62,6 +64,11 @@ export interface SharingState {
    * shared with the whole workspace (null when it is not).
    */
   workspace: { id: string; name: string; role: ShareRole | null; allowPublic: boolean; members: number | null };
+  /**
+   * Shared folders this artifact sits in (where its owner filed it, and the
+   * folders above that), whose access it inherits on top of its own.
+   */
+  sharedThroughFolders: { id: string; name: string }[];
 }
 
 export const AI_EDIT_MODES = ['suggest', 'direct'] as const;
@@ -150,6 +157,7 @@ export class SharingService {
       },
     };
     this.inheritFromParents(artifact.id, artifact.ownerId, facts);
+    this.inheritFromFolders(artifact.id, artifact.ownerId, facts);
     // Whatever the flag says, an artifact that may not be public is not read
     // as public: a dashboard marked sensitive after it was made public, by a
     // live edit or an op, closes at once (dashboards/index.ts then clears the flag).
@@ -199,8 +207,30 @@ export class SharingService {
         if (parent.workspaceRole && facts.workspace && parent.workspaceId === facts.workspace.id) {
           facts.workspace.role = strongerRole(facts.workspace.role, roleOf(parent.workspaceRole));
         }
+        // A parent in a shared folder passes the folder's access down too.
+        this.inheritFromFolders(parent.id, parent.ownerId, facts);
       }
       current = { parentId: parent.parentId };
+    }
+  }
+
+  /**
+   * An artifact filed by its owner in a shared folder is shared as the folder
+   * is (and as every folder above it is). Only the owner's filing counts, so a
+   * folder never re-shares somebody else's artifact. A public folder makes the
+   * artifact readable by link, subject to the artifact's own verification rule
+   * and to publicRefusal, which runs after this.
+   */
+  private inheritFromFolders(artifactId: string, ownerId: string, facts: ArtifactAccessFacts): void {
+    const emails = facts.roles!.emails!;
+    const domainRoles = facts.roles!.domains!;
+    for (const { folder, people, domains } of folderGrantsFor(this.db, artifactId, ownerId)) {
+      if (folder.isPublic === 1) facts.isPublic = true;
+      for (const share of people) grantRole(emails, facts.sharedEmails, share.email, roleOf(share.role));
+      for (const share of domains) grantRole(domainRoles, facts.sharedDomains, share.domain, roleOf(share.role));
+      if (folder.workspaceRole && facts.workspace && folder.workspaceId === facts.workspace.id) {
+        facts.workspace.role = strongerRole(facts.workspace.role, roleOf(folder.workspaceRole));
+      }
     }
   }
 
@@ -226,6 +256,10 @@ export class SharingService {
       },
       aiEditMode: artifact.aiEditMode === 'direct' ? 'direct' : 'suggest',
       workspace: this.workspaceStateOf(artifact),
+      sharedThroughFolders: folderGrantsFor(this.db, artifactId, artifact.ownerId).map(({ folder }) => ({
+        id: folder.id,
+        name: folder.name,
+      })),
       people: this.db
         .select()
         .from(artifactShares)
@@ -633,12 +667,10 @@ export class SharingService {
 
   /** Whether anything is waiting for this address. Invite-only signup asks this. */
   hasPendingInvite(email: string): boolean {
+    const address = normaliseEmail(email);
     return (
-      this.db
-        .select()
-        .from(artifactShares)
-        .where(eq(artifactShares.email, normaliseEmail(email)))
-        .get() !== undefined
+      this.db.select().from(artifactShares).where(eq(artifactShares.email, address)).get() !== undefined ||
+      this.db.select().from(folderShares).where(eq(folderShares.email, address)).get() !== undefined
     );
   }
 
@@ -652,13 +684,20 @@ export class SharingService {
   attachPendingInvites(userId: string, email: string): number {
     const address = normaliseEmail(email);
 
+    // Folder invitations attach too, so the share panel stops calling them pending.
+    const folderWaiting = this.db
+      .update(folderShares)
+      .set({ userId })
+      .where(and(eq(folderShares.email, address), isNull(folderShares.userId)))
+      .run().changes;
+
     const waiting = this.db
       .select()
       .from(artifactShares)
       .where(and(eq(artifactShares.email, address), isNull(artifactShares.userId)))
       .all();
 
-    if (waiting.length === 0) return 0;
+    if (waiting.length === 0) return folderWaiting;
 
     this.db
       .update(artifactShares)
@@ -671,7 +710,7 @@ export class SharingService {
       )
       .run();
 
-    return waiting.length;
+    return waiting.length + folderWaiting;
   }
 
   /**
@@ -720,7 +759,7 @@ export class SharingService {
 }
 
 /** Accepts "@example.com", "Example.com" and "https://example.com". */
-function normaliseDomain(domain: string): string {
+export function normaliseDomain(domain: string): string {
   const cleaned = domain
     .trim()
     .toLowerCase()
@@ -737,15 +776,21 @@ function normaliseDomain(domain: string): string {
   return cleaned;
 }
 
-/** A stored role, read defensively: anything unexpected counts as the default. */
 /** How far up a chain of sub-pages sharing is inherited from. */
 const MAX_PARENT_DEPTH = 8;
 
-function roleOf(value: string): ShareRole {
+/** Adds a grant to an access list, keeping the stronger role when it is already there. */
+function grantRole(map: Record<string, ShareRole>, list: string[], key: string, role: ShareRole): void {
+  if (!(key in map)) list.push(key);
+  map[key] = key in map ? (strongerRole(map[key]!, role) ?? role) : role;
+}
+
+/** A stored role, read defensively: anything unexpected counts as the default. */
+export function roleOf(value: string): ShareRole {
   return isShareRole(value) ? value : DEFAULT_SHARE_ROLE;
 }
 
-function requireRole(role: unknown): asserts role is ShareRole {
+export function requireRole(role: unknown): asserts role is ShareRole {
   if (!isShareRole(role)) {
     throw new ApiError(
       'validation_failed',

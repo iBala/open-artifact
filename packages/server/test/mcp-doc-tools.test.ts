@@ -337,6 +337,63 @@ describe('templates and folders', () => {
     await call(agent.token, 'file_artifact', { artifact_id: id, folder_id: null });
     expect(folders.folderOf(owner.id, id)).toBeNull();
   });
+
+  it('shares a folder with one person, sends mail once, and marks it in list_folders', async () => {
+    const folders = contextOf(server.app).folders;
+    const folder = folders.create(owner.id, { name: 'Project X' });
+    const id = await createDoc();
+    await call(agent.token, 'file_artifact', { artifact_id: id, folder_id: folder.id });
+
+    const colleague = await signIn(server, 'colleague@example.com');
+    expect((await colleague.as(`/api/artifacts/${id}`)).status).toBe(404);
+
+    const shared = await call(agent.token, 'share_folder', {
+      folder_id: folder.id,
+      email: 'colleague@example.com',
+      role: 'viewer',
+      expires_in: '14d',
+    });
+    expect(shared.isError, shared.text).toBe(false);
+    expect(shared.text).toContain('Shared folder "Project X" with colleague@example.com as viewer.');
+    expect(shared.text).toContain('1 artifact');
+    expect((await colleague.as(`/api/artifacts/${id}`)).status).toBe(200);
+
+    // Calling again updates the role without emailing a second time.
+    const again = await call(agent.token, 'share_folder', {
+      folder_id: folder.id,
+      email: 'colleague@example.com',
+      role: 'editor',
+    });
+    expect(again.isError, again.text).toBe(false);
+    expect(again.text).toContain('already shared');
+    const sent = server.mailer.sent.filter((m) => m.to === 'colleague@example.com' && m.subject.includes('Project X'));
+    expect(sent).toHaveLength(1);
+
+    const listed = await call(agent.token, 'list_folders', {});
+    expect(listed.text).toContain(`Project X — folder_id: ${folder.id} (1 items) [shared]`);
+  });
+
+  it('refuses domains, forever expiry, and other people’s folders on share_folder', async () => {
+    const folders = contextOf(server.app).folders;
+    const folder = folders.create(owner.id, { name: 'Private' });
+
+    const domain = await call(agent.token, 'share_folder', { folder_id: folder.id, email: 'acme.com' });
+    expect(domain.isError).toBe(true);
+    expect(domain.text).toContain('browser');
+
+    const forever = await call(agent.token, 'share_folder', {
+      folder_id: folder.id,
+      email: 'colleague@example.com',
+      expires_in: 'forever',
+    });
+    expect(forever.isError).toBe(true);
+    expect(forever.text).toContain('browser');
+
+    const other = await signIn(server, 'other@example.com');
+    const theirs = folders.create(other.id, { name: 'Theirs' });
+    const foreign = await call(agent.token, 'share_folder', { folder_id: theirs.id, email: 'colleague@example.com' });
+    expect(foreign.isError).toBe(true);
+  });
 });
 
 describe('REST: /doc and /ops', () => {

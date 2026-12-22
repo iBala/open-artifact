@@ -104,6 +104,7 @@ describe('the handshake', () => {
       'create_from_template',
       'list_folders',
       'file_artifact',
+      'share_folder',
       'dashboard_guide',
       'create_dashboard',
       'read_dashboard',

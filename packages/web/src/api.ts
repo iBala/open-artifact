@@ -53,6 +53,8 @@ export interface FolderView {
   icon: FolderIcon | null;
   color: FolderColor | null;
   position: number;
+  /** Shared with anybody. Sent with the listing only. */
+  shared?: boolean;
 }
 
 export interface FolderInput {
@@ -326,6 +328,30 @@ export interface SharingState {
   aiEditMode: 'suggest' | 'direct';
   /** The artifact's workspace, and the role everybody in it gets (null: not shared with it). */
   workspace?: { id: string; name: string; role: ShareRole | null; allowPublic: boolean; members: number | null };
+  /** Shared folders it sits in, whose access it inherits on top of its own. */
+  sharedThroughFolders?: { id: string; name: string }[];
+}
+
+/** Who a folder is shared with. It shares every artifact its owner filed in it, at any depth. */
+export interface FolderSharingState {
+  folderId: string;
+  name: string;
+  isPublic: boolean;
+  people: PersonShare[];
+  domains: { id: string; domain: string; role: ShareRole; createdAt: string }[];
+  expiresAt: string | null;
+  workspace: { id: string; name: string; role: ShareRole | null; allowPublic: boolean; members: number | null };
+  /** How many of your own artifacts it covers, at any depth. */
+  artifactCount: number;
+  /** Shared folders above it, whose access reaches in here too. */
+  inheritedFrom: { id: string; name: string }[];
+}
+
+/** Folders other people shared with you, from the top of each shared tree down. */
+export interface SharedFolderListing {
+  folders: (FolderView & { ownerId: string; ownerName: string | null; ownerEmail: string | null })[];
+  items: { artifactId: string; folderId: string; position: number }[];
+  artifacts: SharedArtifact[];
 }
 
 // ---------------------------------------------------------------------------
@@ -595,6 +621,24 @@ export const endpoints = {
       method: 'PUT',
       body: JSON.stringify({ folderId, position }),
     }),
+
+  // Sharing a folder shares every artifact you own and filed in it, at any depth.
+  folderSharing: (folderId: string) => api<FolderSharingState>(`/api/folders/${folderId}/sharing`),
+  shareFolderPerson: (folderId: string, email: string, role?: ShareRole) =>
+    api<FolderSharingState>(`/api/folders/${folderId}/sharing/people`, post({ email, role })),
+  unshareFolderPerson: (folderId: string, email: string) =>
+    api<FolderSharingState>(`/api/folders/${folderId}/sharing/people/${encodeURIComponent(email)}`, { method: 'DELETE' }),
+  shareFolderDomain: (folderId: string, domain: string, role?: ShareRole) =>
+    api<FolderSharingState>(`/api/folders/${folderId}/sharing/domains`, post({ domain, role })),
+  unshareFolderDomain: (folderId: string, domain: string) =>
+    api<FolderSharingState>(`/api/folders/${folderId}/sharing/domains/${encodeURIComponent(domain)}`, { method: 'DELETE' }),
+  shareFolderWithWorkspace: (folderId: string, role: ShareRole | null) =>
+    api<FolderSharingState>(`/api/folders/${folderId}/sharing/workspace`, { method: 'PUT', body: JSON.stringify({ role }) }),
+  setFolderPublic: (folderId: string, isPublic: boolean) =>
+    api<FolderSharingState>(`/api/folders/${folderId}/sharing/public`, { method: 'PUT', body: JSON.stringify({ isPublic }) }),
+  setFolderExpiry: (folderId: string, expiresIn: string) =>
+    api<FolderSharingState>(`/api/folders/${folderId}/sharing/expiry`, { method: 'PUT', body: JSON.stringify({ expiresIn }) }),
+  sharedFolders: () => api<SharedFolderListing>('/api/shared-folders'),
 
   /** Uploads a file to an artifact you can edit. The type is worked out from its bytes. */
   uploadAsset: async (artifactId: string, file: Blob, filename: string): Promise<AssetView> => {

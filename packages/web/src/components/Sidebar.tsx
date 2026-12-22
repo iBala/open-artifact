@@ -23,6 +23,7 @@ import { useStars } from '../stars.js';
 import { ThemeControl } from './ThemeControl.js';
 import { useFolders } from './folders/FoldersProvider.js';
 import { FoldersSection, startArtifactDrag, isArtifactDrag, ARTIFACT_DRAG } from './folders/FolderTree.js';
+import { SharedFoldersSection, useSharedFolders } from './folders/SharedFolders.js';
 import { MoveToPopover } from './folders/MoveTo.js';
 import { Popover, MenuItem } from './folders/Menu.js';
 import { Glyph } from './folders/icons.js';
@@ -122,6 +123,16 @@ function Sidebar({
     known.set(artifact.id, { artifact, subtitle: artifact.ownerName ?? artifact.ownerEmail ?? undefined });
   }
 
+  // Folders other people shared with you. What is in them lives there, not
+  // also in "Shared with you" below.
+  const sharedFolders = useSharedFolders(`${path}:${data.shared.length}`);
+  const inSharedFolder = new Set((sharedFolders?.items ?? []).map((item) => item.artifactId));
+  for (const artifact of sharedFolders?.artifacts ?? []) {
+    if (!known.has(artifact.id)) {
+      known.set(artifact.id, { artifact, subtitle: artifact.ownerName ?? artifact.ownerEmail ?? undefined });
+    }
+  }
+
   // The starred section draws from both lists: you can star what you own and
   // what was shared with you. Shown only when something is starred.
   const starred = [...known.values()].filter((entry) => stars.isStarred(entry.artifact.id));
@@ -133,7 +144,7 @@ function Sidebar({
   // A filed artifact lives in its folder; the lists below hold the rest.
   const unfiled = (artifact: ArtifactSummary) => folders.folderOf(artifact.id) === null && !nested.has(artifact.id);
   const mine = data.mine.filter(unfiled);
-  const shared = data.shared.filter(unfiled);
+  const shared = data.shared.filter((artifact) => unfiled(artifact) && !inSharedFolder.has(artifact.id));
 
   const row = (artifact: ArtifactSummary, options: { subtitle?: string; depth?: number } = {}): React.ReactNode => (
     <Fragment key={artifact.id}>
@@ -287,6 +298,10 @@ function Sidebar({
             return entry ? row(entry.artifact, { subtitle: entry.subtitle, depth }) : null;
           }}
         />
+
+        {sharedFolders && (
+          <SharedFoldersSection listing={sharedFolders} renderArtifact={(artifact, depth) => row(artifact, { depth })} />
+        )}
 
         <Section title="Yours" count={mine.length} loading={data.loading} unfileOnDrop>
           {mine.map((artifact) => row(artifact))}

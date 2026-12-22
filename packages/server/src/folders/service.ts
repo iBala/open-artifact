@@ -2,15 +2,16 @@
  * A person's own folders.
  *
  * Folders are private filing, like stars. They are held against the person, not
- * the artifact, so nobody else can see them, and they never grant or reveal
- * anything: you can only file what you can already open, and filing changes
- * nothing about who else can. Deleting a folder takes its subfolders with it
- * but never an artifact; what was in it simply becomes unfiled.
+ * the artifact, so nobody else can see them, and on their own they grant
+ * nothing: you can only file what you can already open. Sharing a folder is
+ * separate (folders/sharing.ts), and only ever reaches artifacts its owner
+ * owns. Deleting a folder takes its subfolders with it but never an artifact;
+ * what was in it simply becomes unfiled.
  */
 
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import type { Db } from '../db/index.js';
-import { artifacts, folders, folderItems, type FolderRow } from '../db/schema.js';
+import { artifacts, folders, folderItems, folderShares, folderDomainShares, type FolderRow } from '../db/schema.js';
 import { DEFAULT_WORKSPACE_ID } from '../workspaces/service.js';
 import { newId } from '../ids.js';
 import { nowIso } from '../time.js';
@@ -43,6 +44,8 @@ export interface FolderView {
   icon: string | null;
   color: string | null;
   position: number;
+  /** Whether it is shared with anybody (in the listing only). */
+  shared?: boolean;
 }
 
 export interface FolderItemView {
@@ -74,8 +77,24 @@ export class FolderService {
       .where(workspaceId ? and(eq(folders.userId, userId), eq(folders.workspaceId, workspaceId)) : eq(folders.userId, userId))
       .all();
     const inScope = new Set(rows.map((row) => row.id));
+    const ids = [...inScope];
+    const withShares = new Set(
+      ids.length === 0
+        ? []
+        : [
+            ...this.db.select({ id: folderShares.folderId }).from(folderShares).where(inArray(folderShares.folderId, ids)).all(),
+            ...this.db
+              .select({ id: folderDomainShares.folderId })
+              .from(folderDomainShares)
+              .where(inArray(folderDomainShares.folderId, ids))
+              .all(),
+          ].map((row) => row.id),
+    );
     return {
-      folders: rows.map(toView),
+      folders: rows.map((row) => ({
+        ...toView(row),
+        shared: row.isPublic === 1 || row.workspaceRole !== null || withShares.has(row.id),
+      })),
       items: this.db
         .select()
         .from(folderItems)
@@ -116,6 +135,9 @@ export class FolderService {
       createdAt: timestamp,
       updatedAt: timestamp,
       workspaceId,
+      isPublic: 0,
+      expiresAt: null,
+      workspaceRole: null,
     };
     this.db.insert(folders).values(row).run();
     return toView(row);

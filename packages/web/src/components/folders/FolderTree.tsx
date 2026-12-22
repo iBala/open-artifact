@@ -1,8 +1,9 @@
 /**
  * The folders section of the sidebar.
  *
- * Folders are yours alone and grant nothing; the section says so where it
- * matters (deleting), and otherwise stays out of the way. Everything is
+ * Folders are yours alone until you share one; the section says what sharing
+ * means where it matters (the share panel, deleting a shared folder), and
+ * otherwise stays out of the way. Everything is
  * reachable by keyboard: each row is a button, its menu opens from a button,
  * and renaming is an ordinary text field. Drag and drop is the fast path, not
  * the only one, because "Move to…" does the same thing.
@@ -13,9 +14,10 @@ import type { FolderView } from '../../api.js';
 import { FOLDER_COLORS, FOLDER_ICONS } from '../../api.js';
 import { Button, Dialog } from '../primitives.js';
 import { useFolders } from './FoldersProvider.js';
-import { artifactIdsIn, buildTree, canNest, contentsOf, type FolderNode } from './tree.js';
+import { artifactIdsIn, buildTree, canNest, contentsOf, descendantsOf, type FolderNode } from './tree.js';
 import { FOLDER_COLOR_LABEL, FOLDER_COLOR_VALUE, FOLDER_ICON_LABEL, FolderGlyph, Glyph } from './icons.js';
 import { MenuItem, MenuSeparator, MenuLabel, Popover } from './Menu.js';
+import { FolderShareDialog } from './FolderShareDialog.js';
 
 /** What is being dragged, for the drop targets that cannot read it until the drop. */
 export const ARTIFACT_DRAG = 'application/x-oa-artifact';
@@ -55,6 +57,7 @@ export function FoldersSection({
   const [expanded, setExpanded] = useState<Set<string>>(readExpanded);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<FolderView | null>(null);
+  const [sharing, setSharing] = useState<FolderView | null>(null);
   const [rootDrop, setRootDrop] = useState(false);
 
   const setOpen = useCallback((folderId: string, open: boolean) => {
@@ -131,6 +134,7 @@ export function FoldersSection({
             renaming={renaming}
             setRenaming={setRenaming}
             onDelete={setDeleting}
+            onShare={setSharing}
             onNewSubfolder={(parentId) => void newFolder(parentId)}
             onNewDoc={onNewDoc}
             renderArtifact={renderArtifact}
@@ -148,6 +152,9 @@ export function FoldersSection({
       </button>
 
       <DeleteFolderDialog folder={deleting} onClose={() => setDeleting(null)} />
+      {sharing && (
+        <FolderShareDialog folder={sharing} open onClose={() => setSharing(null)} onChanged={folders.reload} />
+      )}
     </section>
   );
 }
@@ -159,6 +166,7 @@ function FolderRow({
   renaming,
   setRenaming,
   onDelete,
+  onShare,
   onNewSubfolder,
   onNewDoc,
   renderArtifact,
@@ -169,6 +177,7 @@ function FolderRow({
   renaming: string | null;
   setRenaming: (folderId: string | null) => void;
   onDelete: (folder: FolderView) => void;
+  onShare: (folder: FolderView) => void;
   onNewSubfolder: (parentId: string) => void;
   onNewDoc: (folderId: string) => void;
   renderArtifact: (artifactId: string, depth: number) => React.ReactNode;
@@ -267,6 +276,12 @@ function FolderRow({
           >
             <FolderGlyph icon={folder.icon} color={folder.color} />
             <span className="truncate">{folder.name}</span>
+            {folder.shared && (
+              <span title="Shared" className="shrink-0 text-ink-3">
+                <Glyph name="share" size={11} />
+                <span className="sr-only">(shared)</span>
+              </span>
+            )}
           </button>
         )}
 
@@ -296,6 +311,7 @@ function FolderRow({
           onNewSubfolder={() => onNewSubfolder(folder.id)}
           onNewDoc={() => onNewDoc(folder.id)}
           onDelete={() => onDelete(folder)}
+          onShare={() => onShare(folder)}
         />
       </div>
 
@@ -310,6 +326,7 @@ function FolderRow({
               renaming={renaming}
               setRenaming={setRenaming}
               onDelete={onDelete}
+              onShare={onShare}
               onNewSubfolder={onNewSubfolder}
               onNewDoc={onNewDoc}
               renderArtifact={renderArtifact}
@@ -374,6 +391,7 @@ function FolderMenu({
   onNewSubfolder,
   onNewDoc,
   onDelete,
+  onShare,
 }: {
   anchor: HTMLElement | null;
   open: boolean;
@@ -383,6 +401,7 @@ function FolderMenu({
   onNewSubfolder: () => void;
   onNewDoc: () => void;
   onDelete: () => void;
+  onShare: () => void;
 }) {
   const folders = useFolders();
   const [view, setView] = useState<'menu' | 'look'>('menu');
@@ -401,6 +420,7 @@ function FolderMenu({
       {view === 'menu' ? (
         <>
           <MenuItem icon="pencil" onSelect={run(onRename)}>Rename</MenuItem>
+          <MenuItem icon="share" onSelect={run(onShare)}>{folder.shared ? 'Sharing…' : 'Share…'}</MenuItem>
           <MenuItem icon="palette" onSelect={() => setView('look')}>Change icon and colour</MenuItem>
           <MenuSeparator />
           <MenuItem icon="plus" onSelect={run(onNewDoc)}>New doc in folder</MenuItem>
@@ -495,7 +515,9 @@ function DeleteFolderDialog({ folder, onClose }: { folder: FolderView | null; on
       title={shown ? `Delete “${shown.name}”?` : 'Delete folder?'}
       description={
         (parts.length > 0 ? `${parts.join(', and ')}. ` : '') +
-        'No document is deleted, and nobody loses access: folders are only yours.'
+        (shown && sharedHere(folders.listing.folders, shown.id)
+          ? 'No document is deleted. The people it was shared with lose what the folder gave them; anything shared with them directly stays shared.'
+          : 'No document is deleted, and nobody loses access: neither this folder nor any above it is shared.')
       }
       width={420}
       footer={
@@ -517,4 +539,19 @@ function DeleteFolderDialog({ folder, onClose }: { folder: FolderView | null; on
       }
     />
   );
+}
+
+/** Whether a folder, a folder above it, or one below it is shared: deleting it can then take access away. */
+function sharedHere(all: FolderView[], folderId: string): boolean {
+  const byId = new Map(all.map((folder) => [folder.id, folder]));
+  const seen = new Set<string>();
+  let cursor: string | null = folderId;
+  while (cursor && !seen.has(cursor)) {
+    seen.add(cursor);
+    const folder = byId.get(cursor);
+    if (!folder) break;
+    if (folder.shared) return true;
+    cursor = folder.parentId;
+  }
+  return [...descendantsOf(all, folderId)].some((id) => byId.get(id)?.shared);
 }

@@ -36,6 +36,8 @@ export interface FoldersApi {
   moveFolder: (folderId: string, parentId: string | null) => void;
   deleteFolder: (folderId: string) => void;
   fileArtifact: (artifactId: string, folderId: string | null) => void;
+  /** Fetches the folders again, after something the optimistic path does not cover (sharing). */
+  reload: () => void;
 }
 
 const EMPTY: FolderListing = { folders: [], items: [] };
@@ -86,6 +88,7 @@ export function FoldersProvider({ children }: { children: React.ReactNode }) {
       loaded,
       error,
       dismissError: () => setError(null),
+      reload,
       folderOf: (artifactId) => folderOfIn(listing, artifactId),
 
       async createFolder({ name, parentId, icon = null, color = null }) {
@@ -139,7 +142,7 @@ export function FoldersProvider({ children }: { children: React.ReactNode }) {
         );
       },
     }),
-    [listing, loaded, error, optimistic],
+    [listing, loaded, error, optimistic, reload],
   );
 
   return <FoldersContext.Provider value={api}>{children}</FoldersContext.Provider>;

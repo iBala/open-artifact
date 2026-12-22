@@ -99,6 +99,20 @@ export const MCP_INPUTS = {
     artifact_id: z.string().describe('The artifact id, or its link.'),
     folder_id: z.string().nullable().describe('A folder from list_folders, or null to unfile.'),
   }),
+  share_folder: z.object({
+    folder_id: folderId,
+    email: z.string().describe('One person, one address. Not a domain.'),
+    role: z
+      .enum(['viewer', 'commenter', 'editor'])
+      .optional()
+      .describe('What they can do on artifacts in the folder. Defaults to commenter.'),
+    expires_in: z
+      .string()
+      .optional()
+      .describe(
+        'Optional. How long the folder share should last, in hours or days: "12h", "30d". Can only bring the deadline in, never push it out, and cannot be "forever".',
+      ),
+  }),
 } as const;
 
 export type McpToolName = keyof typeof MCP_INPUTS;
