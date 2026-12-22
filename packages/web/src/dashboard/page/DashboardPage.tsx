@@ -82,6 +82,7 @@ export default function DashboardPage(props: LiveEditorProps) {
     activeThreadId: props.activeThreadId,
     revealCount: props.revealCount,
     canComment: props.canComment,
+    commenting: props.commenting,
     isOwner: props.isOwner,
     datumClicks: mode === 'reading',
     onFocusThread: props.onFocusThread,

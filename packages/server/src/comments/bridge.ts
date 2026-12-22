@@ -13,6 +13,10 @@
  *   it tells the app which element the reader selected
  *   it outlines an element the app asks it to
  *
+ * While the app has commenting turned on, the reader need not select anything:
+ * whatever is under the pointer is outlined, and a click names it to the app
+ * instead of reaching the page.
+ *
  * ## What it deliberately does not do
  *
  * **It never sends text.** Only a handle: an id, or a path, and a tag name. The
@@ -132,14 +136,93 @@ export const BRIDGE_SCRIPT = `<script>
     }, 0);
   });
 
-  var outlined = null;
-  var previousOutline = '';
+  // What is outlined: a thread's element, and the one under the pointer while
+  // commenting. They can be the same element, so what its outline was before is
+  // kept once and put back when neither wants it.
+  var marked = { thread: null, pointer: null };
+  var before = [];
 
-  function clearOutline() {
-    if (outlined) { outlined.style.outline = previousOutline; }
-    outlined = null;
-    previousOutline = '';
+  function mark(slot, element) {
+    var old = marked[slot];
+    if (old === element) return;
+    marked[slot] = element;
+    if (old && marked.thread !== old && marked.pointer !== old) {
+      for (var i = 0; i < before.length; i += 1) {
+        if (before[i].element !== old) continue;
+        old.style.outline = before[i].outline;
+        old.style.outlineOffset = before[i].offset;
+        before.splice(i, 1);
+        break;
+      }
+    }
+    if (!element) return;
+    var known = before.some(function (one) { return one.element === element; });
+    if (!known) before.push({ element: element, outline: element.style.outline, offset: element.style.outlineOffset });
+    // The element's own inline style, restored on clear. Never a wrapper
+    // element: this document belongs to somebody else.
+    element.style.outline = '2px solid rgba(91, 95, 214, 0.9)';
+    // Inside a frame-wide element an outline drawn outside would not show.
+    element.style.outlineOffset = element.offsetWidth >= window.innerWidth ? '-2px' : '';
   }
+
+  // Words inside a sentence. A click on one is about what holds it.
+  var INLINE = {
+    SPAN: 1, B: 1, STRONG: 1, I: 1, EM: 1, U: 1, S: 1, SMALL: 1, MARK: 1,
+    SUB: 1, SUP: 1, CODE: 1, KBD: 1, ABBR: 1, CITE: 1, Q: 1, TIME: 1, BR: 1, WBR: 1, FONT: 1
+  };
+
+  function pointedAt(target) {
+    var element = target && target.nodeType === 3 ? target.parentElement : target;
+    if (!element || !element.closest) return null;
+    // A drawing is one thing, not its lines and shapes.
+    var svg = element.closest('svg');
+    while (svg) {
+      element = svg;
+      svg = svg.parentElement ? svg.parentElement.closest('svg') : null;
+    }
+    while (element && INLINE[element.tagName] === 1) element = element.parentElement;
+    if (!element || !element.style || element === document.body || element === document.documentElement) return null;
+    return element;
+  }
+
+  var commenting = false;
+  var cursor = '';
+
+  function setCommenting(on) {
+    if (commenting === on) return;
+    commenting = on;
+    if (on) {
+      cursor = document.documentElement.style.cursor;
+      document.documentElement.style.cursor = 'crosshair';
+    } else {
+      document.documentElement.style.cursor = cursor;
+      mark('pointer', null);
+    }
+  }
+
+  window.addEventListener('mousemove', function (event) {
+    if (commenting) mark('pointer', pointedAt(event.target));
+  }, true);
+  document.addEventListener('mouseleave', function () { mark('pointer', null); });
+
+  // On the window and before anything else, so the page's own buttons and links
+  // do not act on a click that was meant as a comment.
+  ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick'].forEach(function (name) {
+    window.addEventListener(name, function (event) {
+      if (!commenting) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (name !== 'click') return;
+      var handle = describe(pointedAt(event.target));
+      if (handle) send({ type: 'selection', target: handle });
+    }, true);
+  });
+
+  window.addEventListener('keydown', function (event) {
+    if (!commenting || event.key !== 'Escape') return;
+    event.stopImmediatePropagation();
+    send({ type: 'comment-mode-off' });
+  }, true);
 
   function find(handle) {
     if (handle.elementId) {
@@ -165,22 +248,17 @@ export const BRIDGE_SCRIPT = `<script>
     if (!data || data.channel !== CHANNEL) return;
 
     if (data.type === 'highlight') {
-      clearOutline();
-      if (!data.target) return;
-      var element = find(data.target);
-      if (!element || !element.style) return;
-      previousOutline = element.style.outline;
-      outlined = element;
-      // The element's own inline style, restored on clear. Never a wrapper
-      // element: this document belongs to somebody else.
-      element.style.outline = '2px solid rgba(91, 95, 214, 0.9)';
+      var element = data.target ? find(data.target) : null;
+      mark('thread', element && element.style ? element : null);
+      if (!marked.thread) return;
       if (data.scroll && element.scrollIntoView) {
         element.scrollIntoView({ block: 'center', behavior: 'smooth' });
       }
       return;
     }
 
-    if (data.type === 'clear-highlight') clearOutline();
+    if (data.type === 'clear-highlight') mark('thread', null);
+    if (data.type === 'comment-mode') setCommenting(data.on === true);
   });
 
   // The app queues anything it wants to say until this arrives, so an emailed

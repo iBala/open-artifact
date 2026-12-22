@@ -93,6 +93,11 @@ describe('anchoring to a passage', () => {
     expect('up'.length).toBeLessThan(MIN_SNIPPET_LENGTH);
   });
 
+  it('takes a heading however short, because its id finds it', () => {
+    expect(anchorFor('# Goals\n\nGoals are set.', 'goals', 'Goals')).toMatchObject({ ok: true });
+    expect(anchorFor('# Goals\n\nGrow a lot.', 'goals', 'Grow')).toEqual({ ok: false, reason: 'too-short' });
+  });
+
   it('refuses text that is not in the section it claims to be in', () => {
     expect(anchorFor(DOCUMENT, 'europe', 'India grew thirty one percent')).toEqual({
       ok: false,

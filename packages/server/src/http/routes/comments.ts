@@ -19,7 +19,7 @@ import { requireUser, currentUser, callerOf } from '../session.js';
 
 import { requireAccess } from '../../artifacts/access.js';
 import type { ThreadStatus, CommentPosition } from '../../comments/service.js';
-import { anchorForElement, sourceExcerpt } from '../../comments/html-source.js';
+import { anchorForElement, nearestWritten, sourceExcerpt } from '../../comments/html-source.js';
 import { mentionEmail } from '../../mail/templates.js';
 import { blockTextMap } from '../../comments/doc-blocks.js';
 import { mentionsAi, mentionsAgent } from '../../ai/comment-responder.js';
@@ -170,7 +170,16 @@ export function registerCommentRoutes(app: Hono<AppEnv>, context: AppContext): v
       );
     }
 
-    const position = readElementPosition(body);
+    let position = readElementPosition(body);
+    // A click lands on what is on screen, which script may have drawn. `nearest`
+    // asks for the element around it that the author did write. An id the page
+    // really has needs none of that.
+    const named = 'elementId' in position && position.elementId ? anchorForElement(artifact.content, { elementId: position.elementId }).ok : false;
+    if (body.nearest === true && !named && 'path' in position && position.path) {
+      const path = nearestWritten(artifact.content, position.path, typeof body.tag === 'string' ? body.tag : null);
+      if (path === null) return c.json({ found: false, reason: 'not-found' });
+      if (path !== position.path) position = { path };
+    }
     const built = anchorForElement(artifact.content, {
       elementId: 'elementId' in position ? position.elementId : null,
       path: 'path' in position ? position.path : null,

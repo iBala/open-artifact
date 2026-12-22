@@ -11,6 +11,8 @@
  * document look like nobody ever queried anything.
  */
 
+// The panel is shown beside every type, and part of its look lives with the doc's.
+import '../doc/collab/collab.css';
 import { useEffect, useRef, useState } from 'react';
 import type { CommentThread, Comment as CommentRecord } from '@open-artifact/shared';
 import { endpoints, ApiError, type MentionCandidate, type MentionOutcome } from '../api.js';

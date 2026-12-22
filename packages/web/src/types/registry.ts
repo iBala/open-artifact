@@ -22,6 +22,8 @@ export interface LiveEditorProps {
   activeThreadId: string | null;
   revealCount: number;
   canComment: boolean;
+  /** Commenting by pointing is on: a click on anything comments on it. */
+  commenting: boolean;
   isOwner: boolean;
   onFocusThread: (threadId: string | null) => void;
   onRevealThread: (threadId: string) => void;

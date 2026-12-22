@@ -72,6 +72,9 @@
 .oa-deck-outline { box-shadow: 0 0 0 calc(var(--px) * 1.5) var(--color-accent), 0 0 0 calc(var(--px) * 2.5) rgb(255 255 255 / 0.75); }
 .oa-deck-outline.is-comment { box-shadow: 0 0 0 calc(var(--px) * 2.5) #d97706; }
 .oa-deck-lineout { inset: 0; overflow: visible; } .oa-deck-lineout line { stroke: var(--color-accent); stroke-width: calc(var(--px) * 1.5); } .oa-deck-lineout.is-comment line { stroke: #d97706; stroke-width: calc(var(--px) * 4); }
+/* Pointed at while commenting. Inside the edge, so a whole slide's is not cut off. */
+.oa-deck-outline.is-pick { background: color-mix(in srgb, var(--color-accent) 8%, transparent); box-shadow: inset 0 0 0 calc(var(--px) * 2.5) var(--color-accent); }
+.oa-deck-lineout.is-pick line { stroke-width: calc(var(--px) * 5); }
 .oa-deck-handle { width: calc(var(--px) * 9); height: calc(var(--px) * 9); margin: calc(var(--px) * -4.5) 0 0 calc(var(--px) * -4.5); border: calc(var(--px) * 1.5) solid var(--color-accent); border-radius: calc(var(--px) * 2); background: #fff; }
 .oa-deck-handle.is-round { border-radius: 50%; }
 .oa-deck-handle::after { content: ''; position: absolute; inset: calc(var(--px) * -6); }
@@ -98,6 +101,8 @@
 .oa-deck-notes:focus { box-shadow: inset 0 2px 0 var(--color-accent); }
 .oa-deck-notes::placeholder, .oa-deck-field::placeholder, .oa-deck-ask textarea::placeholder { color: var(--color-ink-2); opacity: 0.8; }
 .oa-deck-comment { position: absolute; top: 16px; right: 16px; z-index: 20; width: 300px; padding: 12px; border: 1px solid var(--color-line); border-radius: var(--radius); background: var(--color-surface); box-shadow: var(--shadow-pop); }
+/* Beside what was clicked. */
+.oa-deck-comment.is-beside { position: fixed; right: auto; z-index: 30; }
 .oa-deck-comment > p { margin: 0 0 8px; color: var(--color-ink-2); font-size: 12px; }
 .oa-deck-empty { width: 100%; max-width: 520px; box-sizing: border-box; margin: auto; padding: 24px; text-align: center; }
 .oa-deck-empty h2 { margin: 0 0 16px; font-size: 16px; font-weight: 600; }

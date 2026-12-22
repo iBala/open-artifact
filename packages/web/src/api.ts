@@ -253,7 +253,7 @@ export interface VersionDiff {
 
 /** What the server says an element anchor resolves to. */
 export type AnchorPreview =
-  | { found: false; reason: 'not-found' | 'no-source-position' | 'repeated-id' | 'too-little-text' }
+  | { found: false; reason: 'not-found' | 'no-source-position' | 'repeated-id' }
   | {
       found: true;
       tag: string;
@@ -779,7 +779,7 @@ export const endpoints = {
    * app asks here and shows this answer, so nothing a stranger's page sent is
    * ever drawn in the app's own chrome.
    */
-  anchorPreview: (artifactId: string, target: { elementId: string | null; path: string }) =>
+  anchorPreview: (artifactId: string, target: { elementId: string | null; path: string; tag?: string; nearest?: boolean }) =>
     api<AnchorPreview>(`/api/artifacts/${artifactId}/anchor-preview`, post(target)),
 
   replyToThread: (threadId: string, body: string) =>
