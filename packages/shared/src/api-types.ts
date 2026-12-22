@@ -339,7 +339,17 @@ export interface DatumAnchor {
   snippet: string;
 }
 
-export type CommentAnchor = DocumentAnchor | TextAnchor | ElementAnchor | BlockAnchor | WidgetAnchor | DatumAnchor;
+/** A comment about a slide of a deck, or one object on it. It follows the object when it moves. */
+export interface SlideAnchor {
+  kind: 'slide';
+  /** The slide it was on when the comment was made. */
+  slideId: string;
+  /** The object, or null for the slide as a whole. */
+  elementId: string | null;
+  snippet: string;
+}
+
+export type CommentAnchor = DocumentAnchor | TextAnchor | ElementAnchor | BlockAnchor | WidgetAnchor | DatumAnchor | SlideAnchor;
 
 /** Who wrote a comment: a person, the server's AI, or a person's connected agent. */
 export type CommentAuthorKind = 'user' | 'ai' | 'agent';

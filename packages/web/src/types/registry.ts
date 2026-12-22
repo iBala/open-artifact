@@ -148,3 +148,20 @@ registerView({
   Editor: lazy(() => import('../dashboard/page/DashboardPage')),
   Reader: lazy(() => import('../dashboard/page/DashboardReader')),
 });
+
+registerView({
+  type: 'deck',
+  letter: 'S',
+  icon: '▭',
+  label: 'Deck',
+  live: true,
+  sourceEditing: false,
+  exports: true,
+  templates: true,
+  ai: true,
+  // Like a doc: the reading view is the slides alone.
+  publicDiscussion: false,
+  embeddable: true,
+  Editor: lazy(() => import('../deck/DeckPage')),
+  Reader: lazy(() => import('../deck/DeckReader').then((module) => ({ default: module.DeckReader }))),
+});

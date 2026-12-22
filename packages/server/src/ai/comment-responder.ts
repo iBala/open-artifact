@@ -51,6 +51,8 @@ export class CommentResponder {
        * change it asked for and returns the reply to post.
        */
       answerOnDashboard?: (thread: ThreadView, askedBy: string, options: { locked: boolean }) => Promise<string>;
+      /** Answers a thread on a deck (decks/composer.ts), the same way. */
+      answerOnDeck?: (thread: ThreadView, askedBy: string, options: { locked: boolean }) => Promise<string>;
       /**
        * The ops kernel the AI's suggestions go through, as the person who
        * asked (their access is checked) but credited to the AI. Without it,
@@ -98,8 +100,10 @@ export class CommentResponder {
     }
 
     try {
-      if (this.deps.answerOnDashboard && this.deps.artifactType?.(thread.artifactId) === 'dashboard') {
-        const reply = await this.deps.answerOnDashboard(thread, askedBy, { locked: this.deps.isLocked?.(thread.artifactId) ?? false });
+      const type = this.deps.artifactType?.(thread.artifactId);
+      const answerTyped = type === 'dashboard' ? this.deps.answerOnDashboard : type === 'deck' ? this.deps.answerOnDeck : undefined;
+      if (answerTyped) {
+        const reply = await answerTyped(thread, askedBy, { locked: this.deps.isLocked?.(thread.artifactId) ?? false });
         comments.postAs(threadId, { kind: 'ai' }, reply.slice(0, 9000));
         comments.setAiState(threadId, 'answered');
         return;

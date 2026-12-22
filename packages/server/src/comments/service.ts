@@ -50,6 +50,7 @@ import {
   toStored,
   type AnyAnchor,
   type DatumAnchor,
+  type SlideAnchor,
   type StoredAnchor,
   type WidgetAnchor,
 } from './anchor-model.js';
@@ -70,7 +71,9 @@ export type CommentPosition =
   /** A doc: the block, by id, and optionally a character range of its text. */
   | { blockId: string; from?: number | null; to?: number | null }
   /** A dashboard: the widget, by id, and optionally one data point of it by its key. */
-  | { widgetId: string; key?: string | null };
+  | { widgetId: string; key?: string | null }
+  /** A deck: the slide, by id, and optionally one object on it. */
+  | { slideId: string; elementId?: string | null };
 
 /** Where AI is in a thread. */
 export type AiState = 'none' | 'asked' | 'waiting_agent' | 'answered';
@@ -178,10 +181,14 @@ export class CommentService {
     blocks?: Map<string, string> | undefined;
     /** A dashboard's widgets as they stand now (id to label), for a widget position. */
     widgets?: Map<string, string> | undefined;
+    /** A deck's slides and objects as they stand now, for a slide position. */
+    slides?: SlideTargets | undefined;
   }): ThreadView {
     const body = requireBody(input.body);
     const anchor =
-      input.position && 'widgetId' in input.position
+      input.position && 'slideId' in input.position
+        ? resolveSlideAnchor(input.artifact.type, input.slides, input.position)
+        : input.position && 'widgetId' in input.position
         ? resolveWidgetAnchor(input.artifact.type, input.widgets, input.position)
         : input.position && 'blockId' in input.position
           ? resolveBlockAnchor(input.artifact.type, input.blocks, input.position)
@@ -791,6 +798,23 @@ export class CommentService {
       reactions: deleted ? [] : reactions,
     };
   }
+}
+
+/** What can be commented on in a deck: each slide's label, and each object's slide and label. */
+export interface SlideTargets {
+  slides: Map<string, string>;
+  elements: Map<string, { slideId: string; label: string }>;
+}
+
+/** Builds a slide (or object) anchor against the deck as it stands now. */
+function resolveSlideAnchor(artifactType: string, targets: SlideTargets | undefined, position: { slideId: string; elementId?: string | null }): SlideAnchor {
+  if (!findDriver(artifactType)?.anchors.kinds.includes('slide')) throw new ApiError('validation_failed', 'Only a deck has slides to comment on.');
+  const element = position.elementId ? targets?.elements.get(position.elementId) : undefined;
+  if (position.elementId && !element) throw new ApiError('validation_failed', 'That object is not in the deck as it stands now. It may have been deleted.');
+  const slideId = element?.slideId ?? position.slideId;
+  const label = element?.label ?? targets?.slides.get(slideId);
+  if (label === undefined) throw new ApiError('validation_failed', 'That slide is not in the deck as it stands now. It may have been deleted.');
+  return { kind: 'slide', slideId, elementId: position.elementId ?? null, snippet: label.replace(/\s+/g, ' ').trim().slice(0, 280) };
 }
 
 /** Builds a widget (or data point) anchor against the dashboard's widgets as they stand now. */

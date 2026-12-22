@@ -1,6 +1,6 @@
 /**
- * Bringing a document in as a doc: a Google Docs link, or files dropped or
- * chosen. Afterwards, a report of what came across and what changed.
+ * Bringing a document or presentation in as a doc or a deck: a Google link, or
+ * files dropped or chosen. Afterwards, a report of what came across and what changed.
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -10,7 +10,7 @@ import { useFolders } from '../components/folders/FoldersProvider.js';
 import { CloseButton, UploadIcon } from '../templates/Modal.js';
 import { importApi, messageOf, IMPORT_ACCEPT, type ImportResult } from '../templates/api.js';
 
-type Source = 'google' | 'word' | 'markdown';
+type Source = 'google' | 'word' | 'powerpoint' | 'markdown';
 
 interface Done {
   file: string;
@@ -21,18 +21,22 @@ interface Done {
 export function ImportDialog({
   folderId: initialFolder,
   initialFiles,
+  initialAs = 'doc',
   onClose,
   onImported,
   onOpen,
 }: {
   folderId: string | null;
   initialFiles: File[];
+  /** What Markdown becomes, until somebody says otherwise. */
+  initialAs?: 'doc' | 'deck';
   onClose: () => void;
   /** Called after each doc is made, to refresh lists. */
   onImported: (result: ImportResult, folderId: string | null) => void;
   onOpen: (slug: string) => void;
 }) {
   const [source, setSource] = useState<Source>('google');
+  const [as, setAs] = useState(initialAs);
   const [link, setLink] = useState('');
   const [folderId, setFolderId] = useState<string | null>(initialFolder);
   const [working, setWorking] = useState<string | null>(null);
@@ -65,7 +69,7 @@ export function ImportDialog({
 
   const importFiles = (files: File[]) => {
     if (files.length === 0) return;
-    void run(files.map((file) => ({ label: file.name, go: () => importApi.file(file, null) })));
+    void run(files.map((file) => ({ label: file.name, go: () => importApi.file(file, null, as === 'deck' && /\.(md|markdown|txt)$/i.test(file.name) ? 'deck' : undefined) })));
   };
 
   // Files dropped on the sidebar arrive with the dialog.
@@ -90,7 +94,7 @@ export function ImportDialog({
     );
   }
 
-  const validLink = /^https:\/\/docs\.google\.com\/document\/(u\/\d+\/)?d\/[\w-]{20,}/.test(link.trim());
+  const validLink = /^https:\/\/docs\.google\.com\/(document|presentation)\/(u\/\d+\/)?d\/[\w-]{20,}/.test(link.trim());
 
   return (
     <div className="flex flex-col">
@@ -98,15 +102,15 @@ export function ImportDialog({
         <div className="min-w-0 flex-1">
           <h2 className="text-[19px] font-semibold tracking-[-0.01em]">Import</h2>
           <p className="mt-1 text-[13px] leading-[1.55] text-ink-2">
-            Bring a document in as an editable doc. Headings, lists, tables, links and images come with it.
+            Documents become editable docs and presentations become editable decks, with their tables, links and images.
           </p>
         </div>
         <CloseButton onClick={onClose} />
       </header>
 
       <div className="px-6 pb-5 pt-4">
-        <div role="radiogroup" aria-label="Where from" className="grid grid-cols-3 gap-2.5">
-          <SourceCard selected={source === 'google'} onSelect={() => setSource('google')} title="Google Docs" detail="Paste a link" icon={<GoogleDocIcon />} />
+        <div role="radiogroup" aria-label="Where from" className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          <SourceCard selected={source === 'google'} onSelect={() => setSource('google')} title="Google" detail="Docs or Slides link" icon={<GoogleDocIcon />} />
           <SourceCard
             selected={source === 'word'}
             onSelect={() => {
@@ -116,6 +120,16 @@ export function ImportDialog({
             title="Word"
             detail=".docx, .doc, .odt, .rtf"
             icon={<WordIcon />}
+          />
+          <SourceCard
+            selected={source === 'powerpoint'}
+            onSelect={() => {
+              setSource('powerpoint');
+              picker.current?.click();
+            }}
+            title="PowerPoint"
+            detail=".pptx"
+            icon={<PowerPointIcon />}
           />
           <SourceCard
             selected={source === 'markdown'}
@@ -135,11 +149,11 @@ export function ImportDialog({
             onSubmit={(event) => {
               event.preventDefault();
               if (!validLink || working) return;
-              void run([{ label: 'Google Doc', go: () => importApi.googleDoc(link.trim(), null) }]);
+              void run([{ label: 'Google file', go: () => importApi.googleDoc(link.trim(), null) }]);
             }}
           >
             <label htmlFor="oa-gdoc-link" className="mb-1.5 block text-[10.5px] font-semibold uppercase tracking-[0.09em] text-ink-3">
-              Google Docs link
+              Google Docs or Slides link
             </label>
             <div className="flex gap-2">
               <input
@@ -147,7 +161,7 @@ export function ImportDialog({
                 autoFocus
                 value={link}
                 onChange={(event) => setLink(event.target.value)}
-                placeholder="https://docs.google.com/document/d/…/edit"
+                placeholder="https://docs.google.com/…/d/…/edit"
                 className="h-9 min-w-0 flex-1 rounded-[--radius-sm] border border-line bg-surface px-3 text-[13.5px] text-ink outline-none placeholder:text-ink-3 focus:border-accent focus:shadow-[0_0_0_3px_var(--color-accent-wash)]"
               />
               <button
@@ -155,7 +169,7 @@ export function ImportDialog({
                 disabled={!validLink || working !== null}
                 className="inline-flex h-9 items-center gap-1.5 rounded-[--radius-sm] bg-accent px-3.5 text-[13px] font-medium text-white hover:bg-accent-2 disabled:opacity-50"
               >
-                {working === 'Google Doc' && <Spinner className="text-white" />}
+                {working === 'Google file' && <Spinner className="text-white" />}
                 Import
               </button>
             </div>
@@ -163,7 +177,7 @@ export function ImportDialog({
               <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" className="mt-[3px] shrink-0">
                 <path d="M5 6V4.5a3 3 0 1 1 6 0V6h.5c.83 0 1.5.67 1.5 1.5v5c0 .83-.67 1.5-1.5 1.5h-7A1.5 1.5 0 0 1 3 12.5v-5C3 6.67 3.67 6 4.5 6H5Zm1.5 0h3V4.5a1.5 1.5 0 0 0-3 0V6Z" />
               </svg>
-              Works for docs shared as “anyone with the link”. For a private doc, download it as .docx from Google Docs and drop it below.
+              Works for files shared as “anyone with the link”. For a private one, download it as .docx or .pptx from Google and drop it below.
             </p>
           </form>
         )}
@@ -180,6 +194,13 @@ export function ImportDialog({
           <span className="h-px flex-1 bg-line" />
         </div>
 
+        {source === 'markdown' && (
+          <label className="mb-3 flex items-center gap-2 text-[12.5px] text-ink-2">
+            <input type="checkbox" checked={as === 'deck'} onChange={(event) => setAs(event.target.checked ? 'deck' : 'doc')} className="accent-accent" />
+            Make Markdown into a deck: a new slide at each heading or ---
+          </label>
+        )}
+
         <div
           className="oa-dropzone flex flex-col items-center px-6 py-7 text-center"
           data-over={over}
@@ -194,7 +215,7 @@ export function ImportDialog({
             importFiles(Array.from(event.dataTransfer.files));
           }}
         >
-          {working && working !== 'Google Doc' ? (
+          {working && working !== 'Google file' ? (
             <>
               <Spinner />
               <p className="mt-3 text-[13.5px] font-medium">Importing {working}…</p>
@@ -211,7 +232,7 @@ export function ImportDialog({
                   browse
                 </button>
               </p>
-              <p className="mt-1 text-[12px] text-ink-3">.docx, .doc, .odt, .rtf, .md, .html, .txt · up to 50 MB each · several at once</p>
+              <p className="mt-1 text-[12px] text-ink-3">.docx, .doc, .odt, .rtf, .pptx, .md, .html, .txt · up to 50 MB each · several at once</p>
             </>
           )}
           <input
@@ -272,7 +293,7 @@ function Report({
           </svg>
         </span>
         <h2 className="flex-1 text-[19px] font-semibold tracking-[-0.01em]">
-          {first ? (succeeded.length > 1 ? `${succeeded.length} docs imported` : 'Import complete') : 'Nothing was imported'}
+          {first ? (succeeded.length > 1 ? `${succeeded.length} files imported` : 'Import complete') : 'Nothing was imported'}
         </h2>
         <CloseButton onClick={onClose} />
       </header>
@@ -289,7 +310,7 @@ function Report({
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[14px] font-medium">{item.result!.artifact.title || item.file}</span>
               <span className="block text-[12px] text-ink-3">
-                {formatBytes(item.result!.report.source.bytes)} · {item.result!.report.counts.words.toLocaleString()} words
+                {formatBytes(item.result!.report.source.bytes)} · {item.result!.report.counts.slides !== undefined ? `${item.result!.report.counts.slides} slides` : `${(item.result!.report.counts.words ?? 0).toLocaleString()} words`}
               </span>
             </span>
             {folder && (
@@ -310,16 +331,12 @@ function Report({
         {first && succeeded.length === 1 && (
           <>
             <div className="mt-3 grid grid-cols-4 gap-2">
-              {(
-                [
-                  ['headings', 'headings'],
-                  ['tables', 'tables'],
-                  ['images', 'images'],
-                  ['links', 'links'],
-                ] as const
+              {(first.report.counts.slides !== undefined
+                ? ([['slides', 'slides'], ['tables', 'tables'], ['images', 'images'], ['charts', 'charts']] as const)
+                : ([['headings', 'headings'], ['tables', 'tables'], ['images', 'images'], ['links', 'links']] as const)
               ).map(([key, label]) => (
                 <div key={key} className="rounded-[--radius] border border-line px-3 py-2.5">
-                  <p className="text-[20px] font-semibold tabular-nums leading-tight">{first.report.counts[key]}</p>
+                  <p className="text-[20px] font-semibold tabular-nums leading-tight">{first.report.counts[key] ?? 0}</p>
                   <p className="text-[12px] text-ink-3">{label}</p>
                 </div>
               ))}
@@ -369,7 +386,7 @@ function Report({
             onClick={() => onOpen(first.artifact.slug)}
             className="inline-flex h-8 items-center rounded-[--radius-sm] bg-accent px-3.5 text-[13px] font-medium text-white hover:bg-accent-2"
           >
-            Open doc
+            {first.report.counts.slides !== undefined ? 'Open deck' : 'Open doc'}
           </button>
         )}
       </footer>
@@ -428,7 +445,7 @@ function FolderPicker({ value, onChange }: { value: string | null; onChange: (id
     return out;
   }, [folders.listing.folders]);
 
-  if (options.length === 0) return <span className="text-[12.5px] text-ink-3">Imported docs go to Home</span>;
+  if (options.length === 0) return <span className="text-[12.5px] text-ink-3">Imported files go to Home</span>;
   return (
     <label className="flex items-center gap-2 text-[12.5px] text-ink-2">
       Into
@@ -452,6 +469,7 @@ function FolderPicker({ value, onChange }: { value: string | null; onChange: (id
 function FileBadge({ name, kind }: { name: string; kind: string }) {
   if (kind === 'google-doc') return <GoogleDocIcon />;
   if (kind === 'docx' || kind === 'legacy') return <WordIcon />;
+  if (kind === 'pptx' || kind === 'google-slides') return <PowerPointIcon />;
   void name;
   return <MarkdownIcon />;
 }
@@ -471,6 +489,15 @@ function WordIcon() {
     <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
       <rect x="2.5" y="2.5" width="19" height="19" rx="4" fill="#2B579A" />
       <path d="M6.5 8l1.6 8 2-6 1.9 6 1.6-8" fill="none" stroke="#fff" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" transform="translate(1.2 0)" />
+    </svg>
+  );
+}
+
+function PowerPointIcon() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="2.5" y="2.5" width="19" height="19" rx="4" fill="#B7472A" />
+      <path d="M9 17V7.5h3.6a2.9 2.9 0 0 1 0 5.8H9" fill="none" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }

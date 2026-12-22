@@ -12,6 +12,9 @@ all of it yourself.
   does it without being asked.
 - **HTML and Markdown.** HTML runs in a sandbox with no access to your session.
   Markdown is rendered with headings, tables and syntax highlighting.
+- **Docs, dashboards and decks.** Edited live in the browser by people, and piece
+  by piece by agents, whose changes arrive as suggestions. Decks present
+  full-screen with speaker notes, and import and export PowerPoint.
 - **Share deliberately.** Private by default. Open it to named people, to
   everyone at your email domain, or to anyone with the link.
 - **Comment on a specific line, or a specific element.** A Markdown comment

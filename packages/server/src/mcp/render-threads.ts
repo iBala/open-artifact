@@ -147,6 +147,12 @@ function describeAnchor(thread: ThreadView): string {
     return `the data point ${JSON.stringify(excerpt(thread.anchor.key, SNIPPET_CAP))} of widget ${safeId(thread.anchor.widgetId)}${thread.anchor.snippet ? ` "${excerpt(thread.anchor.snippet, SNIPPET_CAP)}"` : ''}`;
   }
 
+  if (thread.anchor.kind === 'slide') {
+    // The ids are the ones read_deck lists.
+    const words = thread.anchor.snippet ? ` "${excerpt(thread.anchor.snippet, SNIPPET_CAP)}"` : '';
+    return thread.anchor.elementId ? `${safeId(thread.anchor.elementId)}${words} on slide ${safeId(thread.anchor.slideId)}` : `slide ${safeId(thread.anchor.slideId)}${words}`;
+  }
+
   if (thread.anchor.kind === 'block') {
     // The id is the one read_doc prints as <!-- b:id -->, so an agent can edit that block.
     return `"${excerpt(thread.anchor.snippet, SNIPPET_CAP)}" (in block ${safeId(thread.anchor.blockId)})`;

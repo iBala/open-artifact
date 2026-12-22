@@ -35,6 +35,8 @@ const EXTENSIONS: Record<string, ImportKind> = {
 };
 
 export const ACCEPTED_EXTENSIONS = Object.keys(EXTENSIONS);
+/** Files that become a deck instead (import/deck.ts). */
+export const DECK_EXTENSIONS = ['pptx'];
 
 export function kindOf(filename: string): ImportKind {
   const extension = /\.([a-z0-9]+)$/i.exec(filename)?.[1]?.toLowerCase() ?? '';
@@ -42,7 +44,7 @@ export function kindOf(filename: string): ImportKind {
   if (!kind) {
     throw new ApiError(
       'validation_failed',
-      `Open Artifact can import ${ACCEPTED_EXTENSIONS.map((e) => `.${e}`).join(', ')}. "${filename}" is none of those.`,
+      `Open Artifact can import ${[...ACCEPTED_EXTENSIONS, ...DECK_EXTENSIONS].map((e) => `.${e}`).join(', ')}. "${filename}" is none of those.`,
     );
   }
   return kind;
@@ -128,6 +130,7 @@ export async function legacyToDocx(
 const GOOGLE_DOC_ID = /^[A-Za-z0-9_-]{20,}$/;
 /** Hosts the export may pass through. Anything else ends the fetch. */
 const GOOGLE_HOSTS = [/^docs\.google\.com$/, /^[a-z0-9-]+\.googleusercontent\.com$/];
+const PPTX_TYPE = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
 const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
 /**
@@ -138,7 +141,7 @@ const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingm
 export function googleDocId(link: unknown): string {
   const failure = new ApiError(
     'validation_failed',
-    'Paste a Google Docs link, like https://docs.google.com/document/d/…/edit.',
+    'Paste a Google Docs link, like https://docs.google.com/document/d/…/edit, or a Google Slides one.',
   );
   if (typeof link !== 'string' || link.length > 2000) throw failure;
   let url: URL;
@@ -156,50 +159,67 @@ export function googleDocId(link: unknown): string {
   return id;
 }
 
+/** The id from a Google Slides link, or null when it is not one. The same rules as for a doc. */
+export function googleSlidesId(link: unknown): string | null {
+  if (typeof link !== 'string' || link.length > 2000 || !URL.canParse(link.trim())) return null;
+  const url = new URL(link.trim());
+  if (url.protocol !== 'https:' || url.hostname !== 'docs.google.com' || url.port || url.username || url.password) return null;
+  const id = /^\/presentation\/(?:u\/\d+\/)?d\/([^/]+)(?:\/|$)/.exec(url.pathname)?.[1];
+  return id && GOOGLE_DOC_ID.test(id) ? id : null;
+}
+
 export interface FetchedGoogleDoc {
   bytes: Uint8Array;
   /** The file name Google gave the export, without .docx, when it said. */
   title: string | null;
 }
 
-/** Fetches a public Google Doc as .docx, following only Google's own redirects. */
+/** What Google exports, by the kind of link. */
+const GOOGLE_EXPORTS = {
+  document: { url: (id: string) => `https://docs.google.com/document/d/${id}/export?format=docx`, type: DOCX_TYPE, extension: 'docx', name: 'doc', app: 'Google Docs' },
+  presentation: { url: (id: string) => `https://docs.google.com/presentation/d/${id}/export/pptx`, type: PPTX_TYPE, extension: 'pptx', name: 'presentation', app: 'Google Slides' },
+} as const;
+
+/** Fetches a public Google Doc as .docx, or Google Slides as .pptx, following only Google's own redirects. */
 export async function fetchGoogleDoc(
   id: string,
   maxBytes: number,
   fetchImpl: typeof fetch = fetch,
+  kind: keyof typeof GOOGLE_EXPORTS = 'document',
 ): Promise<FetchedGoogleDoc> {
-  let url = `https://docs.google.com/document/d/${id}/export?format=docx`;
+  const wanted = GOOGLE_EXPORTS[kind];
+  let url: string = wanted.url(id);
   const deadline = AbortSignal.timeout(20_000);
   for (let hop = 0; hop < 5; hop += 1) {
     let response: Response;
     try {
-      response = await fetchImpl(url, { redirect: 'manual', signal: deadline, headers: { accept: DOCX_TYPE } });
+      response = await fetchImpl(url, { redirect: 'manual', signal: deadline, headers: { accept: wanted.type } });
     } catch {
-      throw new ApiError('validation_failed', 'Google Docs did not answer in time. Try again in a moment.');
+      throw new ApiError('validation_failed', `${wanted.app} did not answer in time. Try again in a moment.`);
     }
     if (response.status >= 300 && response.status < 400) {
       const next = response.headers.get('location');
       const target = next ? new URL(next, url) : null;
       if (!target || target.protocol !== 'https:' || !GOOGLE_HOSTS.some((host) => host.test(target.hostname))) {
         // Google sends a private doc to its sign-in page.
-        throw privateDoc();
+        throw privateDoc(wanted);
       }
       url = target.href;
       continue;
     }
-    if (response.status === 401 || response.status === 403 || response.status === 404) throw privateDoc();
-    if (!response.ok) throw new ApiError('validation_failed', `Google Docs refused the export (${response.status}).`);
+    if (response.status === 401 || response.status === 403 || response.status === 404) throw privateDoc(wanted);
+    if (!response.ok) throw new ApiError('validation_failed', `${wanted.app} refused the export (${response.status}).`);
     const type = response.headers.get('content-type') ?? '';
-    if (!type.includes(DOCX_TYPE)) throw privateDoc();
+    if (!type.includes(wanted.type)) throw privateDoc(wanted);
     const declared = Number(response.headers.get('content-length') ?? '0');
     if (declared > maxBytes) throw tooBig(maxBytes);
     const bytes = await readCapped(response, maxBytes);
     const disposition = response.headers.get('content-disposition') ?? '';
     const name = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1] ?? /filename="([^"]+)"/i.exec(disposition)?.[1];
-    const title = name ? safeDecode(name).replace(/\.docx$/i, '') || null : null;
+    const title = name ? safeDecode(name).replace(/\.(docx|pptx)$/i, '') || null : null;
     return { bytes, title };
   }
-  throw new ApiError('validation_failed', 'Google Docs redirected too many times.');
+  throw new ApiError('validation_failed', `${wanted.app} redirected too many times.`);
 }
 
 /** decodeURIComponent that keeps the raw text when it is malformed, such as a lone '%'. */
@@ -211,10 +231,10 @@ function safeDecode(value: string): string {
   }
 }
 
-function privateDoc(): ApiError {
+function privateDoc(wanted: { name: string; extension: string; app: string }): ApiError {
   return new ApiError(
     'validation_failed',
-    'That doc is not shared as "anyone with the link", so Open Artifact cannot read it. Change its sharing in Google Docs, or download it as .docx and import the file.',
+    `That ${wanted.name} is not shared as "anyone with the link", so Open Artifact cannot read it. Change its sharing in ${wanted.app}, or download it as .${wanted.extension} and import the file.`,
   );
 }
 

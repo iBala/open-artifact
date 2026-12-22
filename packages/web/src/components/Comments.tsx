@@ -394,6 +394,10 @@ function Thread({
             ? 'The element this was about is no longer in the page.'
             : thread.anchor.kind === 'widget' || thread.anchor.kind === 'datum'
             ? 'The widget this was about has been deleted.'
+            : thread.anchor.kind === 'slide'
+            ? thread.anchor.elementId
+              ? 'What this was about is no longer on the slide.'
+              : 'The slide this was about has been deleted.'
             : thread.anchor.kind === 'block'
             ? 'The block this was about has been deleted.'
             : 'The passage this was about is no longer in the document.'}

@@ -36,6 +36,7 @@
  * not look like a broken advert.
  */
 
+import { readableText } from '../types/registry.js';
 import { escapeHtml } from '../render/escape.js';
 import { deriveDescription } from '../artifacts/description.js';
 import { isExpired } from '@open-artifact/shared';
@@ -87,7 +88,7 @@ export function previewFor(
   // not a word of what is inside.
   if (options.requiresVerification) return protectedPreview(artifact.title);
 
-  const description = deriveDescription(artifact.type, artifact.content, artifact.title);
+  const description = deriveDescription(artifact.type, readableText(artifact, false), artifact.title);
   return {
     title: artifact.title,
     // A public document with nothing readable in it — an empty file, a page of

@@ -10,10 +10,10 @@ import type { Hono } from 'hono';
 import type { AppContext, AppEnv } from '../app.js';
 import { requireUser, currentUser, callerOf } from '../session.js';
 import { readBytesWithin } from '../body.js';
-import { requireAccess } from '../../artifacts/access.js';
+import { canAccess, requireAccess } from '../../artifacts/access.js';
 import { DOWNLOAD_TYPE, contentDisposition } from '../../assets/service.js';
 import { readerFacts } from '../reader-pass.js';
-import { driverFor } from '../../types/registry.js';
+import { contentFor, driverFor } from '../../types/registry.js';
 
 export function registerAssetRoutes(app: Hono<AppEnv>, context: AppContext): void {
   const { assets, artifacts, sharing, rateLimiter, config } = context;
@@ -53,8 +53,13 @@ export function registerAssetRoutes(app: Hono<AppEnv>, context: AppContext): voi
   /** The files on an artifact, for anybody who can open it. */
   app.get('/api/artifacts/:id/assets', (c) => {
     const artifact = artifacts.get(c.req.param('id'));
-    requireAccess(callerOf(c), readerFacts(c, context, artifact), 'view');
-    return c.json({ assets: assets.listFor(artifact.id) });
+    const facts = readerFacts(c, context, artifact);
+    requireAccess(callerOf(c), facts, 'view');
+    const files = assets.listFor(artifact.id);
+    if (canAccess(callerOf(c), facts, 'comment') || !driverFor(artifact.type).viewerContent) return c.json({ assets: files });
+    // Only the files in what this reader may see: not a skipped slide's pictures.
+    const shown = contentFor(artifact, false);
+    return c.json({ assets: files.filter((file) => shown.includes(file.id)) });
   });
 
   app.get('/api/assets/:id', async (c) => {

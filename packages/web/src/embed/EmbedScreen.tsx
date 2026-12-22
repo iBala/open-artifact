@@ -35,6 +35,7 @@ import { readEmbedParams } from './params';
 import '../dashboard/page/page.css';
 import './embed.css';
 
+const DeckReader = lazy(() => import('../deck/DeckReader').then((m) => ({ default: m.DeckReader })));
 const DocReader = lazy(() => import('../doc/DocReader').then((m) => ({ default: m.DocReader })));
 
 type Loaded = { state: 'loading' } | { state: 'ready'; artifact: Pick<ArtifactDetail, 'id' | 'slug' | 'type' | 'title'> } | { state: 'missing' };
@@ -330,7 +331,7 @@ function EmbedDoc(props: { artifactId: string; slug: string; type: string; live:
     <>
       {props.live && props.type === 'doc' && <DocAnnouncements artifactId={props.artifactId} bridge={props.bridge} />}
       <Suspense fallback={<div className="oa-embed-loading" aria-busy="true" />}>
-        <DocReader key={attempt} slug={props.slug} artifactId={props.artifactId} />
+        {props.type === 'deck' ? <DeckReader key={attempt} artifactId={props.artifactId} compact /> : <DocReader key={attempt} slug={props.slug} artifactId={props.artifactId} />}
       </Suspense>
     </>
   );

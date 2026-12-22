@@ -119,6 +119,18 @@ describe('the handshake', () => {
       'duplicate_dashboard',
       'delete_dashboard',
       'compose_dashboard',
+      'deck_guide',
+      'create_deck',
+      'read_deck',
+      'edit_deck',
+      'add_deck_image',
+      'list_deck_templates',
+      'list_deck_versions',
+      'restore_deck_version',
+      'label_deck_version',
+      'duplicate_deck',
+      'delete_deck',
+      'compose_deck',
     ]);
   });
 });

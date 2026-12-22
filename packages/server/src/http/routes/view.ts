@@ -36,6 +36,7 @@ import { readerFacts } from '../reader-pass.js';
 import { docToHtml, embedPagePath, markdownToDoc } from '@open-artifact/doc';
 import { escapeHtml } from '../../render/escape.js';
 import { callerOf } from '../session.js';
+import { readableText } from '../../types/registry.js';
 import type { UserRow } from '../../db/schema.js';
 
 /**
@@ -113,7 +114,7 @@ export function registerViewRoutes(app: Hono<AppEnv>, context: AppContext): void
       // per request and nothing caches its result by content, so a public render
       // and a private one can never be served from the same cached string.
       return c.body(
-        renderMarkdown(artifact.content, {
+        renderMarkdown(readableText(artifact, canAccess(callerOf(c), sharing.accessFactsFor(artifact), 'comment')), {
           wrapExternalLinks: isPublic ? { baseUrl: config.baseUrl } : undefined,
         }),
         200,

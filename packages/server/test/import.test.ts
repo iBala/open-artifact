@@ -164,9 +164,11 @@ describe('importing over HTTP', () => {
   });
 
   it('refuses files it cannot import, and says what it can', async () => {
-    const response = await upload('slides.pptx', 'x');
+    const response = await upload('slides.key', 'x');
     expect(response.status).toBe(400);
-    expect(((await response.json()) as { error: { message: string } }).error.message).toContain('.docx');
+    const { message } = ((await response.json()) as { error: { message: string } }).error;
+    expect(message).toContain('.docx');
+    expect(message).toContain('.pptx');
   });
 
   it('says plainly when .doc needs LibreOffice', async () => {

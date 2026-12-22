@@ -19,7 +19,7 @@
  * only reach its one workspace.
  *
  * Host callers (`via: 'host'`) also carry `typeGrants`: what the host app was
- * granted per kind of artifact (dashboards, docs), on top of the scopes.
+ * granted per kind of artifact (dashboards, decks, docs), on top of the scopes.
  */
 
 import type { McpConnectionRow, UserRow } from '../db/schema.js';
@@ -68,7 +68,7 @@ export interface CallerWorkspace {
 }
 
 /** The kinds of artifact a host grant names. */
-export type ArtifactKind = 'dashboards' | 'docs';
+export type ArtifactKind = 'dashboards' | 'decks' | 'docs';
 export type KindVerb = 'read' | 'write' | 'delete';
 
 /** What a host app was granted, per kind of artifact. Absent: no narrowing by kind. */
@@ -91,13 +91,16 @@ export interface Caller {
 
 /**
  * The scopes an admin can grant a host app (DASHBOARDS_PRD.md §4). `docs:*`,
- * `dashboards:*` and `comments:*` are accepted when registering and expand to
+ * `decks:*`, `dashboards:*` and `comments:*` are accepted when registering and expand to
  * the entries below.
  */
 export const HOST_SCOPES = [
   'dashboards:read',
   'dashboards:write',
   'dashboards:delete',
+  'decks:read',
+  'decks:write',
+  'decks:delete',
   'docs:read',
   'docs:write',
   'docs:delete',
@@ -128,7 +131,7 @@ export function normaliseHostScopes(values: readonly string[]): HostScope[] {
 
 /** The kind a type falls under for host grants. */
 export function kindOfType(type: string): ArtifactKind {
-  return type === 'dashboard' ? 'dashboards' : 'docs';
+  return type === 'dashboard' ? 'dashboards' : type === 'deck' ? 'decks' : 'docs';
 }
 
 /**
@@ -142,7 +145,7 @@ export function hostCaller(
 ): Caller {
   const granted = new Set(options.hostScopes);
   const kinds = (verb: KindVerb): ReadonlySet<ArtifactKind> =>
-    new Set((['dashboards', 'docs'] as const).filter((kind) => granted.has(`${kind}:${verb}` as HostScope)));
+    new Set((['dashboards', 'decks', 'docs'] as const).filter((kind) => granted.has(`${kind}:${verb}` as HostScope)));
   const typeGrants: TypeGrants = { read: kinds('read'), write: kinds('write'), delete: kinds('delete') };
   const scopes = new Set<Scope>();
   if (typeGrants.read.size > 0) scopes.add('artifacts:read');

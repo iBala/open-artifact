@@ -24,6 +24,7 @@ import { mentionEmail } from '../../mail/templates.js';
 import { blockTextMap } from '../../comments/doc-blocks.js';
 import { mentionsAi, mentionsAgent } from '../../ai/comment-responder.js';
 import { instanceNameFrom } from './auth.js';
+import { decksOf } from '../../decks/index.js';
 import { dashboardsOf } from '../../dashboards/index.js';
 import { findDriver } from '../../types/registry.js';
 
@@ -219,11 +220,13 @@ export function registerCommentRoutes(app: Hono<AppEnv>, context: AppContext): v
       position && 'widgetId' in position && findDriver(artifact.type)?.anchors.kinds.includes('widget')
         ? await dashboardsOf(context).widgetLabels(artifact.id)
         : undefined;
+    // A deck's slides and objects as they stand now.
+    const slides = position && 'slideId' in position && artifact.type === 'deck' ? await decksOf(context).commentTargets(artifact.id) : undefined;
     const text = requireString(body, 'body');
     const { written: opening, created } = writeComment(
       c,
       () => {
-        const started = comments.startThread({ artifact, author, body: text, position, blocks, widgets });
+        const started = comments.startThread({ artifact, author, body: text, position, blocks, widgets, slides });
         const first = started.comments[0]!;
         return { id: first.id, body: first.body, thread: started };
       },
@@ -351,6 +354,15 @@ function readPosition(body: Record<string, unknown>): CommentPosition | undefine
   }
 
   const value = position as Record<string, unknown>;
+
+  if ('slideId' in value) {
+    if (typeof value.slideId !== 'string' || !value.slideId) throw new ApiError('validation_failed', 'position.slideId must be the id of a slide.');
+    const elementId = value.elementId;
+    if (elementId !== undefined && elementId !== null && typeof elementId !== 'string') {
+      throw new ApiError('validation_failed', 'position.elementId must be the id of an object on the slide.');
+    }
+    return { slideId: value.slideId, elementId: elementId ?? null };
+  }
 
   if ('widgetId' in value) {
     if (typeof value.widgetId !== 'string' || !value.widgetId) {

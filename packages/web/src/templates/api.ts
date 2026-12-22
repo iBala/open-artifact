@@ -51,7 +51,8 @@ export type CreatedDoc = ArtifactDetail & { url: string };
 
 export interface ImportReport {
   source: { name: string; bytes: number; kind: string };
-  counts: { blocks: number; headings: number; tables: number; images: number; links: number; words: number };
+  /** A doc's counts, or a deck's. */
+  counts: { blocks?: number; headings?: number; tables: number; images: number; links?: number; words?: number; slides?: number; charts?: number };
   changes: { what: string; became: string; count: number }[];
   warnings: string[];
 }
@@ -92,11 +93,11 @@ export const templateApi = {
 };
 
 export const importApi = {
-  file: async (file: File, folderId: string | null): Promise<ImportResult> => {
+  file: async (file: File, folderId: string | null, as?: 'deck'): Promise<ImportResult> => {
     const form = new FormData();
     form.set('file', file);
     // Not through api(): it would label the form as JSON.
-    const response = await appFetch(`/api/import${folderId ? `?folderId=${encodeURIComponent(folderId)}` : ''}`, {
+    const response = await appFetch(`/api/import?${new URLSearchParams({ ...(folderId ? { folderId } : {}), ...(as ? { as } : {}) }).toString()}`, {
       method: 'POST',
       body: form,
     });
@@ -144,4 +145,4 @@ export function messageOf(error: unknown, fallback: string): string {
   return error instanceof ApiError ? error.message : fallback;
 }
 
-export const IMPORT_ACCEPT = '.docx,.doc,.odt,.rtf,.md,.markdown,.html,.htm,.txt';
+export const IMPORT_ACCEPT = '.docx,.doc,.odt,.rtf,.pptx,.md,.markdown,.html,.htm,.txt';

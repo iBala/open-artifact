@@ -1,6 +1,6 @@
 ---
 name: open-artifact
-description: Publish HTML and Markdown as shareable web pages, update them in place, edit shared docs block by block, build live dashboards from data, and manage who can see them. Use when the user asks to publish or share a document as a link, and when the user has set Open Artifact as their default for Markdown and HTML, publish or open those here automatically.
+description: Publish HTML and Markdown as shareable web pages, update them in place, edit shared docs block by block, build live dashboards from data, make slide decks, and manage who can see them. Use when the user asks to publish or share a document as a link, and when the user has set Open Artifact as their default for Markdown and HTML, publish or open those here automatically.
 ---
 
 # Open Artifact
@@ -250,6 +250,38 @@ them where the owner allows it, and on your own dashboards. `--dry-run` checks a
 batch and reports every error without saving. A batch lands whole or not at all,
 and each error names the widget, the field and the fix. Exit code `7` means the
 dashboard changed since you read it: read it again and rebuild the ops.
+
+## Decks
+
+A deck is a set of slides people edit, comment on and present in the browser,
+and can download as PowerPoint or PDF. Use one when the user asks for slides, a
+presentation or a pitch, instead of writing slides in HTML.
+
+Connected over MCP, call `deck_guide` once per session before you create or
+edit one. It lists the layouts, the element types and every op. Then:
+
+- `create_deck` with slides, a Markdown outline, or a template id from
+  `list_deck_templates`.
+- `read_deck` returns each slide with the ids of what is on it, and the deck's
+  `revision`. Read it again after a change.
+- `edit_deck` changes slides and elements by id. Fix the warnings it returns:
+  they name text that does not fit and objects that overlap.
+
+From the command line, start from an outline. `#` titles the deck and each `##`
+starts a slide:
+
+```bash
+open-artifact deck guide --json
+open-artifact deck create --markdown outline.md --json
+open-artifact deck read art_x7Kp2mQ9nR4tVw8y --json
+open-artifact deck edit art_x7Kp2mQ9nR4tVw8y --ops ops.json --if-revision REVISION --json
+```
+
+Edits to someone else's deck arrive as suggestions; `--direct` applies them
+where the owner allows it, and on your own decks. `--dry-run` checks a batch
+without saving it. Pass `--thread THREAD_ID` when the change answers a comment.
+Exit code `7` means the deck changed since you read it: read it again and
+rebuild the ops.
 
 ## Sharing
 

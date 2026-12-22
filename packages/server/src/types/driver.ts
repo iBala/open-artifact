@@ -16,7 +16,7 @@ import type { ContentFormat } from '@open-artifact/shared';
 import type { AnchorResolver } from '../comments/anchor-model.js';
 
 /** A file an artifact can be exported as, from GET /api/artifacts/:id/export. */
-export type ExportFormatName = 'md' | 'html' | 'docx' | 'pdf';
+export type ExportFormatName = 'md' | 'html' | 'docx' | 'pdf' | 'pptx';
 
 /** Who made a change applied through ops, as recorded on suggestions and versions. */
 export interface OpsAuthor {
@@ -125,6 +125,11 @@ export interface LiveDriver {
    * dashboard's editor may not repoint its datasets over the socket.
    */
   guardsEditors?: boolean;
+  /**
+   * Only people who may comment join the live connection, because the live
+   * state holds more than a viewer may see. Viewers read over REST.
+   */
+  commentersOnly?: boolean;
 }
 
 /** Title and plain text of the content, for lists, search and descriptions. */
@@ -151,6 +156,16 @@ export interface ArtifactTypeDriver<Op = unknown> {
   aiComments: boolean;
   /** What it can be exported as. Empty: no export. */
   exports: readonly ExportFormatName[];
+  /**
+   * The content as somebody who can only view may have it, for types whose
+   * content holds more than that (a deck's speaker notes). Absent: all of it.
+   */
+  viewerContent?(content: string): string;
+  /**
+   * The words in the content, for search, link previews and plain reading, for
+   * types whose content also holds their structure. Absent: the content.
+   */
+  readableText?(content: string, reader: { mayComment: boolean }): string;
   /** Comment anchors it supports, and how they are found again after a change. */
   anchors: AnchorResolver;
   /** Present for live types. */

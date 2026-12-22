@@ -8,7 +8,7 @@ import { TYPE_LETTER } from '../src/type-letter';
 describe('the type registry', () => {
   it('knows every type the server publishes', () => {
     for (const type of ARTIFACT_TYPES) expect(viewOf(type).letter, type).not.toBe('?');
-    expect(TYPE_LETTER).toEqual({ markdown: 'M', html: 'H', doc: 'D', dashboard: 'B' });
+    expect(TYPE_LETTER).toEqual({ markdown: 'M', html: 'H', doc: 'D', dashboard: 'B', deck: 'S' });
   });
 
   it('keeps the icons and labels the app always showed', () => {

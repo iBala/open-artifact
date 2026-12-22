@@ -136,7 +136,7 @@ export function registerCollabRoutes(app: Hono<AppEnv>, context: AppContext): vo
       comments.setAiState(threadId, 'waiting_agent', user.id);
     } else {
       if (!ai.isAvailable()) throw new ApiError('validation_failed', 'AI is not set up on this instance.');
-      if (!driverFor(artifact.type).aiComments) throw new ApiError('unsupported_type', 'The AI answers comments on docs and dashboards only.');
+      if (!driverFor(artifact.type).aiComments) throw new ApiError('unsupported_type', 'The AI answers comments on docs, dashboards and decks only.');
       // Already being answered: the thread shows that, and asking again changes nothing.
       responder.ask(threadId, user.id);
     }

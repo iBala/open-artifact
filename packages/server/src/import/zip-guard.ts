@@ -25,13 +25,19 @@ const LOCAL = 0x04034b50;
 const STORED = 0;
 const DEFLATED = 8;
 
-export function checkDocxArchive(
+export function checkDocxArchive(bytes: Uint8Array, limits?: { maxEntries: number; maxUnpackedBytes: number }): void {
+  checkOfficeArchive(bytes, 'Word document', limits);
+}
+
+/** The same check for any Office file; `what` names it in the errors. */
+export function checkOfficeArchive(
   bytes: Uint8Array,
+  what: string,
   limits: { maxEntries: number; maxUnpackedBytes: number } = { maxEntries: DOCX_MAX_ENTRIES, maxUnpackedBytes: DOCX_MAX_UNPACKED_BYTES },
 ): void {
-  const damaged = () => new ApiError('validation_failed', 'That Word document could not be read. It may be damaged or password-protected.');
+  const damaged = () => new ApiError('validation_failed', `That ${what} could not be read. It may be damaged or password-protected.`);
   const tooLarge = () =>
-    new ApiError('payload_too_large', 'That Word document unpacks to more than this instance imports. Save it with smaller images, or split it.');
+    new ApiError('payload_too_large', `That ${what} unpacks to more than this instance imports. Save it with smaller images, or split it.`);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 
   // The end record sits in the last 22 bytes, plus a comment of up to 64 KB.
