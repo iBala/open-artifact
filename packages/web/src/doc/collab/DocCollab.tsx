@@ -17,7 +17,8 @@ import { endpoints, ApiError } from '../../api';
 import { Composer, mentionNoteFor, useMentionCandidates } from '../../components/Comments';
 import type { LiveDoc } from '../live';
 import { SuggestMode, decide, setSuggestState, suggestStateOf } from './suggest';
-import { CommentAnchors, anchorsKey, placeOf, type BlockPlace } from './anchors';
+import { CommentAnchors, anchorsKey, placeAt, placeOf, type BlockPlace } from './anchors';
+import { useElementPicker } from '../../components/pick';
 import { useAiStatus } from './useAiStatus';
 import { VersionHistory } from './VersionHistory';
 import type { DocEditorHooks } from '../DocEditor';
@@ -50,6 +51,8 @@ export interface DocCollabOptions {
   person: { id: string; name: string };
   canEdit: boolean;
   canComment: boolean;
+  /** A click on anything comments on it. */
+  commenting: boolean;
   isOwner: boolean;
   threads: CommentThread[];
   activeThreadId: string | null;
@@ -450,6 +453,21 @@ function CollabOverlay({ editor, mode, options }: { editor: Editor; mode: DocMod
   const [deciding, setDeciding] = useState<{ id: string; top: number; left: number } | null>(null);
   const candidates = useMentionCandidates(options.artifactId, options.canComment);
 
+  useElementPicker<BlockPlace>({
+    on: options.commenting && options.canComment,
+    root: editor.view.dom,
+    find: (target) => {
+      const found = placeAt(editor.view, target);
+      return found && { element: found.element, what: found.place };
+    },
+    onPick: ({ what }, at) => {
+      const box = editor.view.dom.closest('.oa-doc')?.getBoundingClientRect();
+      setAsking(null);
+      setComposing({ place: what, top: at.y - (box?.top ?? 0) + 12, left: Math.max(0, Math.min(at.x - (box?.left ?? 0) - 24, (box?.width ?? 800) - 390)) });
+    },
+    holding: composing !== null,
+  });
+
   // Threads into the editor, for highlights.
   useEffect(() => {
     editor.view.dispatch(
@@ -586,7 +604,7 @@ function CollabOverlay({ editor, mode, options }: { editor: Editor; mode: DocMod
       )}
 
       {composing && (
-        <div className="oa-float oa-float-comment" style={{ top: composing.top, left: composing.left }}>
+        <div data-oa-composer="" className="oa-float oa-float-comment" style={{ top: composing.top, left: composing.left }}>
           <p className="oa-float-quote">{clip(composing.place.snippet)}</p>
           <Composer
             placeholder={ai.available ? 'Comment, or @AI to ask the AI' : 'Comment'}

@@ -83,12 +83,18 @@ describe('previewing an element anchor', () => {
     expect(body.reason).toBe('not-found');
   });
 
-  it('refuses an element with no id and almost no text, and says which', async () => {
-    const response = await preview(reader, { path: '0/1/2' });
-    const body = (await response.json()) as { found: boolean; reason: string };
+  it('accepts an element with no id and no words', async () => {
+    const body = (await (await preview(reader, { path: '0/1/2' })).json()) as { found: boolean; snippet: string };
 
-    expect(body.found).toBe(false);
-    expect(body.reason).toBe('too-little-text');
+    expect(body).toMatchObject({ found: true, snippet: '<div>' });
+  });
+
+  it('answers with the element around one the author did not write, when asked', async () => {
+    const drawn = { elementId: null, path: '0/1/2/0/5', tag: 'rect' };
+
+    expect(await (await preview(reader, drawn)).json()).toMatchObject({ found: false });
+    expect(await (await preview(reader, { ...drawn, nearest: true })).json()).toMatchObject({ found: true, path: '0/1/2/0', tag: 'canvas' });
+    expect(await (await preview(reader, { elementId: 'pricing-note', path: '0/1/9', tag: 'p', nearest: true })).json()).toMatchObject({ found: true, elementId: 'pricing-note' });
   });
 
   it('needs comment access, not merely view access', async () => {

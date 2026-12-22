@@ -44,7 +44,9 @@ import { ShareDialog } from '../components/ShareDialog.js';
 import { DocMoreMenu } from '../export/DocMoreMenu.js';
 import { ThemeControl } from '../components/ThemeControl.js';
 import { CommentsPanel, Composer, useMentionCandidates } from '../components/Comments.js';
-import { readSelection, locatePassage, type SelectedPassage } from '../components/selection.js';
+import { readSelection, locatePassage, passageAt, type SelectedPassage } from '../components/selection.js';
+import { besideClick, draftInProgress, useElementPicker } from '../components/pick.js';
+import { CommentModeButton, CommentModeHint, useCommentMode } from '../components/CommentMode.js';
 import { BlockEditor } from '../components/BlockEditor.js';
 import {
   BRIDGE_CHANNEL,
@@ -87,6 +89,7 @@ export function Artifact({ slug }: { slug: string }) {
   const conversation = useComments(artifact?.id ?? null, artifact?.youMay?.comment ?? false);
   useLinkedThread(conversation.threads, conversation.revealThread);
   useDiscourageCopying(artifact?.reading?.blockCopy === true);
+  const commentMode = useCommentMode(artifact?.id ?? null, conversation.canComment && !editing);
   const ai = useAiStatus();
 
   // Seed the shared star state from what the server said about this artifact, so
@@ -114,6 +117,7 @@ export function Artifact({ slug }: { slug: string }) {
 
         <BarStar id={artifact.id} />
 
+        {conversation.canComment && !editing && <CommentModeButton mode={commentMode} />}
         <CommentsToggle conversation={conversation} />
 
         {isOwner && viewOf(artifact.type).sourceEditing && (
@@ -186,6 +190,8 @@ export function Artifact({ slug }: { slug: string }) {
           onFocusThread={conversation.focusThread}
           onRevealThread={conversation.revealThread}
           canComment={conversation.canComment}
+          commenting={commentMode.on}
+          onCommenting={commentMode.set}
           isArtifactOwner={isOwner}
           // The owner wrote it and already uses this, and somebody already set up
           // does not need asking; only an unconnected reader is worth the nudge.
@@ -217,6 +223,8 @@ export function Artifact({ slug }: { slug: string }) {
           />
         )}
       </div>
+
+      <CommentModeHint mode={commentMode} />
 
       {isOwner && (
         <>
@@ -459,6 +467,8 @@ function Body({
   revealCount = 0,
   onNewThread,
   canComment = false,
+  commenting = false,
+  onCommenting,
   isArtifactOwner = false,
   publishCta = false,
   editing = false,
@@ -488,6 +498,9 @@ function Body({
    */
   onThreadsChanged?: () => void;
   canComment?: boolean;
+  /** Clicking something comments on it. */
+  commenting?: boolean;
+  onCommenting?: (on: boolean) => void;
   isArtifactOwner?: boolean;
   /** Show the reader a quiet way to publish their own, at the end. */
   publishCta?: boolean;
@@ -512,6 +525,7 @@ function Body({
             activeThreadId={activeThreadId ?? null}
             revealCount={revealCount ?? 0}
             canComment={canComment ?? false}
+            commenting={commenting}
             isOwner={isArtifactOwner ?? false}
             onFocusThread={onFocusThread ?? noop}
             onRevealThread={onRevealThread ?? noop}
@@ -545,6 +559,7 @@ function Body({
           revealCount={revealCount}
           onNewThread={onNewThread}
           canComment={canComment}
+          commenting={commenting}
           isArtifactOwner={isArtifactOwner}
           publishCta={publishCta}
           editing={editing}
@@ -563,6 +578,8 @@ function Body({
             activeThreadId={activeThreadId}
             revealCount={revealCount}
             canComment={canComment}
+            commenting={commenting}
+            onCommenting={onCommenting}
             isArtifactOwner={isArtifactOwner}
             onNewThread={onNewThread}
           />
@@ -670,6 +687,8 @@ function FramedHtml({
   activeThreadId,
   revealCount,
   canComment,
+  commenting,
+  onCommenting,
   isArtifactOwner,
   onNewThread,
 }: {
@@ -682,15 +701,20 @@ function FramedHtml({
   /** Goes up each time somebody asks to be taken to a thread's passage. */
   revealCount: number;
   canComment: boolean;
+  commenting: boolean;
+  onCommenting?: (on: boolean) => void;
   isArtifactOwner: boolean;
   onNewThread?: () => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const [ready, setReady] = useState(false);
+  /** How many times the bridge has said it is listening: again after every load. */
+  const [ready, setReady] = useState(0);
   const [selected, setSelected] = useState<BridgeSelection | null>(null);
   const [preview, setPreview] = useState<AnchorPreview | null>(null);
   /** The last reveal acted on, so one press moves the page once. */
   const revealed = useRef(0);
+  const mode = useRef({ commenting, onCommenting });
+  mode.current = { commenting, onCommenting };
 
   // The bridge is only served to somebody who may comment, so a reader who
   // cannot gets the artifact exactly as it was published.
@@ -712,7 +736,7 @@ function FramedHtml({
       if (type === null) return;
 
       if (type === 'ready') {
-        setReady(true);
+        setReady((count) => count + 1);
         return;
       }
 
@@ -722,7 +746,14 @@ function FramedHtml({
         return;
       }
 
+      if (type === 'comment-mode-off') {
+        mode.current.onCommenting?.(false);
+        return;
+      }
+
       if (type !== 'selection') return;
+      // Another click must not throw away what somebody has started to write.
+      if (mode.current.commenting && draftInProgress()) return;
 
       const target = readSelectionMessage((event.data as { target?: unknown }).target);
       if (!target) return;
@@ -742,7 +773,7 @@ function FramedHtml({
 
     let live = true;
     endpoints
-      .anchorPreview(artifactId, { elementId: selected.elementId, path: selected.path })
+      .anchorPreview(artifactId, { ...selected, nearest: mode.current.commenting })
       .then((answer) => {
         if (live) setPreview(answer);
       })
@@ -754,6 +785,11 @@ function FramedHtml({
       live = false;
     };
   }, [selected, artifactId]);
+
+  useEffect(() => {
+    if (!ready) return;
+    frame.current?.contentWindow?.postMessage({ channel: BRIDGE_CHANNEL, type: 'comment-mode', on: commenting }, '*');
+  }, [ready, commenting]);
 
   // Outline the element a thread is about, once the bridge is listening. Waiting
   // for the bridge matters: a reveal asked for before the frame has loaded stays
@@ -772,6 +808,14 @@ function FramedHtml({
     const scroll = revealCount > revealed.current;
     revealed.current = revealCount;
 
+    // While a comment is being written, what it is about: the server's answer,
+    // which can be the element around the one that was clicked.
+    if (preview?.found) {
+      const target = { elementId: preview.elementId, path: preview.path };
+      frame.current.contentWindow.postMessage({ channel: BRIDGE_CHANNEL, type: 'highlight', target, scroll: false }, '*');
+      return;
+    }
+
     frame.current.contentWindow.postMessage(
       anchor && anchor.kind === 'element' && !thread?.anchorLost
         ? {
@@ -785,7 +829,7 @@ function FramedHtml({
       // frame does not already have.
       '*',
     );
-  }, [ready, activeThreadId, revealCount, threads]);
+  }, [ready, activeThreadId, revealCount, threads, preview]);
 
   // A fragment, not a wrapper. The iframe has to stay a direct flex child of the
   // column outside this component: `flex-1` only fills when its flex parent has
@@ -856,7 +900,7 @@ function ElementComposer({
 
   if (!preview.found) {
     return (
-      <div className="oa-pop fixed bottom-4 right-4 z-20 w-[280px] rounded-[--radius-lg] border border-line bg-surface p-2.5 shadow-[--shadow-pop]">
+      <div className="oa-pop fixed bottom-4 right-4 z-30 w-[280px] rounded-[--radius-lg] border border-line bg-surface p-2.5 shadow-[--shadow-pop]">
         <p className="mb-2 text-[11.5px] leading-snug text-ink-2">{explainRefusal(preview.reason)}</p>
         <Button tone="ghost" onClick={onClose}>
           Close
@@ -866,7 +910,7 @@ function ElementComposer({
   }
 
   return (
-    <div className="oa-pop fixed bottom-4 right-4 z-20 w-[280px] rounded-[--radius-lg] border border-line bg-surface p-2.5 shadow-[--shadow-pop]">
+    <div data-oa-composer="" className="oa-pop fixed bottom-4 right-4 z-30 w-[280px] rounded-[--radius-lg] border border-line bg-surface p-2.5 shadow-[--shadow-pop]">
       <p className="mb-2 border-l-2 border-accent pl-2 text-[11.5px] leading-snug text-ink-2">
         {preview.snippet.length > 80
           ? `${preview.snippet.slice(0, 80).trimEnd()}…`
@@ -895,8 +939,6 @@ function ElementComposer({
 /** Why an element cannot be commented on, in words a reader can act on. */
 function explainRefusal(reason: string): string {
   switch (reason) {
-    case 'too-little-text':
-      return 'There is not enough here to attach a comment to reliably. Try selecting a larger block, or comment on the whole page.';
     case 'no-source-position':
       return 'That part of the page was filled in by the browser rather than written by the author, so a comment cannot hold on to it.';
     case 'repeated-id':
@@ -922,6 +964,7 @@ function RenderedMarkdown({
   revealCount,
   onNewThread,
   canComment,
+  commenting = false,
   isArtifactOwner = false,
   publishCta = false,
   editing = false,
@@ -937,6 +980,7 @@ function RenderedMarkdown({
   revealCount: number;
   onNewThread?: () => void;
   canComment: boolean;
+  commenting?: boolean;
   isArtifactOwner?: boolean;
   publishCta?: boolean;
   editing?: boolean;
@@ -946,6 +990,8 @@ function RenderedMarkdown({
 }) {
   const [html, setHtml] = useState<string | null>(null);
   const [selected, setSelected] = useState<SelectedPassage | null>(null);
+  /** What was clicked while commenting. A null passage is the whole document. */
+  const [picked, setPicked] = useState<{ passage: Omit<SelectedPassage, 'rect'> | null; at: { x: number; y: number } } | null>(null);
   const article = useRef<HTMLElement | null>(null);
   /**
    * The same element as `article`, but as state.
@@ -1089,6 +1135,7 @@ function RenderedMarkdown({
     element.querySelectorAll('mark[data-oa-anchor]').forEach((mark) => {
       mark.replaceWith(...mark.childNodes);
     });
+    element.querySelectorAll('.oa-passage-block').forEach((block) => block.classList.remove('oa-passage-block'));
     element.normalize();
 
     // Hovering a thread highlights its passage where it is. Only a press on the
@@ -1115,10 +1162,29 @@ function RenderedMarkdown({
       if (scroll) mark.scrollIntoView({ block: 'center', behavior: 'smooth' });
     } catch {
       // surroundContents refuses a range that crosses element boundaries, which
-      // happens when a passage spans a link or a bold run. Not worth splitting
-      // the DOM for: the thread is still readable in the panel.
+      // happens when a passage spans a link or a bold run. Splitting the DOM is
+      // not worth it, so the block holding the passage lights up instead.
+      const common = range.commonAncestorContainer;
+      const block = common instanceof Element ? common : common.parentElement;
+      if (!block || block === element || !element.contains(block)) return;
+      block.classList.add('oa-passage-block');
+      if (scroll) block.scrollIntoView({ block: 'center', behavior: 'smooth' });
     }
   }, [activeThreadId, revealCount, threads, html]);
+
+  useElementPicker<Omit<SelectedPassage, 'rect'> | null>({
+    on: commenting && commentingAllowed,
+    root: articleElement,
+    find: (target) => {
+      const found = article.current && passageAt(article.current, target);
+      return found && { element: found.element, what: found.passage };
+    },
+    onPick: ({ what }, at) => {
+      setSelected(null);
+      setPicked({ passage: what, at });
+    },
+    holding: picked !== null,
+  });
 
   const onSelect = useCallback(() => {
     if (!commentingAllowed) return;
@@ -1181,6 +1247,21 @@ function RenderedMarkdown({
         />
       )}
 
+      {picked && commentingAllowed && (
+        <PassageComposer
+          key={`${picked.at.x},${picked.at.y}`}
+          artifactId={artifactId}
+          isArtifactOwner={isArtifactOwner}
+          passage={picked.passage}
+          style={{ ...besideClick(picked.at, 280), width: 280 }}
+          onClose={() => setPicked(null)}
+          onCommented={() => {
+            setPicked(null);
+            onNewThread?.();
+          }}
+        />
+      )}
+
       {publishCta && <PublishFooter />}
     </div>
   );
@@ -1214,9 +1295,6 @@ function SelectionPopover({
   onCommented: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
-  // Only fetch who can be mentioned once the composer is actually opening, not
-  // for every selection made just to copy.
-  const candidates = useMentionCandidates(artifactId, expanded);
 
   const width = expanded ? 280 : 128;
   const left = Math.min(
@@ -1241,12 +1319,45 @@ function SelectionPopover({
   }
 
   return (
-    <div
-      className="oa-pop fixed z-20 rounded-[--radius-lg] border border-line bg-surface p-2.5 shadow-[--shadow-pop]"
+    <PassageComposer
+      artifactId={artifactId}
+      isArtifactOwner={isArtifactOwner}
+      passage={passage}
       style={{ top, left, width }}
+      onClose={onClose}
+      onCommented={onCommented}
+    />
+  );
+}
+
+/** The box for a comment on a passage, or on the whole document. */
+function PassageComposer({
+  artifactId,
+  isArtifactOwner,
+  passage,
+  style,
+  onClose,
+  onCommented,
+}: {
+  artifactId: string;
+  isArtifactOwner: boolean;
+  passage: Omit<SelectedPassage, 'rect'> | null;
+  style: { top: number; left: number; width: number };
+  onClose: () => void;
+  onCommented: () => void;
+}) {
+  // Asked for only once somebody is writing, not for every selection made to copy.
+  const candidates = useMentionCandidates(artifactId, true);
+  const quote = passage?.snippet ?? 'The whole document';
+
+  return (
+    <div
+      data-oa-composer=""
+      className="oa-pop fixed z-30 rounded-[--radius-lg] border border-line bg-surface p-2.5 shadow-[--shadow-pop]"
+      style={style}
     >
       <p className="mb-2 border-l-2 border-accent pl-2 text-[11.5px] leading-snug text-ink-2">
-        {passage.snippet.length > 80 ? `${passage.snippet.slice(0, 80).trimEnd()}…` : passage.snippet}
+        {quote.length > 80 ? `${quote.slice(0, 80).trimEnd()}…` : quote}
       </p>
 
       <Composer
@@ -1255,11 +1366,11 @@ function SelectionPopover({
         isArtifactOwner={isArtifactOwner}
         onCancel={onClose}
         onSubmit={async (body) => {
-          await endpoints.startThread(artifactId, body, {
-            headingId: passage.headingId,
-            snippet: passage.snippet,
-            occurrence: passage.occurrence,
-          });
+          await endpoints.startThread(
+            artifactId,
+            body,
+            passage ? { headingId: passage.headingId, snippet: passage.snippet, occurrence: passage.occurrence } : undefined,
+          );
           onCommented();
         }}
       />
