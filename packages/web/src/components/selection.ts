@@ -70,6 +70,46 @@ export function readSelection(article: HTMLElement): SelectedPassage | null {
   };
 }
 
+/** The things in a document a person would point at. */
+const BLOCKS = `p, li, pre, blockquote, td, th, dt, dd, figure, table, ${HEADINGS}`;
+/** Mirrors the server's MIN_SNIPPET_LENGTH: less than this cannot be found again. */
+const ENOUGH = 8;
+const LONGEST = 280;
+
+/**
+ * The passage for whatever was clicked, and the element it is the words of.
+ *
+ * A passage is found again by its words, so something with too few (a price in
+ * a cell, a picture) is widened to what holds it: the row, then the table, and
+ * at last the heading it sits under. A null passage is the document itself.
+ */
+export function passageAt(
+  article: HTMLElement,
+  target: Element,
+): { element: Element; passage: Omit<SelectedPassage, 'rect'> | null } | null {
+  const clicked = target.closest(BLOCKS);
+  if (!clicked || !article.contains(clicked) || clicked === article) return null;
+
+  for (let element: Element | null = clicked; element && element !== article; element = element.parentElement) {
+    const passage = passageOf(article, element);
+    if (passage) return { element, passage };
+  }
+  const id = headingAbove(article, clicked);
+  const heading = id === null ? null : article.querySelector(`#${CSS.escape(id)}`);
+  const passage = heading && passageOf(article, heading);
+  return heading && passage ? { element: heading, passage } : { element: clicked, passage: null };
+}
+
+function passageOf(article: HTMLElement, element: Element): Omit<SelectedPassage, 'rect'> | null {
+  const range = document.createRange();
+  range.selectNodeContents(element);
+  const snippet = collapse(range.toString()).slice(0, LONGEST).trimEnd();
+  if (!snippet || (snippet.length < ENOUGH && !(element.matches(HEADINGS) && element.id))) return null;
+  const headingId = headingAbove(article, element);
+  const occurrence = occurrenceOf(article, headingId, snippet, range);
+  return occurrence === null ? null : { headingId, snippet, occurrence };
+}
+
 /** The nearest heading before a node, by document order. */
 function headingAbove(article: HTMLElement, node: Node): string | null {
   const element = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;

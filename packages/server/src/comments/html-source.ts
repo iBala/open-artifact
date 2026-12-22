@@ -70,6 +70,8 @@ export interface SourceElement {
   path: string;
   /** The element's words, whitespace collapsed. */
   text: string;
+  /** What an element without words calls itself: its alt text, label or title. */
+  label: string | null;
   /** Offsets into the source, or null when the parser invented this element. */
   start: number | null;
   end: number | null;
@@ -85,7 +87,7 @@ export interface ElementAnchor {
   /** The structural fallback. Always recorded, even when there is an id. */
   path: string;
   tag: string;
-  /** The element's text when we last found it. Verifies a path match. */
+  /** What `proofOf` gave when we last found it. Verifies a path match. */
   text: string;
   /**
    * What the reader selected, kept as they left it.
@@ -103,7 +105,7 @@ export type ElementAnchorResult =
   | { ok: true; anchor: ElementAnchor }
   | {
       ok: false;
-      reason: 'not-found' | 'no-source-position' | 'repeated-id' | 'too-little-text';
+      reason: 'not-found' | 'no-source-position' | 'repeated-id';
     };
 
 export type ElementRelocation =
@@ -140,6 +142,7 @@ export function elementsOf(html: string): SourceElement[] {
         tag: child.tagName,
         path: childPath,
         text: textOf(child),
+        label: collapse(attribute(child, 'alt') || attribute(child, 'aria-label') || attribute(child, 'title') || '') || null,
         start: location?.startOffset ?? null,
         end: location?.endOffset ?? null,
         startLine: location?.startLine ?? null,
@@ -194,14 +197,6 @@ export function anchorForElement(
   if (!element) return { ok: false, reason: 'not-found' };
   if (element.start === null) return { ok: false, reason: 'no-source-position' };
 
-  // Without an id, the path is all we have, and a path is only trustworthy when
-  // there is enough text to confirm it landed on the same element. With an id,
-  // the id is the identity and an element with no words at all — a chart, a
-  // figure holding one image — is a perfectly reasonable thing to comment on.
-  if (usableId === null && element.text.length < MIN_SNIPPET_LENGTH) {
-    return { ok: false, reason: 'too-little-text' };
-  }
-
   return {
     ok: true,
     anchor: {
@@ -209,11 +204,62 @@ export function anchorForElement(
       elementId: usableId,
       path: element.path,
       tag: element.tag,
-      text: element.text.slice(0, ELEMENT_TEXT_CAP),
+      text: usableId === null ? proofOf(html, elements, element) : element.text.slice(0, ELEMENT_TEXT_CAP),
       snippet: snippetFor(target.snippet, element),
     },
   };
 }
+
+/**
+ * The nearest element at or above a path that the author wrote.
+ *
+ * A reader clicks what is on screen, and script may have drawn it: a bar in a
+ * chart, a row in a table filled at load. That element is not in the source, or
+ * worse, its path lands on something else, which the tag gives away. The
+ * element holding it is what a comment can keep hold of.
+ */
+export function nearestWritten(html: string, path: string, tag: string | null): string | null {
+  const byPath = new Map(elementsOf(html).map((element) => [element.path, element]));
+  let at = path;
+  let exact = tag !== null;
+  while (at.includes('/')) {
+    const element = byPath.get(at);
+    if (element && element.start !== null && element.tag !== 'html' && element.tag !== 'body' && (!exact || element.tag === tag)) return at;
+    at = at.slice(0, at.lastIndexOf('/'));
+    exact = false;
+  }
+  return null;
+}
+
+/**
+ * What has to be the same for a path to have landed on the same element.
+ *
+ * Its words, when it has enough of them. A picture, a price in a cell or a
+ * button has too few to tell it from its neighbours, so it is known by its own
+ * markup, how many identical ones sit beside it, and the words around it. If
+ * any of that changes the comment says it lost its place, which is better than
+ * quietly moving to the next cell along.
+ */
+function proofOf(html: string, elements: SourceElement[], element: SourceElement): string {
+  if (element.text.length >= MIN_SNIPPET_LENGTH) return element.text.slice(0, ELEMENT_TEXT_CAP);
+
+  const markup = (one: SourceElement) => collapse(html.slice(one.start ?? 0, one.end ?? 0));
+  const own = markup(element);
+  const parent = parentPath(element.path);
+  const twins = elements.filter((one) => one.start !== null && parentPath(one.path) === parent && markup(one) === own).length;
+
+  let around = '';
+  for (let at = parent; at !== ''; at = parentPath(at)) {
+    const holder = elements.find((one) => one.path === at);
+    if (holder && holder.text.length >= MIN_SNIPPET_LENGTH) {
+      around = holder.text;
+      break;
+    }
+  }
+  return `${own.slice(0, 300)} ×${twins} ${around}`.slice(0, ELEMENT_TEXT_CAP);
+}
+
+const parentPath = (path: string): string => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
 
 /**
  * What to show a person as the thing this comment is about.
@@ -221,12 +267,13 @@ export function anchorForElement(
  * What the reader selected, when there is one. Otherwise the element's own
  * words, which is what an agent anchoring by id would want quoted back. When the
  * element has no words at all — a chart holding one canvas, a figure holding one
- * image — the tag itself, so something readable appears rather than empty quotes.
+ * image — its alt text or label, and failing that the tag itself, so something readable appears rather than empty quotes.
  */
 function snippetFor(selected: string | null | undefined, element: SourceElement): string {
   const chosen = collapse(selected ?? '');
   if (chosen.length > 0) return chosen.slice(0, ELEMENT_TEXT_CAP);
   if (element.text.length > 0) return element.text.slice(0, ELEMENT_TEXT_CAP);
+  if (element.label) return element.label.slice(0, ELEMENT_TEXT_CAP);
   return element.id ? `<${element.tag} id="${element.id}">` : `<${element.tag}>`;
 }
 
@@ -265,11 +312,17 @@ export function relocateElement(html: string, anchor: ElementAnchor): ElementRel
   }
 
   const byPath = elements.find((candidate) => candidate.path === anchor.path);
-  if (byPath && byPath.start !== null && byPath.text.slice(0, ELEMENT_TEXT_CAP) === anchor.text) {
+  if (byPath && byPath.start !== null && matches(html, elements, byPath, anchor.text)) {
     return { found: true, drifted: false, anchor: { ...anchor, tag: byPath.tag } };
   }
 
   return { found: false };
+}
+
+/** An anchor made by id holds the element's plain words, so those count too. */
+function matches(html: string, elements: SourceElement[], element: SourceElement, proof: string): boolean {
+  if (element.text.length >= MIN_SNIPPET_LENGTH) return element.text.slice(0, ELEMENT_TEXT_CAP) === proof;
+  return (element.text !== '' && element.text === proof) || proofOf(html, elements, element) === proof;
 }
 
 // ---------------------------------------------------------------------------

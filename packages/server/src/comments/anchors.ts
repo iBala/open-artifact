@@ -98,6 +98,8 @@ export const MAX_SNIPPET_LENGTH = 2000;
 export interface Section {
   /** The heading's id, or null for whatever comes before the first heading. */
   headingId: string | null;
+  /** The heading's own words. Empty before the first heading. */
+  heading: string;
   /** Everything under that heading as plain text, whitespace collapsed. */
   text: string;
 }
@@ -112,17 +114,18 @@ export interface Section {
 export function sectionsOf(markdown: string): Section[] {
   const tree = toHast(markdown);
   const sections: Section[] = [];
-  let current: { headingId: string | null; parts: string[] } = { headingId: null, parts: [] };
+  let current: { headingId: string | null; heading: string; parts: string[] } = { headingId: null, heading: '', parts: [] };
+  const close = () => sections.push({ headingId: current.headingId, heading: current.heading, text: collapse(current.parts.join(' ')) });
 
   for (const node of tree.children) {
     if (isHeading(node)) {
-      sections.push({ headingId: current.headingId, text: collapse(current.parts.join(' ')) });
-      current = { headingId: idOf(node), parts: [hastToString(node)] };
+      close();
+      current = { headingId: idOf(node), heading: collapse(hastToString(node)), parts: [hastToString(node)] };
       continue;
     }
     current.parts.push(hastToString(node as never));
   }
-  sections.push({ headingId: current.headingId, text: collapse(current.parts.join(' ')) });
+  close();
 
   // The leading section only exists if there was text before the first heading.
   return sections.filter((section, index) => index > 0 || section.text.length > 0);
@@ -173,10 +176,11 @@ export function anchorFor(
 ): AnchorProblem {
   const snippet = collapse(rawSnippet);
 
-  if (snippet.length < MIN_SNIPPET_LENGTH) return { ok: false, reason: 'too-short' };
   if (snippet.length > MAX_SNIPPET_LENGTH) return { ok: false, reason: 'too-long' };
 
   const section = sectionsOf(markdown).find((candidate) => candidate.headingId === headingId);
+  // A heading is found by its id, however short it is.
+  if (snippet.length < MIN_SNIPPET_LENGTH && !(snippet && section?.heading === snippet)) return { ok: false, reason: 'too-short' };
   if (!section) return { ok: false, reason: 'not-found' };
 
   const occurrences = countOccurrences(section.text, snippet);

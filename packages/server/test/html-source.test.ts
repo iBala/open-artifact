@@ -3,6 +3,7 @@ import {
   elementsOf,
   anchorForElement,
   relocateElement,
+  nearestWritten,
   sourceExcerpt,
   ELEMENT_TEXT_CAP,
   type ElementAnchor,
@@ -183,14 +184,52 @@ describe('anchorForElement', () => {
     expect(built.ok).toBe(true);
   });
 
-  it('refuses an element with almost no text and no id, naming the missing id', () => {
-    const html = '<body><div><canvas></canvas></div></body>';
-    const div = elementsOf(html).find((element) => element.tag === 'div')!;
-    const built = anchorForElement(html, { path: div.path });
+  describe('an element with too few words to be known by them', () => {
+    const cells = (prices: string[]) =>
+      `<body><table><tbody><tr><td>Team plan</td>${prices.map((price) => `<td>${price}</td>`).join('')}</tr></tbody></table></body>`;
+    const anchorOn = (html: string, tag: string, at = 0) => {
+      const element = elementsOf(html).filter((one) => one.tag === tag)[at]!;
+      const built = anchorForElement(html, { path: element.path });
+      if (!built.ok) throw new Error(built.reason);
+      return built.anchor;
+    };
 
-    expect(built.ok).toBe(false);
-    if (built.ok) return;
-    expect(built.reason).toBe('too-little-text');
+    it('holds on to a short cell while its row is the same', () => {
+      const html = cells(['$49', '$99']);
+      const anchor = anchorOn(html, 'td', 1);
+
+      expect(anchor.snippet).toBe('$49');
+      expect(relocateElement(html.replace('<body>', '<body>\n'), anchor).found).toBe(true);
+    });
+
+    it('loses its place rather than moving to a neighbour', () => {
+      const anchor = anchorOn(cells(['$49', '$99']), 'td', 1);
+
+      expect(relocateElement(cells(['$29', '$49']), anchor).found).toBe(false);
+      expect(relocateElement(cells(['$49', '$49', '$99']), anchor).found).toBe(false);
+    });
+
+    it('does not slide along a run of identical elements', () => {
+      const bars = (count: number) => `<body><div>${'<i></i>'.repeat(count)}</div></body>`;
+      const anchor = anchorOn(bars(3), 'i', 1);
+
+      expect(relocateElement(bars(3), anchor).found).toBe(true);
+      expect(relocateElement(bars(4), anchor).found).toBe(false);
+    });
+
+    it('calls a picture by its alt text', () => {
+      expect(anchorOn('<body><p><img src="a.png" alt="Orders by month"></p></body>', 'img').snippet).toBe('Orders by month');
+    });
+  });
+
+  it('finds the written element around one that script drew', () => {
+    const html = '<body><h1>Plans</h1><div class="chart"></div></body>';
+    const chart = elementsOf(html).find((one) => one.tag === 'div')!;
+
+    expect(nearestWritten(html, `${chart.path}/0/3`, 'rect')).toBe(chart.path);
+    // The path exists but is something else now, so it is not what was clicked.
+    expect(nearestWritten(html, chart.path, 'section')).toBe(null);
+    expect(nearestWritten(html, chart.path, 'div')).toBe(chart.path);
   });
 
   it('caps the text it stores for verification', () => {

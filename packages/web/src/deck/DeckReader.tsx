@@ -7,11 +7,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { slideTitle, type Deck } from '@open-artifact/deck';
 import type { CommentThread } from '@open-artifact/shared';
-import { ApiError } from '../api';
+import { ApiError, endpoints } from '../api';
+import { Composer, useMentionCandidates } from '../components/Comments';
+import { besideClick, useElementPicker } from '../components/pick';
 import { deckApi } from './api';
 import { Present } from './Present';
 import { SlideView, useSize } from './SlideView';
 import { shareSlides } from './useDeck';
+import { nameOf } from './names';
 import { Icon } from './icons';
 import './deck.css';
 
@@ -50,10 +53,38 @@ export function useDeckState(artifactId: string): { deck: Deck | null; gone: boo
   return { deck, gone };
 }
 
-export function DeckReader({ artifactId, thread, revealCount = 0, onTitle, compact }: { slug?: string; artifactId: string; thread?: CommentThread | null; revealCount?: number; onTitle?: (title: string) => void; compact?: boolean }) {
+/** Given only to somebody who may comment. */
+export interface ReaderComments {
+  /** A click on anything comments on it. */
+  on: boolean;
+  isOwner: boolean;
+  onPosted: (threadId: string) => void;
+}
+
+export function DeckReader({ artifactId, thread, revealCount = 0, onTitle, compact, comments }: { slug?: string; artifactId: string; thread?: CommentThread | null; revealCount?: number; onTitle?: (title: string) => void; compact?: boolean; comments?: ReaderComments }) {
   const { deck, gone } = useDeckState(artifactId);
   const [from, setFrom] = useState<string | null | undefined>(undefined);
   const column = useRef<HTMLDivElement>(null);
+  const [columnElement, setColumnElement] = useState<HTMLDivElement | null>(null);
+  const holdColumn = useCallback((element: HTMLDivElement | null) => {
+    column.current = element;
+    setColumnElement(element);
+  }, []);
+  const [writing, setWriting] = useState<{ slideId: string; elementId?: string; x: number; y: number } | null>(null);
+  useElementPicker<{ slideId: string; elementId?: string }>({
+    on: comments?.on === true,
+    root: columnElement,
+    find: (target) => {
+      const slide = target.closest('[data-slide]');
+      const slideId = slide?.getAttribute('data-slide');
+      if (!slide || !slideId) return null;
+      const object = target.closest('[data-el]');
+      const elementId = object?.getAttribute('data-el');
+      return object && elementId ? { element: object, what: { slideId, elementId } } : { element: slide, what: { slideId } };
+    },
+    onPick: ({ what }, at) => setWriting({ ...what, ...at }),
+    holding: writing !== null,
+  });
   const { width } = useSize(column);
   const title = deck?.title;
   useEffect(() => { if (title) onTitle?.(title); }, [title, onTitle]);
@@ -77,7 +108,7 @@ export function DeckReader({ artifactId, thread, revealCount = 0, onTitle, compa
           <button type="button" className="oa-deck-primary" onClick={() => setFrom(null)}><Icon name="play" size={13} /> Present</button>
         </div>
       )}
-      <div className="oa-deck-column" ref={column} aria-busy={!deck}>
+      <div className="oa-deck-column" ref={holdColumn} aria-busy={!deck}>
         {!deck && width > 0 && <div className="oa-deck-waiting" style={{ height: (width * 9) / 16 }} />}
         {deck?.slides.length === 0 && <p className="oa-deck-gone">There is nothing in this deck yet.</p>}
         {deck && width > 0 && deck.slides.map((slide, i) => (
@@ -86,7 +117,30 @@ export function DeckReader({ artifactId, thread, revealCount = 0, onTitle, compa
           </section>
         ))}
       </div>
+      {writing && comments && deck && <CommentBox key={`${writing.x},${writing.y}`} {...{ artifactId, deck, writing, comments }} onClose={() => setWriting(null)} />}
       {deck && from !== undefined && <Present deck={deck} from={from} guarded onClose={close} />}
+    </div>
+  );
+}
+
+function CommentBox({ artifactId, deck, writing, comments, onClose }: { artifactId: string; deck: Deck; writing: { slideId: string; elementId?: string; x: number; y: number }; comments: ReaderComments; onClose: () => void }) {
+  const candidates = useMentionCandidates(artifactId, true);
+  const number = deck.slides.findIndex((slide) => slide.id === writing.slideId);
+  const object = deck.slides[number]?.elements.find((el) => el.id === writing.elementId);
+  return (
+    <div data-oa-composer="" className="oa-deck-comment is-beside" style={besideClick(writing, 300)} role="dialog" aria-label="Comment">
+      <p>{object ? `On ${nameOf(object)}` : `On slide ${number + 1}`}</p>
+      <Composer
+        placeholder="Comment"
+        mentionCandidates={candidates}
+        isArtifactOwner={comments.isOwner}
+        onCancel={onClose}
+        onSubmit={async (body) => {
+          const thread = await endpoints.startThread(artifactId, body, { slideId: writing.slideId, ...(writing.elementId ? { elementId: writing.elementId } : {}) });
+          onClose();
+          comments.onPosted(thread.id);
+        }}
+      />
     </div>
   );
 }

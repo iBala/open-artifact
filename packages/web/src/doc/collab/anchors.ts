@@ -9,7 +9,7 @@
 
 import { Extension } from '@tiptap/core';
 import { Plugin, PluginKey, type EditorState } from '@tiptap/pm/state';
-import { Decoration, DecorationSet } from '@tiptap/pm/view';
+import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import type { CommentThread } from '@open-artifact/shared';
 
@@ -71,6 +71,37 @@ export function placeOf(state: EditorState): BlockPlace | null {
   const snippet = state.doc.textBetween(from, to, ' ').trim().slice(0, 280);
   if (!snippet) return null;
   return { blockId, from: a, to: b, snippet };
+}
+
+/**
+ * The thing at an element of the page: a list item, a table cell or a line
+ * inside a larger block, or else the whole block. Null between blocks, and on
+ * an empty line, where there is nothing to comment on.
+ */
+export function placeAt(view: EditorView, target: Element): { element: Element; place: BlockPlace } | null {
+  let top: Element | null = target;
+  while (top && top.parentElement !== view.dom) top = top.parentElement;
+  if (!top) return null;
+
+  let block: { node: PMNode; start: number } | null = null;
+  view.state.doc.forEach((node, start) => {
+    if (!block && view.nodeDOM(start) === top) block = { node, start };
+  });
+  if (!block) return null;
+  const { node, start } = block as { node: PMNode; start: number };
+  const blockId = node.attrs.blockId as string | undefined;
+  if (!blockId || (node.isTextblock && !node.textContent)) return null;
+
+  const part = target.closest('li, td, th') ?? target.closest('p, h1, h2, h3, h4, h5, h6, pre');
+  if (part && part !== top && top.contains(part)) {
+    const from = offsetIn(node, start, view.posAtDOM(part, 0));
+    const to = offsetIn(node, start, view.posAtDOM(part, part.childNodes.length));
+    const snippet = part.textContent?.replace(/\s+/g, ' ').trim().slice(0, 280);
+    if (to > from && snippet) return { element: part, place: { blockId, from, to, snippet } };
+  }
+  const { alt, title, name } = node.attrs as Record<string, unknown>;
+  const snippet = [node.textContent.trim(), alt, title, name].find((one) => typeof one === 'string' && one !== '');
+  return { element: top, place: { blockId, from: 0, to: 0, snippet: String(snippet ?? 'This block').slice(0, 280) } };
 }
 
 /** Document positions for a range of a block's text. */

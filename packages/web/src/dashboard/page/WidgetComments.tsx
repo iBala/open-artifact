@@ -15,6 +15,7 @@ import type { CommentThread } from '@open-artifact/shared';
 import type { DashboardStructure, Widget } from '@open-artifact/dashboard';
 import { endpoints } from '../../api';
 import { Composer, mentionNoteFor, useMentionCandidates } from '../../components/Comments';
+import { useElementPicker } from '../../components/pick';
 import { useAiStatus } from '../../doc/collab/useAiStatus';
 
 export interface WidgetCommentsOptions {
@@ -25,6 +26,8 @@ export interface WidgetCommentsOptions {
   revealCount: number;
   canComment: boolean;
   isOwner: boolean;
+  /** A click on anything comments on it, with no menu in between. */
+  commenting: boolean;
   /** Clicking a data point comments on it only while reading; editing owns the click. */
   datumClicks: boolean;
   onFocusThread: (threadId: string | null) => void;
@@ -60,6 +63,11 @@ export function useWidgetComments(options: WidgetCommentsOptions) {
   const [target, setTarget] = useState<Target | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const root = useRef<HTMLDivElement | null>(null);
+  const [rootElement, setRootElement] = useState<HTMLDivElement | null>(null);
+  const holdRoot = useCallback((element: HTMLDivElement | null) => {
+    root.current = element;
+    setRootElement(element);
+  }, []);
   const ai = useAiStatus();
   const candidates = useMentionCandidates(artifactId, canComment && target?.expanded === true);
   const latest = useRef(options);
@@ -80,6 +88,21 @@ export function useWidgetComments(options: WidgetCommentsOptions) {
     const element = root.current?.querySelector(`[data-oa-widget-id="${CSS.escape(widgetId)}"]`) ?? null;
     setTarget({ widgetId, ...(key !== undefined ? { key } : {}), ...placeBelow(element, at?.x, at?.y), expanded: key === undefined });
   }, []);
+
+  useElementPicker<{ widgetId: string; key?: string }>({
+    on: options.commenting && canComment,
+    root: rootElement,
+    find: (at) => {
+      const widget = at.closest('[data-oa-widget-id]');
+      const widgetId = widget?.getAttribute('data-oa-widget-id');
+      if (!widget || !widgetId) return null;
+      const datum = at.closest('[data-oa-datum-key]');
+      const key = datum?.getAttribute('data-oa-datum-key');
+      return datum && key ? { element: datum, what: { widgetId, key } } : { element: widget, what: { widgetId } };
+    },
+    onPick: ({ what }, at) => setTarget({ ...what, ...placeBelow(null, at.x, at.y), expanded: true }),
+    holding: target !== null,
+  });
 
   const renderWidgetChrome = useCallback(
     (widget: Widget): ReactNode => {
@@ -181,7 +204,7 @@ export function useWidgetComments(options: WidgetCommentsOptions) {
         </div>
       )}
       {target?.expanded && (
-        <div className="oa-dpage-pop" style={{ top: target.top, left: target.left }} role="dialog" aria-label="Comment">
+        <div data-oa-composer="" className="oa-dpage-pop" style={{ top: target.top, left: target.left }} role="dialog" aria-label="Comment">
           <p className="oa-dpage-quote">{quote}</p>
           <Composer
             placeholder={ai.available ? 'Comment, or @AI to ask the AI' : 'Comment'}
@@ -210,7 +233,7 @@ export function useWidgetComments(options: WidgetCommentsOptions) {
     </>
   );
 
-  return { root, renderWidgetChrome, onClick, overlay, openComposer };
+  return { root: holdRoot, renderWidgetChrome, onClick, overlay, openComposer };
 }
 
 function CommentGlyph() {

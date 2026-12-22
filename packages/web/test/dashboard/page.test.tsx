@@ -108,6 +108,7 @@ function show(options: { structure?: DashboardStructure; edit?: boolean; threads
     activeThreadId: options.activeThreadId ?? null,
     revealCount: options.revealCount ?? 0,
     canComment: true,
+    commenting: false,
     isOwner: false,
     onFocusThread: vi.fn(),
     onRevealThread: vi.fn(),

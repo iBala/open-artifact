@@ -12,6 +12,7 @@ import { slideTitle, type Deck, type DeckOp, type Element, type ElementType, typ
 import type { LiveEditorProps } from '../types/registry';
 import { endpoints } from '../api';
 import { Composer, mentionNoteFor, useMentionCandidates } from '../components/Comments';
+import { besideClick, draftInProgress } from '../components/pick';
 import { useAiStatus } from '../doc/collab/useAiStatus';
 import { withBase } from '../base-path';
 import { Canvas, type Editing } from './Canvas';
@@ -26,6 +27,7 @@ import type { TextControls } from './TextEditor';
 import type { Point } from './geometry';
 import { CLIP_TYPE, newElementOps, newSlideOp, nextElement, pasteOps, readClip, type Clip } from './commands';
 import { deckApi, problemOf } from './api';
+import { nameOf } from './names';
 import { useDeck, usePeers, type Mode } from './useDeck';
 import './deck.css';
 
@@ -38,7 +40,7 @@ export default function DeckPage(props: LiveEditorProps) {
   const thread = props.threads.find((one) => one.id === props.activeThreadId) ?? null;
   // On a phone a deck is read, presented and commented on, not edited.
   if (narrow || (!may?.edit && !may?.comment)) {
-    return <DeckReader artifactId={props.artifact.id} thread={thread} revealCount={props.revealCount} {...(props.onTitle ? { onTitle: props.onTitle } : {})} />;
+    return <DeckReader artifactId={props.artifact.id} thread={thread} revealCount={props.revealCount} {...(props.canComment ? { comments: { on: props.commenting, isOwner: props.isOwner, onPosted: (id) => { props.onThreadsChanged(); props.onRevealThread(id); } } } : {})} {...(props.onTitle ? { onTitle: props.onTitle } : {})} />;
   }
   return <DeckEditor {...props} canEdit={may.edit} />;
 }
@@ -58,7 +60,7 @@ function useMedia(query: string): boolean {
 const slideOf = (thread: CommentThread) => (thread.anchor.kind === 'slide' ? thread.anchor : null);
 const isTyping = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
 
-function DeckEditor({ artifact, person, onTitle, threads, activeThreadId, revealCount, canComment, isOwner, onRevealThread, onThreadsChanged, canEdit }: LiveEditorProps & { canEdit: boolean }) {
+function DeckEditor({ artifact, person, onTitle, threads, activeThreadId, revealCount, canComment, commenting, isOwner, onRevealThread, onThreadsChanged, canEdit }: LiveEditorProps & { canEdit: boolean }) {
   const [mode, setMode] = useState<Mode>(canEdit ? 'editing' : 'viewing');
   const store = useDeck(artifact.id, person, mode);
   const { deck, current, live, apply } = store;
@@ -69,7 +71,8 @@ function DeckEditor({ artifact, person, onTitle, threads, activeThreadId, reveal
   const [side, setSide] = useState<Side>('settings');
   const [version, setVersion] = useState<Deck | null>(null);
   const [presenting, setPresenting] = useState(false);
-  const [composing, setComposing] = useState(false);
+  /** The comment box: closed, in its corner, or beside what was clicked. */
+  const [composing, setComposing] = useState<boolean | { x: number; y: number }>(false);
   const [note, setNote] = useState<string | null>(null);
   const [leaving, setLeaving] = useState<Mode | null>(null);
   const controls = useRef<TextControls | null>(null);
@@ -77,7 +80,7 @@ function DeckEditor({ artifact, person, onTitle, threads, activeThreadId, reveal
   const file = useRef<HTMLInputElement>(null);
   const picking = useRef<{ for: 'element'; id: string } | { for: 'new' } | { for: 'background' }>({ for: 'new' });
   const ai = useAiStatus();
-  const candidates = useMentionCandidates(artifact.id, canComment && composing);
+  const candidates = useMentionCandidates(artifact.id, canComment && composing !== false);
   const writable = mode !== 'viewing';
   const { setProblem } = store;
 
@@ -221,7 +224,8 @@ function DeckEditor({ artifact, person, onTitle, threads, activeThreadId, reveal
       if (!next || wrapped) return setSelected([]);
       return act(() => setSelected([next]));
     }
-    if (event.key === 'Escape') return act(() => setSelected([]));
+    // While commenting, Escape is the way out of that.
+    if (event.key === 'Escape') return commenting ? undefined : act(() => setSelected([]));
     if (!writable) return;
     if (command && key === 'a') return act(() => setSelected(slide?.elements.map((el) => el.id) ?? []));
     if (!chosen.length) return;
@@ -345,10 +349,16 @@ function DeckEditor({ artifact, person, onTitle, threads, activeThreadId, reveal
                 onDropFiles={(files, at) => writable && files.filter((one) => one.type.startsWith('image/')).forEach((one) => void addPicture(one, one.name, at))}
                 commented={byElement}
                 highlighted={anchor?.slideId === slide.id ? anchor.elementId : null}
+                onPick={commenting && canComment ? (id, at) => {
+                  if (composing && draftInProgress()) return;
+                  setEditing(null);
+                  setSelected(id ? [id] : []);
+                  setComposing(at);
+                } : null}
                 onComment={(id) => { const thread = open.find((one) => slideOf(one)?.elementId === id); if (thread) onRevealThread(thread.id); }}
               />
               {composing && (
-                <div className="oa-deck-comment" role="dialog" aria-label="Comment">
+                <div data-oa-composer="" className={`oa-deck-comment${composing === true ? '' : ' is-beside'}`} style={composing === true ? undefined : besideClick(composing, 300)} role="dialog" aria-label="Comment">
                   <p>{chosen.length === 1 ? `On ${nameOf(chosen[0]!)}` : `On slide ${index + 1}${slideTitle(slide) ? `: ${slideTitle(slide)}` : ''}`}</p>
                   <Composer
                     placeholder={ai.available ? 'Comment, or @AI to ask the AI' : 'Comment'}
@@ -436,9 +446,6 @@ function Notes({ value, writable, onChange }: { value: string; writable: boolean
     />
   );
 }
-
-const NAMES: Record<ElementType, string> = { text: 'the text', shape: 'the shape', line: 'the line', image: 'the picture', table: 'the table', chart: 'the chart', stat: 'the big number', code: 'the code' };
-const nameOf = (el: Element): string => (el.role === 'title' ? 'the title' : NAMES[el.type]);
 
 function count(ids: Array<string | null | undefined>): Map<string, number> {
   const map = new Map<string, number>();
