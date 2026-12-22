@@ -19,6 +19,7 @@ export default function LiveDocBody({
   activeThreadId,
   revealCount,
   canComment,
+  commenting,
   isOwner,
   onFocusThread,
   onRevealThread,
@@ -31,6 +32,7 @@ export default function LiveDocBody({
   activeThreadId: string | null;
   revealCount: number;
   canComment: boolean;
+  commenting: boolean;
   isOwner: boolean;
   onFocusThread: (threadId: string | null) => void;
   onRevealThread: (threadId: string) => void;
@@ -42,6 +44,7 @@ export default function LiveDocBody({
     person,
     canEdit,
     canComment,
+    commenting,
     isOwner,
     threads,
     activeThreadId,

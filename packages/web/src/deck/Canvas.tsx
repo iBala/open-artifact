@@ -27,6 +27,8 @@ interface Props {
   commented: Map<string, number>;
   highlighted: string | null;
   onComment: (elementId: string) => void;
+  /** Commenting by pointing: a click names an object, or null for the slide, instead of selecting it. */
+  onPick: ((elementId: string | null, at: { x: number; y: number }) => void) | null;
 }
 
 type Patch = Partial<Pick<Element, 'frame' | 'rotation'>> & { line?: Partial<ElementOf<'line'>['props']> };
@@ -49,6 +51,10 @@ export function Canvas(props: Props) {
   const [patches, setPatches] = useState<Map<string, Patch>>(new Map());
   const patched = useRef(patches);
   const [guides, setGuides] = useState<Guide[]>([]);
+  /** What a click would comment on: an object, null for the slide, undefined for nothing. */
+  const [pointed, setPointed] = useState<string | null | undefined>(undefined);
+  const picking = props.onPick !== null;
+  useEffect(() => setPointed(undefined), [picking, slide.id]);
   const [marquee, setMarquee] = useState<Frame | null>(null);
 
   const preview = (next: Map<string, Patch>) => {
@@ -114,6 +120,10 @@ export function Canvas(props: Props) {
     if (event.button !== 0) return;
     const at = pointOf(event);
     const hit = hitTest(slide.elements, at, 10 / scale);
+    if (props.onPick) {
+      event.preventDefault();
+      return props.onPick(hit?.id ?? null, { x: event.clientX, y: event.clientY });
+    }
     if (!hit) {
       if (!event.shiftKey) props.onSelect([]);
       return begin(event, { kind: 'marquee', from: at });
@@ -125,6 +135,7 @@ export function Canvas(props: Props) {
   };
 
   const onPointerMove = (event: ReactPointerEvent) => {
+    if (picking && event.pointerType !== 'touch') setPointed(hitTest(slide.elements, pointOf(event), 10 / scale)?.id ?? null);
     const now = drag.current;
     if (!now) return;
     const at = pointOf(event);
@@ -205,7 +216,7 @@ export function Canvas(props: Props) {
   };
 
   const onDoubleClick = (event: { clientX: number; clientY: number }) => {
-    if (!writable) return;
+    if (!writable || picking) return;
     const at = pointOf(event);
     const hit = hitTest(slide.elements, at, 10 / scale);
     if (!hit) return;
@@ -233,6 +244,8 @@ export function Canvas(props: Props) {
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerCancel={cancel}
+          onPointerLeave={() => setPointed(undefined)}
+          data-oa-picking={picking ? '' : undefined}
           onDoubleClick={onDoubleClick}
           onDragOver={(event) => event.dataTransfer.types.includes('Files') && event.preventDefault()}
           onDrop={(event) => {
@@ -256,7 +269,9 @@ export function Canvas(props: Props) {
             })}
             {shown.elements.filter((el) => el.id === props.highlighted).map((el) => <Outline key={el.id} el={el} className="is-comment" />)}
             {!typing && chosen.map((el) => <Outline key={el.id} el={el} className="is-selected" />)}
-            {one && writable && <Handles el={one} begin={begin} pointOf={pointOf} />}
+            {pointed === null && <div className="oa-deck-outline is-pick" style={{ left: 0, top: 0, width: SLIDE_W, height: SLIDE_H }} />}
+            {pointed && shown.elements.filter((el) => el.id === pointed).map((el) => <Outline key={el.id} el={el} className="is-pick" />)}
+            {one && writable && !picking && <Handles el={one} begin={begin} pointOf={pointOf} />}
             {guides.map((guide, i) => <div key={i} className={`oa-deck-guide is-${guide.axis}`} style={guide.axis === 'x' ? { left: guide.at } : { top: guide.at }} />)}
             {marquee && <div className="oa-deck-marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} />}
             {typingText && (

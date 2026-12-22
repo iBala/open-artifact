@@ -41,6 +41,7 @@ import {
   type Anchor,
   type BlockAnchor,
 } from './anchors.js';
+import type { DocBlock } from './doc-blocks.js';
 import { anchorForElement, type ElementAnchor } from './html-source.js';
 import {
   LIVE_POSITIONED_KINDS,
@@ -178,7 +179,7 @@ export class CommentService {
      * state by the caller. Needed for a block position; the anchor is still
      * worked out here against them, never taken on trust.
      */
-    blocks?: Map<string, string> | undefined;
+    blocks?: Map<string, DocBlock> | undefined;
     /** A dashboard's widgets as they stand now (id to label), for a widget position. */
     widgets?: Map<string, string> | undefined;
     /** A deck's slides and objects as they stand now, for a slide position. */
@@ -844,14 +845,14 @@ function resolveWidgetAnchor(
 /** Builds a block anchor against the doc's blocks as they stand now. */
 function resolveBlockAnchor(
   artifactType: string,
-  blocks: Map<string, string> | undefined,
+  blocks: Map<string, DocBlock> | undefined,
   position: { blockId: string; from?: number | null; to?: number | null },
 ): BlockAnchor {
   if (!findDriver(artifactType)?.anchors.kinds.includes('block')) {
     throw new ApiError('validation_failed', 'Only a doc has blocks to comment on. Use a passage or an element.');
   }
-  const text = blocks?.get(position.blockId);
-  if (text === undefined) {
+  const block = blocks?.get(position.blockId);
+  if (block === undefined) {
     throw new ApiError(
       'validation_failed',
       'That block is not in the doc as it stands now. It may have been deleted; select it again.',
@@ -863,11 +864,11 @@ function resolveBlockAnchor(
     throw new ApiError('validation_failed', 'Give both from and to for a range, or neither for the whole block.');
   }
   if (from !== null && to !== null) {
-    if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to <= from || to > text.length) {
-      throw new ApiError('validation_failed', `The range must sit inside the block's ${text.length} characters.`);
+    if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to <= from || to > block.counted.length) {
+      throw new ApiError('validation_failed', `The range must sit inside the block's ${block.counted.length} characters.`);
     }
   }
-  const snippet = (from !== null && to !== null ? text.slice(from, to) : text).replace(/\s+/g, ' ').trim().slice(0, 280);
+  const snippet = (from !== null && to !== null ? block.counted.slice(from, to) : block.text || block.label).replace(/\s+/g, ' ').trim().slice(0, 280);
   return { kind: 'block', blockId: position.blockId, from, to, snippet };
 }
 
@@ -910,7 +911,7 @@ function explainAnchorProblem(
 }
 
 function explainElementProblem(
-  reason: 'not-found' | 'no-source-position' | 'repeated-id' | 'too-little-text',
+  reason: 'not-found' | 'no-source-position' | 'repeated-id',
 ): string {
   switch (reason) {
     case 'not-found':
@@ -919,8 +920,6 @@ function explainElementProblem(
       return 'That element was added by the parser rather than written in the page, so there is nothing in the source to point at. Pick the element around it.';
     case 'repeated-id':
       return 'The page uses that id more than once, so it does not say which element you mean. Point at it by path instead.';
-    case 'too-little-text':
-      return 'That element has no id and almost no text, so a comment on it could not be found again after an edit. Give it an id, or comment on the block around it.';
   }
 }
 
