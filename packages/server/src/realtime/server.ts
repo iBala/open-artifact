@@ -225,7 +225,8 @@ export function createRealtime(options: {
         cookieValue(cookies, readerCookieName(artifact.id)) ?? undefined,
       );
     }
-    if (!findDriver(artifact.type)?.live || !canAccess(user, facts, 'view')) return null;
+    const driver = findDriver(artifact.type);
+    if (!driver?.live || !canAccess(user, facts, driver.liveDoc?.commentersOnly ? 'comment' : 'view')) return null;
     // Enforced by the server: a read-only connection's updates are dropped.
     // A commenter may write suggestions only, checked update by update.
     const canEdit = canAccess(user, facts, 'edit');

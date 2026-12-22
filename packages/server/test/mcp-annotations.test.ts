@@ -22,7 +22,7 @@ const byName = new Map(TOOLS.map((tool) => [tool.name, tool]));
 
 describe('every tool is annotated', () => {
   it('carries all five flags and a title', () => {
-    expect(TOOLS).toHaveLength(31);
+    expect(TOOLS).toHaveLength(43);
     for (const tool of TOOLS) {
       expect(tool.title, `${tool.name} has no title`).toBeTruthy();
       expect(tool.annotations.title).toBe(tool.title);
@@ -102,6 +102,10 @@ describe('what the flags claim, tool by tool', () => {
       'restore_dashboard_version',
       'delete_dashboard',
       'compose_dashboard',
+      'edit_deck',
+      'restore_deck_version',
+      'delete_deck',
+      'compose_deck',
     ]);
   });
 

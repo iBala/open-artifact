@@ -11,7 +11,7 @@ import type { AppContext, AppEnv } from '../app.js';
 import { ApiError } from '../../errors.js';
 import { requireUser, currentUser, callerOf, currentCaller } from '../session.js';
 import { requireScope, requireTypeGrant } from '../../auth/caller.js';
-import { driverFor } from '../../types/registry.js';
+import { contentFor, driverFor } from '../../types/registry.js';
 import { actorOf } from '../../events/bus.js';
 import { readJsonObject, jsonBodyCap } from '../body.js';
 import { requireAccess, canAccess, accessReason } from '../../artifacts/access.js';
@@ -105,7 +105,7 @@ export function registerArtifactRoutes(app: Hono<AppEnv>, context: AppContext): 
     }
 
     return c.json({
-      ...withUrl(artifact, config.baseUrl),
+      ...withUrl({ ...artifact, content: contentFor(artifact, canAccess(principal, facts, 'comment')) }, config.baseUrl),
       // How this reader should be shown it. Copy discouragement applies to
       // everybody but the owner and the people it is shared with.
       reading: {
@@ -131,8 +131,9 @@ export function registerArtifactRoutes(app: Hono<AppEnv>, context: AppContext): 
   /** Read one artifact, including its content. */
   app.get('/api/artifacts/:id', (c) => {
     const artifact = artifacts.get(c.req.param('id'));
-    requireAccess(callerOf(c), readerFacts(c, context, artifact), 'view');
-    return c.json(withUrl(artifact, config.baseUrl));
+    const facts = readerFacts(c, context, artifact);
+    requireAccess(callerOf(c), facts, 'view');
+    return c.json(withUrl({ ...artifact, content: contentFor(artifact, canAccess(callerOf(c), facts, 'comment')) }, config.baseUrl));
   });
 
   /** Everything I published, newest change first. */

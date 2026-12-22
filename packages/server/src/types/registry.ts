@@ -11,6 +11,7 @@ import type { ArtifactTypeDriver } from './driver.js';
 import { docDriver } from './doc-driver.js';
 import { htmlDriver, markdownDriver } from './text-drivers.js';
 import { dashboardDriver } from './dashboard-driver.js';
+import { deckDriver } from './deck-driver.js';
 
 const drivers = new Map<string, ArtifactTypeDriver<never>>();
 
@@ -18,7 +19,7 @@ export function registerDriver<Op>(driver: ArtifactTypeDriver<Op>): void {
   drivers.set(driver.type, driver as unknown as ArtifactTypeDriver<never>);
 }
 
-for (const driver of [htmlDriver, markdownDriver, docDriver, dashboardDriver] as ArtifactTypeDriver<never>[]) registerDriver(driver);
+for (const driver of [htmlDriver, markdownDriver, docDriver, dashboardDriver, deckDriver] as ArtifactTypeDriver<never>[]) registerDriver(driver);
 
 /** The driver for a type, or null for a type this instance does not know. */
 export function findDriver(type: string): ArtifactTypeDriver<unknown> | null {
@@ -40,4 +41,15 @@ export function registeredTypes(): string[] {
 /** True when artifacts of this type are edited live (they have a Y.Doc). */
 export function isLive(type: string): boolean {
   return findDriver(type)?.live ?? false;
+}
+
+/** An artifact's content as this reader may have it. */
+export function contentFor(artifact: { type: string; content: string }, mayComment: boolean): string {
+  const driver = findDriver(artifact.type);
+  return mayComment || !driver?.viewerContent ? artifact.content : driver.viewerContent(artifact.content);
+}
+
+/** The words of an artifact's content, as this reader may have them. */
+export function readableText(artifact: { type: string; content: string }, mayComment: boolean): string {
+  return findDriver(artifact.type)?.readableText?.(artifact.content, { mayComment }) ?? artifact.content;
 }

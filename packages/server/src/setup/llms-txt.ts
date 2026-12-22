@@ -10,7 +10,7 @@ export function llmsTxt(baseUrl: string): string {
   return `# Open Artifact
 
 > Open Artifact turns a document your AI assistant writes — a report, a design
-> doc, a dashboard, a write-up — into a web page at a stable URL. You share the
+> doc, a dashboard, a slide deck — into a web page at a stable URL. You share the
 > link, people comment on the exact line they are reacting to, and the assistant
 > reads those comments back and publishes a new version. Self-hostable and
 > fair-code.

@@ -49,6 +49,7 @@ import {
 
 import { DOC_TOOLS, docForComments, docForThread, threadsWaitingForAgent } from './doc-tools.js';
 import { DASHBOARD_TOOLS } from './dashboard-tools.js';
+import { DECK_TOOLS } from './deck-tools.js';
 
 export { MCP_CONTENT_CAP_BYTES, type McpToolContext, type McpToolResult } from './kit.js';
 import { parseExpiry, describeRemaining, type ExpirySpec } from '@open-artifact/shared';
@@ -519,6 +520,7 @@ const TOOLS: readonly McpTool[] = [
   resolveCommentThread,
   ...DOC_TOOLS,
   ...DASHBOARD_TOOLS,
+  ...DECK_TOOLS,
 ];
 
 /** list_comments with no artifact: every thread that asked for this person's agent. */

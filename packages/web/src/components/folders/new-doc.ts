@@ -21,6 +21,8 @@ export interface NewDocRequest {
   /** Open on the import step, optionally with files already chosen. */
   mode?: 'gallery' | 'import';
   files?: File[];
+  /** Import Markdown as a deck rather than a doc. */
+  as?: 'deck';
 }
 
 export const NEW_DOC_EVENT = 'oa:new-doc';

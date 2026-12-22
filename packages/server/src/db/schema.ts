@@ -912,6 +912,8 @@ export const templates = sqliteTable(
     description: text('description'),
     /** Extended Markdown, with {{field}} placeholders. */
     body: text('body').notNull(),
+    /** 'doc', or 'deck' whose body is a deck snapshot (migration 0025). */
+    kind: text('kind').notNull().default('doc'),
     /** JSON array of { key, label, hint? }. */
     fields: text('fields').notNull().default('[]'),
     createdAt: text('created_at').notNull(),

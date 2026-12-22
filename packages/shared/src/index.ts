@@ -10,9 +10,10 @@
  * source of truth is a collaborative document, and the server keeps a Markdown
  * snapshot of it in `content` so everything that reads text keeps working.
  * 'dashboard' is edited live too: its structure is a Y.Doc, its data lives in
- * versioned dataset blobs, and `content` holds a Markdown snapshot.
+ * versioned dataset blobs, and `content` holds a Markdown snapshot. 'deck' is
+ * slides, edited live the same way.
  */
-export const ARTIFACT_TYPES = ['markdown', 'html', 'doc', 'dashboard'] as const;
+export const ARTIFACT_TYPES = ['markdown', 'html', 'doc', 'dashboard', 'deck'] as const;
 export type ArtifactType = (typeof ARTIFACT_TYPES)[number];
 
 /** Types a publisher can send as a file or a string. A doc is created empty or from Markdown. */
@@ -33,6 +34,7 @@ export function contentFormatOf(type: ArtifactType): ContentFormat {
     case 'markdown':
     case 'doc':
     case 'dashboard':
+    case 'deck':
       return 'markdown';
   }
 }
@@ -60,7 +62,7 @@ export function strongerRole(a: ShareRole | null, b: ShareRole | null): ShareRol
 
 /** True for types edited live through the realtime connection. */
 export function isLiveType(type: ArtifactType): boolean {
-  return type === 'doc' || type === 'dashboard';
+  return type === 'doc' || type === 'dashboard' || type === 'deck';
 }
 
 export function isArtifactType(value: unknown): value is ArtifactType {

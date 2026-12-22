@@ -70,6 +70,8 @@ import { registerImportRoutes } from './routes/import.js';
 import { registerExportRoutes } from './routes/export.js';
 import { registerDashboardRoutes } from './routes/dashboards.js';
 import { composerOf } from '../dashboards/index.js';
+import { registerDeckRoutes } from './routes/decks.js';
+import { deckComposerOf } from '../decks/index.js';
 import { WorkspaceService } from '../workspaces/service.js';
 import { WorkspaceWebhooks } from '../workspaces/webhooks.js';
 import { HostService, isHostIdentityAddress } from '../hosts/service.js';
@@ -315,6 +317,7 @@ export function createApp({
     artifactType: (id) => context.artifacts.get(id).type,
     isLocked: (id) => context.pages.isLocked(id),
     answerOnDashboard: (thread, askedBy, options) => composerOf(context).answerThread(thread, askedBy, options),
+    answerOnDeck: (thread, askedBy) => deckComposerOf(context).answerThread(thread, askedBy),
     kernel: () => context.kernel,
     callerFor: (userId) => {
       const user = context.auth.findUserById(userId);
@@ -401,6 +404,7 @@ export function createApp({
   registerCollabRoutes(app, context);
   registerDocOpsRoutes(app, context);
   registerDashboardRoutes(app, context);
+  registerDeckRoutes(app, context);
   registerTemplateRoutes(app, context);
   registerImportRoutes(app, context);
   registerExportRoutes(app, context);

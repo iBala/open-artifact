@@ -33,6 +33,7 @@ import { AppFrame } from './components/Sidebar.jsx';
 import { StarsProvider, useStars } from './stars.jsx';
 import { FoldersProvider } from './components/folders/FoldersProvider.jsx';
 import { NewDocHost } from './templates/NewDocHost.js';
+import { NewDeckHost } from './components/folders/new-deck.js';
 import { safeDecode } from './doc/safe-urls';
 
 interface Account {
@@ -126,6 +127,7 @@ function Shell() {
         <FoldersProvider>
           <SignedIn path={path} />
           <NewDocHost />
+          <NewDeckHost />
         </FoldersProvider>
       </StarsProvider>
     </AccountContext.Provider>

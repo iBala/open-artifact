@@ -16,6 +16,7 @@ import type { ZodType } from 'zod';
 import { jsonSchemaOf } from '../schema/zod.js';
 import { DOC_OPS_REQUEST_DOCUMENTED } from '../schema/requests.js';
 import { DASHBOARD_API_OPERATIONS } from '../dashboards/openapi.js';
+import { DECK_API_OPERATIONS } from '../decks/openapi.js';
 import { WORKSPACE_API_OPERATIONS } from '../workspaces/openapi.js';
 
 export const OPENAPI_VERSION = '3.1.0';
@@ -39,6 +40,8 @@ interface Operation {
 export const API_OPERATIONS: Record<string, Operation> = {
   // Dashboards: the REST twins of the dashboard MCP tools (dashboards/openapi.ts).
   ...DASHBOARD_API_OPERATIONS,
+  // Decks: the REST twins of the deck MCP tools (decks/openapi.ts).
+  ...DECK_API_OPERATIONS,
   // Workspaces, host apps and workspace webhooks (workspaces/openapi.ts).
   ...WORKSPACE_API_OPERATIONS,
 
@@ -675,9 +678,9 @@ export const API_OPERATIONS: Record<string, Operation> = {
     responses: { '201': 'The new template', '400': 'Not a doc, or too many templates', '401': 'Not signed in', '404': 'No such doc' },
   },
   'POST /api/import': {
-    summary: 'Import a document as a new doc',
+    summary: 'Import a document as a new doc, or a presentation as a deck',
     description:
-      'Send the file as the raw body with ?filename=name.docx, or as multipart form data in a field called file. Accepts .docx, .doc, .odt, .rtf, .md, .html and .txt, up to 50 MB. ?folderId= files the new doc. Returns { artifact, report }, where report lists anything that changed on the way in.',
+      'Send the file as the raw body with ?filename=name.docx, or as multipart form data in a field called file. Accepts .docx, .doc, .odt, .rtf, .md, .html and .txt as docs and .pptx as a deck, up to 50 MB. ?as=deck makes slides from .md or .txt. ?folderId= files the new doc. Returns { artifact, report }, where report lists anything that changed on the way in.',
     auth: 'required',
     responses: {
       '201': '{ artifact, report }',
@@ -687,8 +690,8 @@ export const API_OPERATIONS: Record<string, Operation> = {
     },
   },
   'POST /api/import/google-doc': {
-    summary: 'Import a Google Doc from its link',
-    description: 'Body: { url, folderId? }. The doc must be shared as "anyone with the link"; only docs.google.com/document links are accepted.',
+    summary: 'Import a Google Doc, or Google Slides as a deck, from its link',
+    description: 'Body: { url, folderId? }. The doc must be shared as "anyone with the link"; only docs.google.com/document and /presentation links are accepted.',
     auth: 'required',
     responses: { '201': '{ artifact, report }', '400': 'Not a Google Docs link, or the doc is not shared publicly', '401': 'Not signed in' },
   },

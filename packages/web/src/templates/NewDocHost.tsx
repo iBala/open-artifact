@@ -22,7 +22,7 @@ type Step =
   | { kind: 'closed' }
   | { kind: 'gallery' }
   | { kind: 'fill'; template: TemplateSummary; fields: Record<string, string>; aiFilled: string[] }
-  | { kind: 'import'; files: File[] };
+  | { kind: 'import'; files: File[]; as?: 'deck' };
 
 export function NewDocHost() {
   const { navigate } = useRouter();
@@ -38,7 +38,7 @@ export function NewDocHost() {
     setRequest(next);
     setError(null);
     setBusy(null);
-    setStep(next.mode === 'import' ? { kind: 'import', files: next.files ?? [] } : { kind: 'gallery' });
+    setStep(next.mode === 'import' ? { kind: 'import', files: next.files ?? [], ...(next.as ? { as: next.as } : {}) } : { kind: 'gallery' });
     templateApi
       .gallery()
       .then(setGallery)
@@ -169,7 +169,7 @@ export function NewDocHost() {
           className="oa-sidebar-drop"
           style={{ left: dropRect.left + 6, top: dropRect.top + 6, width: dropRect.width - 12, height: dropRect.height - 12 }}
         >
-          Drop to import as docs
+          Drop to import
         </div>
       )}
 
@@ -217,6 +217,7 @@ export function NewDocHost() {
           <ImportDialog
             folderId={request?.folderId ?? null}
             initialFiles={step.files}
+            initialAs={step.as ?? 'doc'}
             onClose={close}
             onImported={(result, folderId) => {
               if (folderId) folders.fileArtifact(result.artifact.id, folderId);

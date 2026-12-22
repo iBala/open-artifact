@@ -16,6 +16,7 @@
     "@milkdown/crepe": "^7.22.1",
     "@milkdown/kit": "^7.22.1",
     "@open-artifact/dashboard": "workspace:*",
+    "@open-artifact/deck": "workspace:*",
     "@open-artifact/doc": "workspace:*",
     "@open-artifact/shared": "workspace:*",
     "@tiptap/core": "3.35.2",

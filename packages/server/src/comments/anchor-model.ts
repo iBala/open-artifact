@@ -3,9 +3,10 @@
  *
  * A thread's place is stored as `{kind, target, data}`:
  *
- *   kind    document | heading | element | block | widget | datum
+ *   kind    document | heading | element | block | widget | datum | slide
  *   target  the stable id the thread hangs on: a heading id (Markdown), an
- *           element id (HTML), a block id (doc), a widget id (dashboard).
+ *           element id (HTML), a block id (doc), a widget id (dashboard),
+ *           an object or slide id (deck).
  *           Empty when there is none (a document comment, a passage before
  *           the first heading, an HTML element with no id).
  *   data    JSON for that kind: the quote, its occurrence, an element's path,
@@ -20,7 +21,7 @@
 import { relocate, type Anchor, type TextAnchor } from './anchors.js';
 import { relocateElement, type ElementAnchor } from './html-source.js';
 
-export const ANCHOR_KINDS = ['document', 'heading', 'element', 'block', 'widget', 'datum'] as const;
+export const ANCHOR_KINDS = ['document', 'heading', 'element', 'block', 'widget', 'datum', 'slide'] as const;
 export type AnchorKind = (typeof ANCHOR_KINDS)[number];
 
 export interface StoredAnchor {
@@ -44,8 +45,16 @@ export interface DatumAnchor {
   snippet: string;
 }
 
+/** A comment on a slide, or on one object of it. */
+export interface SlideAnchor {
+  kind: 'slide';
+  slideId: string;
+  elementId: string | null;
+  snippet: string;
+}
+
 /** Every anchor the API can answer with. */
-export type AnyAnchor = Anchor | WidgetAnchor | DatumAnchor;
+export type AnyAnchor = Anchor | WidgetAnchor | DatumAnchor | SlideAnchor;
 
 /** How a type's driver treats comment anchors. */
 export interface AnchorResolver {
@@ -96,6 +105,9 @@ export function toStored(anchor: AnyAnchor): StoredAnchor {
       return { kind: 'widget', target: anchor.widgetId, data: { snippet: anchor.snippet } };
     case 'datum':
       return { kind: 'datum', target: anchor.widgetId, data: { key: anchor.key, snippet: anchor.snippet } };
+    case 'slide':
+      // Hung on the object when there is one, so the thread is lost only with it.
+      return { kind: 'slide', target: anchor.elementId ?? anchor.slideId, data: { slideId: anchor.slideId, snippet: anchor.snippet } };
     default:
       return DOCUMENT_STORED;
   }
@@ -133,6 +145,10 @@ export function fromStored(stored: StoredAnchor): AnyAnchor {
       return { kind: 'widget', widgetId: stored.target, snippet: str(data.snippet) };
     case 'datum':
       return { kind: 'datum', widgetId: stored.target, key: str(data.key), snippet: str(data.snippet) };
+    case 'slide': {
+      const slideId = str(data.slideId) || stored.target;
+      return { kind: 'slide', slideId, elementId: stored.target === slideId ? null : stored.target, snippet: str(data.snippet) };
+    }
     default:
       return { kind: 'document' };
   }
@@ -184,4 +200,4 @@ export function relocateHtmlElement(
 export const TEXT_POSITIONED_KINDS: readonly AnchorKind[] = ['heading', 'element'];
 
 /** The positioned kinds re-checked against a live document's ids. */
-export const LIVE_POSITIONED_KINDS: readonly AnchorKind[] = ['block', 'widget', 'datum'];
+export const LIVE_POSITIONED_KINDS: readonly AnchorKind[] = ['block', 'widget', 'datum', 'slide'];

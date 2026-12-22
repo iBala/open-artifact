@@ -13,9 +13,12 @@ import { docToHtml, type PageSize } from './html.js';
 import { toPlainMarkdown } from './markdown.js';
 import { htmlToPdf } from './pdf.js';
 import { pdfFooterTemplate } from './page-design.js';
+import { deckToMarkdown, type Deck } from '@open-artifact/deck';
+import { deckToHtml } from './deck.js';
+import { deckToPptx } from './deck-pptx.js';
 import type { PageDesign, PageFont } from '../pages/design.js';
 
-export const EXPORT_FORMATS = ['md', 'html', 'docx', 'pdf'] as const;
+export const EXPORT_FORMATS = ['md', 'html', 'docx', 'pdf', 'pptx'] as const;
 export type ExportFormat = (typeof EXPORT_FORMATS)[number];
 
 export interface ExportOptions {
@@ -44,6 +47,7 @@ export class ExportService {
   }
 
   async export(artifact: ArtifactDetail, options: ExportOptions): Promise<ExportFile> {
+    if (options.format === 'pptx') throw new ApiError('unsupported_type', 'Only decks can be exported as PowerPoint.');
     const title = artifact.title || 'Untitled';
     const base = fileBase(title);
     const pageSize = options.pageSize ?? 'A4';
@@ -78,6 +82,35 @@ export class ExportService {
         });
         return { bytes, contentType: 'application/pdf', filename: `${base}.pdf` };
       }
+    }
+  }
+
+  /** A deck, as this reader may have it (the caller passes the viewer's copy where that applies). */
+  async exportDeck(artifactId: string, deck: Deck, format: ExportFormat, options: { notes: boolean }): Promise<ExportFile> {
+    const base = fileBase(deck.title);
+    const inlineImage = async (src: string) => {
+      const file = await this.assetBytes(artifactId, src);
+      return file ? `data:${file.contentType};base64,${Buffer.from(file.bytes).toString('base64')}` : null;
+    };
+    switch (format) {
+      case 'pptx':
+        return {
+          bytes: await deckToPptx(deck, (src) => this.assetBytes(artifactId, src)),
+          contentType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+          filename: `${base}.pptx`,
+        };
+      case 'pdf': {
+        const html = await deckToHtml(deck, { inlineImage, forPrint: true });
+        // The slides set their own page size; an empty footer keeps Chromium's own out.
+        const bytes = await htmlToPdf(html, { chromiumPath: this.deps.chromiumPath, pageSize: 'A4', footerTemplate: '<span></span>' });
+        return { bytes, contentType: 'application/pdf', filename: `${base}.pdf` };
+      }
+      case 'html':
+        return { bytes: utf8(await deckToHtml(deck, { inlineImage, forPrint: false })), contentType: 'text/html; charset=utf-8', filename: `${base}.html` };
+      case 'md':
+        return { bytes: utf8(deckToMarkdown(deck, { notes: options.notes })), contentType: 'text/markdown; charset=utf-8', filename: `${base}.md` };
+      default:
+        throw new ApiError('unsupported_type', 'A deck can be exported as pptx, pdf, html or md.');
     }
   }
 

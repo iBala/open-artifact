@@ -6,7 +6,7 @@
  * a backlink or a search hit never reveals a doc the reader cannot open.
  */
 
-import { driverFor, findDriver } from '../types/registry.js';
+import { driverFor, findDriver, readableText } from '../types/registry.js';
 import { and, desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import { linkedIdsOf, markdownToDoc } from '@open-artifact/doc';
 import type { Db } from '../db/index.js';
@@ -263,7 +263,7 @@ export class PageService {
         .orderBy(desc(artifacts.updatedAt))
         .limit(SEARCH_RESULTS)
         .all()
-        .map((row) => ({ ...toRef(row), snippet: snippetOf(row, '') }));
+        .map((row) => ({ ...toRef(row), snippet: snippetOf({ ...row, content: this.textFor(row, viewer) }, '') }));
     }
     // LIKE needs ESCAPE named for the backslashes to mean anything: without it
     // "50%" or "a_b" would match far more than they say.
@@ -284,7 +284,17 @@ export class PageService {
         .limit(SEARCH_BATCH)
         .offset(offset)
         .all();
-      visible.push(...batch.filter((row) => this.canView(row, viewer)));
+      visible.push(
+        ...batch
+          .filter((row) => this.canView(row, viewer))
+          .flatMap((row) => {
+            if (!findDriver(row.type)?.readableText) return [row];
+            // The match may be in what this person cannot see, or in the stored structure.
+            const text = this.textFor(row, viewer);
+            const found = [row.title, text].some((words) => words.toLowerCase().includes(q.toLowerCase()));
+            return found ? [{ ...row, content: text }] : [];
+          }),
+      );
       if (batch.length < SEARCH_BATCH) break;
     }
     const lower = q.toLowerCase();
@@ -305,6 +315,10 @@ export class PageService {
       current = this.db.select({ parentId: artifacts.parentId }).from(artifacts).where(eq(artifacts.id, current.parentId)).get();
     }
     return count;
+  }
+
+  private textFor(row: ArtifactRow, viewer: UserRow): string {
+    return readableText(row, canAccess(viewer, this.sharing.accessFactsFor(row), 'comment'));
   }
 
   private canView(row: ArtifactRow, viewer: UserRow | null): boolean {

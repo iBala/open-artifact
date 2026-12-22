@@ -1,6 +1,6 @@
 /**
- * The doc's ••• menu: copy a link or the Markdown, export to PDF, Word,
- * Markdown or HTML, and save the doc as one of your templates.
+ * The ••• menu of a doc or a deck: copy a link or the Markdown, export (Word
+ * for a doc, PowerPoint for a deck), and save it as one of your templates.
  */
 
 import { appUrl, withBase } from '../base-path';
@@ -10,6 +10,9 @@ import { Glyph } from '../components/folders/icons.js';
 import { Dialog, Button, TextInput, Field } from '../components/primitives.js';
 import { exportApi, templateApi, messageOf, type TemplateCategoryKey } from '../templates/api.js';
 import { DownloadIcon } from '../templates/Modal.js';
+import { appFetch } from '../transport';
+import { api } from '../api.js';
+import { useRouter } from '../router.jsx';
 
 interface DocRef {
   id: string;
@@ -19,6 +22,8 @@ interface DocRef {
 }
 
 export function DocMoreMenu({ artifact, canSaveTemplate }: { artifact: DocRef; canSaveTemplate: boolean }) {
+  const isDeck = artifact.type === 'deck';
+  const { navigate } = useRouter();
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -52,20 +57,39 @@ export function DocMoreMenu({ artifact, canSaveTemplate }: { artifact: DocRef; c
 
   const close = () => setOpen(false);
 
-  const download = (format: 'pdf' | 'docx' | 'md' | 'html') => {
+  const download = (format: 'pdf' | 'docx' | 'pptx' | 'md' | 'html') => {
     close();
     if (format === 'pdf' && !pdf) {
       // No Chromium on this instance: the browser's own print makes the PDF.
-      window.print();
+      if (!isDeck) {
+        window.print();
+        return;
+      }
+      setNote('Preparing the slides…');
+      printPage(exportApi.url(artifact.id, 'html')).then(
+        () => setNote(null),
+        () => setNote('The slides could not be prepared. Try again.'),
+      );
       return;
     }
     const link = document.createElement('a');
-    link.href = withBase(exportApi.url(artifact.id, format, { pageSize, pageNumbers }));
+    link.href = withBase(exportApi.url(artifact.id, format, isDeck ? {} : { pageSize, pageNumbers }));
     link.download = '';
     document.body.append(link);
     link.click();
     link.remove();
     setNote(format === 'pdf' ? 'Making the PDF…' : 'Downloading…');
+  };
+
+  const duplicate = async () => {
+    close();
+    try {
+      const made = await api<{ url: string }>(`/api/v1/decks/${artifact.id}/duplicate`, { method: 'POST', body: '{}' });
+      window.dispatchEvent(new CustomEvent('oa:artifacts-changed'));
+      navigate(`/a/${new URL(made.url, window.location.href).pathname.split('/').pop() ?? ''}`);
+    } catch (failure) {
+      setNote(messageOf(failure, 'The copy was not made.'));
+    }
   };
 
   const copy = async (what: 'link' | 'markdown') => {
@@ -100,7 +124,7 @@ export function DocMoreMenu({ artifact, canSaveTemplate }: { artifact: DocRef; c
         </div>
       )}
 
-      <Popover anchor={button.current} open={open} onClose={close} label="Doc actions" side="below" width={272}>
+      <Popover anchor={button.current} open={open} onClose={close} label={isDeck ? 'Deck actions' : 'Doc actions'} side="below" width={272}>
         <ActionItem icon={<LinkIcon />} onSelect={() => void copy('link')}>
           Copy link
         </ActionItem>
@@ -129,15 +153,24 @@ export function DocMoreMenu({ artifact, canSaveTemplate }: { artifact: DocRef; c
             <FormatItem
               badge={<span className="grid h-[18px] w-[18px] place-items-center rounded-[3px] bg-[#e5372a] text-[6.5px] font-bold text-white">PDF</span>}
               title="PDF"
-              detail={pdf ? 'Print-ready, keeps the layout' : 'Opens your browser’s print dialog'}
+              detail={!pdf ? 'Opens your browser’s print dialog' : isDeck ? 'One slide to a page' : 'Print-ready, keeps the layout'}
               onSelect={() => download('pdf')}
             />
-            <FormatItem
-              badge={<span className="grid h-[18px] w-[18px] place-items-center rounded-[3px] bg-[#2B579A] text-[10px] font-bold text-white">W</span>}
-              title="Word (.docx)"
-              detail="Editable in Word and Google Docs"
-              onSelect={() => download('docx')}
-            />
+            {isDeck ? (
+              <FormatItem
+                badge={<span className="grid h-[18px] w-[18px] place-items-center rounded-[3px] bg-[#B7472A] text-[10px] font-bold text-white">P</span>}
+                title="PowerPoint (.pptx)"
+                detail="Editable text, tables and charts"
+                onSelect={() => download('pptx')}
+              />
+            ) : (
+              <FormatItem
+                badge={<span className="grid h-[18px] w-[18px] place-items-center rounded-[3px] bg-[#2B579A] text-[10px] font-bold text-white">W</span>}
+                title="Word (.docx)"
+                detail="Editable in Word and Google Docs"
+                onSelect={() => download('docx')}
+              />
+            )}
             <FormatItem
               badge={<span className="grid h-[18px] w-[18px] place-items-center rounded-[3px] border border-ink-2 text-[7px] font-bold text-ink-2">MD</span>}
               title="Markdown"
@@ -150,7 +183,7 @@ export function DocMoreMenu({ artifact, canSaveTemplate }: { artifact: DocRef; c
               detail="One self-contained file"
               onSelect={() => download('html')}
             />
-            <div className="mx-2 mt-1 border-t border-line pt-2">
+            {!isDeck && <div className="mx-2 mt-1 border-t border-line pt-2">
               <div className="flex items-center justify-between px-1 py-1 text-[12.5px] text-ink-2">
                 Page size
                 <span className="flex rounded-[--radius-sm] border border-line bg-surface p-0.5">
@@ -173,7 +206,7 @@ export function DocMoreMenu({ artifact, canSaveTemplate }: { artifact: DocRef; c
                   <Switch on={pageNumbers} onChange={setPageNumbers} label="Page numbers" />
                 </label>
               )}
-            </div>
+            </div>}
           </div>
         )}
 
@@ -189,6 +222,11 @@ export function DocMoreMenu({ artifact, canSaveTemplate }: { artifact: DocRef; c
             >
               Save as template
             </MenuItem>
+            {isDeck && (
+              <MenuItem icon="plus" onSelect={() => void duplicate()}>
+                Make a copy
+              </MenuItem>
+            )}
           </>
         )}
       </Popover>
@@ -204,6 +242,27 @@ export function DocMoreMenu({ artifact, canSaveTemplate }: { artifact: DocRef; c
       />
     </>
   );
+}
+
+/** Prints an exported page from a frame nobody sees; its own styles set the page size. */
+async function printPage(url: string): Promise<void> {
+  const response = await appFetch(url);
+  if (!response.ok) throw new Error('export failed');
+  const frame = document.createElement('iframe');
+  // No scripts run in it; same-origin is what lets this page call print() on it.
+  frame.setAttribute('sandbox', 'allow-same-origin allow-modals');
+  frame.setAttribute('aria-hidden', 'true');
+  frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:1920px;height:1080px;border:0';
+  frame.srcdoc = await response.text();
+  await new Promise<void>((resolve) => {
+    frame.onload = () => resolve();
+    document.body.append(frame);
+  });
+  const inner = frame.contentWindow!;
+  await inner.document.fonts?.ready;
+  inner.addEventListener('afterprint', () => window.setTimeout(() => frame.remove(), 0));
+  inner.focus();
+  inner.print();
 }
 
 function ActionItem({ icon, children, onSelect }: { icon: React.ReactNode; children: React.ReactNode; onSelect: () => void }) {
@@ -308,8 +367,12 @@ function SaveAsTemplate({
     setBusy(true);
     setError(null);
     try {
-      await templateApi.saveFromDoc(artifact.id, { title: title.trim() || 'Untitled template', category, description: description.trim() });
-      void templateApi.gallery(true);
+      const named = { title: title.trim() || 'Untitled template', description: description.trim() };
+      if (artifact.type === 'deck') await api(`/api/v1/decks/${artifact.id}/template`, { method: 'POST', body: JSON.stringify(named) });
+      else {
+        await templateApi.saveFromDoc(artifact.id, { ...named, category });
+        void templateApi.gallery(true);
+      }
       onSaved();
     } catch (failure) {
       setError(messageOf(failure, 'The template was not saved.'));
@@ -323,7 +386,7 @@ function SaveAsTemplate({
       open={open}
       onClose={onClose}
       title="Save as template"
-      description="Only you will see it, under My templates. Write {{name}} anywhere in the doc to make a field people fill in."
+      description={artifact.type === 'deck' ? 'Only you will see it, under My templates when you start a new deck.' : 'Only you will see it, under My templates. Write {{name}} anywhere in the doc to make a field people fill in.'}
       width={440}
       footer={
         <>
@@ -340,7 +403,7 @@ function SaveAsTemplate({
         <Field label="Name" htmlFor="oa-template-title">
           <TextInput id="oa-template-title" value={title} onChange={(event) => setTitle(event.target.value)} maxLength={120} autoFocus />
         </Field>
-        <Field label="Category" htmlFor="oa-template-category">
+        {artifact.type !== 'deck' && <Field label="Category" htmlFor="oa-template-category">
           <select
             id="oa-template-category"
             value={category}
@@ -353,7 +416,7 @@ function SaveAsTemplate({
               </option>
             ))}
           </select>
-        </Field>
+        </Field>}
         <Field label="Description (optional)" htmlFor="oa-template-description">
           <TextInput
             id="oa-template-description"

@@ -17,6 +17,7 @@ import { SetupGuide } from '../components/SetupGuide.js';
 import { useFolders } from '../components/folders/FoldersProvider.js';
 import { useNewDoc } from '../components/folders/new-doc.js';
 import { useNewDashboard } from '../components/folders/new-dashboard.js';
+import { requestNewDeck } from '../components/folders/new-deck.js';
 import { FolderGlyph, Glyph } from '../components/folders/icons.js';
 
 export function Home({
@@ -54,6 +55,14 @@ export function Home({
         >
           <Glyph name="plus" size={13} />
           New dashboard
+        </button>
+        <button
+          type="button"
+          onClick={() => requestNewDeck()}
+          className="inline-flex h-8 items-center gap-1.5 rounded-[--radius-sm] border border-line px-3 text-[13.5px] font-medium text-ink-2 transition-colors hover:bg-sunken hover:text-ink"
+        >
+          <Glyph name="plus" size={13} />
+          New deck
         </button>
         <button
           type="button"

@@ -28,6 +28,7 @@ import { Popover, MenuItem } from './folders/Menu.js';
 import { Glyph } from './folders/icons.js';
 import { useNewDoc, requestNewDoc } from './folders/new-doc.js';
 import { useNewDashboard } from './folders/new-dashboard.js';
+import { requestNewDeck } from './folders/new-deck.js';
 import { SearchPalette, openSearch } from './SearchPalette.js';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher.js';
 import { usePageTree, nestedIds, summaryOf } from '../doc/page-tree.js';
@@ -242,6 +243,14 @@ function Sidebar({
           >
             <DashboardGlyph />
             {newDashboard.busy ? 'Making a dashboard…' : 'New dashboard'}
+          </button>
+          <button
+            type="button"
+            onClick={() => requestNewDeck()}
+            className="flex items-center gap-2.5 rounded-[--radius-sm] px-2.5 py-[6px] text-left text-[14px] text-ink-2 transition-colors hover:bg-sidebar-hover hover:text-ink"
+          >
+            <DeckGlyph />
+            New deck
           </button>
           <button
             type="button"
@@ -806,6 +815,16 @@ function DashboardGlyph() {
       <rect x="9" y="2" width="5" height="3" rx="1" />
       <rect x="9" y="7" width="5" height="7" rx="1" />
       <rect x="2" y="9" width="5" height="5" rx="1" />
+    </svg>
+  );
+}
+
+/** A slide on its stand: the deck type. */
+function DeckGlyph() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true" className="shrink-0 text-ink-3">
+      <rect x="1.75" y="2.5" width="12.5" height="8" rx="1" />
+      <path d="M8 10.5v3M5.5 13.5h5" />
     </svg>
   );
 }

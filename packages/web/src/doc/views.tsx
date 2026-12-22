@@ -247,6 +247,7 @@ const known = new Map<string, Promise<{ slug: string; title: string; type: strin
 
 /** A dashboard in a doc draws live, read-only; its code loads only when one is embedded. */
 const EmbeddedDashboard = lazy(() => import('../dashboard/page/EmbeddedDashboard'));
+const EmbeddedDeck = lazy(() => import('../deck/EmbeddedDeck'));
 function lookUp(id: string) {
   let found = known.get(id);
   if (!found) {
@@ -311,6 +312,10 @@ function ArtifactEmbedView({ node, updateAttributes, editor }: NodeViewProps) {
         <Suspense fallback={<p className="oa-embed-missing">Loading…</p>}>
           <EmbeddedDashboard artifactId={id} slug={linked.slug} title={linked.title} live height={height} />
         </Suspense>
+      ) : linked?.type === 'deck' ? (
+        <Suspense fallback={<p className="oa-embed-missing">Loading…</p>}>
+          <EmbeddedDeck artifactId={id} />
+        </Suspense>
       ) : contentPath ? (
         <iframe src={contentPath} title={title} style={{ height }} sandbox="allow-scripts allow-popups allow-forms" loading="lazy" />
       ) : (
@@ -319,7 +324,7 @@ function ArtifactEmbedView({ node, updateAttributes, editor }: NodeViewProps) {
       <div className="oa-embed-caption">
         <span aria-hidden="true">⧉</span>
         {linkedPath ? <a href={withBase(linkedPath)}>{title}</a> : <span>{title}</span>}
-        {editor.isEditable && (
+        {editor.isEditable && linked?.type !== 'deck' && (
           <span className="oa-embed-size">
             <button type="button" onClick={() => updateAttributes({ height: Math.max(200, height - 120) })} aria-label="Shorter">
               −

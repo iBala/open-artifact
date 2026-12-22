@@ -92,7 +92,7 @@ export class TemplateService {
     const personal = this.db
       .select()
       .from(templates)
-      .where(workspaceId ? and(eq(templates.ownerId, userId), eq(templates.workspaceId, workspaceId)) : eq(templates.ownerId, userId))
+      .where(and(eq(templates.kind, 'doc'), eq(templates.ownerId, userId), workspaceId ? eq(templates.workspaceId, workspaceId) : undefined))
       .orderBy(desc(templates.updatedAt))
       .all()
       .map((row) => summaryOf(fromRow(row), 'personal'));
@@ -106,7 +106,7 @@ export class TemplateService {
     const row = this.db
       .select()
       .from(templates)
-      .where(and(eq(templates.id, id), eq(templates.ownerId, userId)))
+      .where(and(eq(templates.kind, 'doc'), eq(templates.id, id), eq(templates.ownerId, userId)))
       .get();
     if (!row) throw notFound('template');
     const template = fromRow(row);
@@ -166,6 +166,7 @@ export class TemplateService {
       );
     }
     const doc = this.artifacts.get(artifactId);
+    if (doc.type === 'deck') throw new ApiError('unsupported_type', 'A deck is saved as a deck template: POST /api/v1/decks/:id/template.');
     const title = cleanText(input.title, MAX_TITLE) ?? doc.title;
     const category = input.category === undefined ? 'business' : input.category;
     if (!isTemplateCategory(category)) {
@@ -188,6 +189,7 @@ export class TemplateService {
       title,
       description: cleanText(input.description, MAX_DESCRIPTION),
       body,
+      kind: 'doc',
       fields: JSON.stringify(fields),
       createdAt: timestamp,
       updatedAt: timestamp,
@@ -203,7 +205,7 @@ export class TemplateService {
     }
     const result = this.db
       .delete(templates)
-      .where(and(eq(templates.id, id), eq(templates.ownerId, userId)))
+      .where(and(eq(templates.kind, 'doc'), eq(templates.id, id), eq(templates.ownerId, userId)))
       .run();
     if (result.changes === 0) throw notFound('template');
   }

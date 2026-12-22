@@ -7,6 +7,7 @@ import type { ArtifactTypeDriver } from '../src/types/driver.js';
 import { DOCUMENT_STORED, fromStored, parseStored, toStored } from '../src/comments/anchor-model.js';
 import { describeIssues, jsonSchemaOf, parseInput } from '../src/schema/zod.js';
 import { DASHBOARD_INPUTS_DOCUMENTED } from '../src/dashboards/inputs.js';
+import { DECK_INPUTS_DOCUMENTED } from '../src/decks/inputs.js';
 import { MCP_INPUTS } from '../src/mcp/inputs.js';
 import { listMcpTools } from '../src/mcp/tools.js';
 import { ApiError } from '../src/errors.js';
@@ -20,6 +21,7 @@ describe('the type registry', () => {
   it('knows the three built-in types, and what each one is', () => {
     expect(registeredTypes()).toEqual(expect.arrayContaining(['html', 'markdown', 'doc']));
     expect(driverFor('doc')).toMatchObject({ live: true, contentFormat: 'markdown', pages: true, aiComments: true, allowsEmptyContent: true });
+    expect(driverFor('deck')).toMatchObject({ live: true, aiComments: true });
     expect(driverFor('markdown')).toMatchObject({ live: false, contentFormat: 'markdown', pages: false });
     expect(driverFor('html')).toMatchObject({ live: false, contentFormat: 'html', exports: [] });
     expect(isLive('doc')).toBe(true);
@@ -119,6 +121,8 @@ describe('comment anchors any type can use', () => {
       { kind: 'block' as const, blockId: 'k3f9x2ab', from: null, to: null, snippet: 'Whole block' },
       { kind: 'widget' as const, widgetId: 'w:k3', snippet: 'Revenue' },
       { kind: 'datum' as const, widgetId: 'w:k3', key: '2026-03', snippet: 'March' },
+      { kind: 'slide' as const, slideId: 's:cover', elementId: null, snippet: 'Cover' },
+      { kind: 'slide' as const, slideId: 's:cover', elementId: 'e:title1', snippet: 'Plan' },
     ];
     for (const anchor of anchors) expect(fromStored(toStored(anchor))).toEqual(anchor);
     expect(toStored(anchors[1]!)).toEqual({ kind: 'heading', target: 'goals', data: { snippet: 'four weeks', occurrence: 2 } });
@@ -144,7 +148,8 @@ describe('Zod as the one schema source', () => {
     for (const tool of listMcpTools()) {
       const input =
         MCP_INPUTS[tool.name as keyof typeof MCP_INPUTS] ??
-        DASHBOARD_INPUTS_DOCUMENTED[tool.name as keyof typeof DASHBOARD_INPUTS_DOCUMENTED];
+        DASHBOARD_INPUTS_DOCUMENTED[tool.name as keyof typeof DASHBOARD_INPUTS_DOCUMENTED] ??
+        DECK_INPUTS_DOCUMENTED[tool.name as keyof typeof DECK_INPUTS_DOCUMENTED];
       expect(input, tool.name).toBeDefined();
       expect(tool.inputSchema).toEqual(jsonSchemaOf(input));
       expect(tool.inputSchema.type).toBe('object');

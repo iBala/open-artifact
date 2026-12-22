@@ -7,7 +7,7 @@
 import { appFetch } from '../transport';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Backlinks, ContentsStrip, PageTop, SubPages, pageClasses, timeAgo, useBlockAnchor, usePageInfo, type ContentsItem } from './PageChrome';
-import { useDashboardEmbeds } from './reader-embeds';
+import { useLiveEmbeds } from './reader-embeds';
 import './doc.css';
 import './page-design.css';
 import { Letterhead, PageFooterView, Watermark, designClasses } from './PageDesign';
@@ -87,7 +87,7 @@ export function DocReader({ slug, artifactId }: { slug: string; artifactId: stri
 
   const root = useCallback(() => article.current, []);
   useBlockAnchor(root, html !== null);
-  useDashboardEmbeds(root, html !== null);
+  useLiveEmbeds(root, html !== null);
 
   // React re-applies inner HTML whenever it reconciles the element, which would
   // undo the line and diagrams added above. Held stable, it is built once per text.

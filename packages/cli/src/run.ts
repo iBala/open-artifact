@@ -19,6 +19,7 @@ import { share } from './commands/share.js';
 import { comments } from './commands/comments.js';
 import { doc } from './commands/doc.js';
 import { dashboard } from './commands/dashboard.js';
+import { deck } from './commands/deck.js';
 
 export interface ParsedArguments {
   command: string;
@@ -239,6 +240,25 @@ async function dispatch(
         instance,
       });
 
+    case 'deck':
+      return deck(context, {
+        action: parsed.positional[0] ?? '',
+        id: parsed.positional[1],
+        input: stringFlag(parsed.flags, 'input'),
+        markdown: stringFlag(parsed.flags, 'markdown'),
+        template: stringFlag(parsed.flags, 'template'),
+        ops: stringFlag(parsed.flags, 'ops'),
+        title: stringFlag(parsed.flags, 'title'),
+        intent: stringFlag(parsed.flags, 'intent'),
+        outline: parsed.flags['outline'] === true || parsed.flags['outline'] === 'true',
+        apply: parsed.flags['apply'] === true || parsed.flags['apply'] === 'true',
+        direct: parsed.flags['direct'] === true || parsed.flags['direct'] === 'true',
+        dryRun: parsed.flags['dry-run'] === true || parsed.flags['dry-run'] === 'true',
+        ifRevision: stringFlag(parsed.flags, 'if-revision'),
+        thread: stringFlag(parsed.flags, 'thread'),
+        instance,
+      });
+
     case 'help':
     case '--help':
     case '-h':
@@ -320,6 +340,19 @@ const HELP = `
                                             as suggestions unless --direct
     dashboard data ID --input FILE          add a dataset or a new version of one
     dashboard refresh ID --input FILE       new rows for existing datasets
+
+  Decks
+    deck guide                              layouts, element types and op reference
+    deck create [--title T] [--markdown FILE | --input FILE | --template ID]
+                                            a new deck; in Markdown each "##"
+                                            starts a slide
+    deck read ID [--outline]                slides with ids, notes and revision
+    deck edit ID --ops FILE [--if-revision R] [--thread THREAD_ID]
+                [--direct] [--dry-run]      apply a JSON list of ops; they arrive
+                                            as suggestions unless --direct
+    deck compose [ID] --intent TEXT [--apply]
+                                            have the server's AI draft or change
+                                            slides; a preview unless --apply
 
   Everywhere
     --json            print one JSON object and nothing else

@@ -212,7 +212,9 @@ export type CommentPositionInput =
   /** A doc: a block, and optionally a range of its text in characters. */
   | { blockId: string; from?: number | null; to?: number | null }
   /** A dashboard: a widget, and optionally one data point of it by its key. */
-  | { widgetId: string; key?: string };
+  | { widgetId: string; key?: string }
+  /** A deck: a slide, and optionally one object on it. */
+  | { slideId: string; elementId?: string };
 
 export interface AiStatus {
   available: boolean;
