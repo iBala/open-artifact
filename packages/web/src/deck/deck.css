@@ -63,7 +63,7 @@
 
 /* The slide */
 .oa-deck-stage { position: relative; display: grid; flex: 1; place-items: center; min-height: 0; margin: 28px 36px; }
-.oa-deck-surface { position: relative; outline: 1px solid var(--color-line); cursor: default; touch-action: none; user-select: none; }
+.oa-deck-surface { position: relative; outline: 1px solid var(--color-line); border-radius: 6px; overflow: hidden; box-shadow: 0 12px 32px -16px rgb(15 17 21 / 0.14); cursor: default; touch-action: none; user-select: none; }
 .oa-deck-surface:focus-visible { outline: 1px solid var(--color-accent); }
 .oa-deck-over { position: absolute; top: 0; left: 0; width: 1920px; height: 1080px; transform-origin: 0 0; pointer-events: none; }
 .oa-deck-over > * { position: absolute; pointer-events: auto; }

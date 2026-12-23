@@ -18,7 +18,7 @@ import { useEditorBridge } from './editor-bridge';
 import { choicesFor } from './filters/choices';
 import { FilterBar } from './filters/FilterBar';
 import { useDashboardFilters } from './filters/useDashboardFilters';
-import { currentAppTheme, dashboardTheme } from './theme';
+import { currentAppStyle, currentAppTheme, dashboardTheme } from './theme';
 import { WidgetFrame } from './WidgetFrame';
 import type { ViewContext } from './widgets/types';
 import './dashboard.css';
@@ -166,13 +166,19 @@ export function DashboardView(props: DashboardViewProps) {
   const state = useWidgetValues(structure, data, filters.values, client, props.now);
   const editor = useEditorBridge();
   const [appTheme, setAppTheme] = useState<'light' | 'dark'>(() => props.appTheme ?? currentAppTheme());
+  const [appStyle, setAppStyle] = useState(() => currentAppStyle());
 
-  // Follow the app's light/dark switch when the page does not pass it.
+  // Follow the app's light/dark and style switches when the page does not fix them.
   useEffect(() => {
-    if (props.appTheme) return setAppTheme(props.appTheme);
     if (typeof MutationObserver === 'undefined') return;
-    const observer = new MutationObserver(() => setAppTheme(currentAppTheme()));
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    const observer = new MutationObserver(() => {
+      if (!props.appTheme) setAppTheme(currentAppTheme());
+      setAppStyle(currentAppStyle());
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme', 'data-style'],
+    });
     return () => observer.disconnect();
   }, [props.appTheme]);
 
@@ -181,7 +187,10 @@ export function DashboardView(props: DashboardViewProps) {
     if (!state.pending) onValues?.(state);
   }, [state, onValues]);
 
-  const theme = useMemo(() => dashboardTheme(structure.theme, props.workspaceTheme, appTheme), [structure.theme, props.workspaceTheme, appTheme]);
+  const theme = useMemo(
+    () => dashboardTheme(structure.theme, props.workspaceTheme, appTheme, appStyle),
+    [structure.theme, props.workspaceTheme, appTheme, appStyle],
+  );
 
   const filterChoices = useCallback((filter: StoredFilter) => choicesFor(filter, structure.datasets, data), [structure.datasets, data]);
 

@@ -42,7 +42,7 @@ describe('DashboardView', () => {
   it('puts data-oa-widget-id on every widget it shows, and theme variables on the root', async () => {
     await show();
     const root = document.querySelector<HTMLElement>('[data-oa-dashboard]')!;
-    expect(root.style.getPropertyValue('--oa-accent')).toBe('#3141f5');
+    expect(root.style.getPropertyValue('--oa-accent')).toBe('#5e6ad2');
     expect(root.style.getPropertyValue('--oa-palette-1')).toBeTruthy();
     // Tabs show one panel at a time: the first tab's widgets, plus everything outside tabs.
     const shown = [...document.querySelectorAll('[data-oa-widget-id]')].map((e) => e.getAttribute('data-oa-widget-id'));
@@ -217,7 +217,7 @@ describe('DashboardView', () => {
     await show({ appTheme: 'dark' });
     const root = document.querySelector<HTMLElement>('[data-oa-dashboard]')!;
     expect(root.className).toContain('is-dark');
-    expect(root.style.getPropertyValue('--oa-surface')).toBe('#171a21');
+    expect(root.style.getPropertyValue('--oa-surface')).toBe('#12141a');
     cleanup();
     await show({ appTheme: 'dark', structure: edit(structure, [{ op: 'set_theme', theme: { mode: 'light', colors: { accent: '#ff0066' } } }]) });
     const light = document.querySelector<HTMLElement>('[data-oa-dashboard]')!;

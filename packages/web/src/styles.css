@@ -24,73 +24,58 @@
 
 @theme {
   /*
-   * The register (signed off 2026-12-15): a calm knowledge base. A cool
-   * blue-grey sidebar beside a white page, near-black text, and one indigo
-   * accent. Neutrals lean slightly blue so the chrome reads as tool, and the
-   * page reads as paper.
+   * Default register: Linear Engineered (zero-gradient matte precision).
+   * Pure matte surfaces, razor 1px hairlines, tight hierarchy, restrained indigo.
    */
   --color-canvas: #ffffff;
   --color-surface: #ffffff;
-  --color-sunken: #f4f7fa;
+  --color-sunken: #f4f5f7;
 
-  --color-ink: #121419;
-  --color-ink-2: #515c6c;
-  --color-ink-3: #9da6b1;
+  --color-ink: #0f1115;
+  --color-ink-2: #525866;
+  --color-ink-3: #868c98;
 
-  --color-line: #dbe1e8;
-  --color-line-2: #e8edf2;
+  --color-line: #e6e8ec;
+  --color-line-2: #f0f1f5;
 
   /* One accent. Primary buttons, the highlighted menu row, people mentions. */
-  --color-accent: #3141f5;
-  --color-accent-2: #2433d9;
-  --color-accent-wash: #eef0ff;
+  --color-accent: #5e6ad2;
+  --color-accent-2: #4f5bc2;
+  --color-accent-wash: #eef0fb;
+  --color-on-accent: #ffffff;
 
-  /* The sidebar is its own surface, with its own hover and active pill. */
-  --color-sidebar: #eef2f6;
-  --color-sidebar-hover: #e3e8ee;
-  --color-sidebar-active: #d9dfe7;
-  --color-workspace: #2866cf;
+  /* The sidebar is its own matte surface, with its own hover and active pill. */
+  --color-sidebar: #fafafa;
+  --color-sidebar-hover: #f1f2f5;
+  --color-sidebar-active: #e8eaef;
+  --color-workspace: #5e6ad2;
 
   /* @AI is not a person, so it is not drawn like one: teal, never indigo. */
-  --color-mention-ai: #0e8a7e;
-  --color-mention-ai-wash: #e2f4f1;
+  --color-mention-ai: #0d7a5f;
+  --color-mention-ai-wash: #ecf7f4;
 
-  --color-danger: #d92d20;
-  --color-danger-wash: #fdeeec;
-  --color-positive: #1f9d55;
+  --color-danger: #c22548;
+  --color-danger-wash: #fdf0f3;
+  --color-positive: #0d7a5f;
 
   --font-sans:
-    ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica,
-    Arial, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+    'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    Helvetica, Arial, sans-serif;
+  --font-mono: 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   --radius-xs: 4px;
   --radius-sm: 6px;
   --radius: 8px;
-  --radius-lg: 12px;
+  --radius-lg: 10px;
 
   /* Only two, for the only two things that leave the page. */
-  --shadow-pop: 0 8px 24px rgb(18 20 25 / 0.1), 0 1px 2px rgb(18 20 25 / 0.06);
-  --shadow-dialog: 0 24px 64px rgb(18 20 25 / 0.18), 0 2px 8px rgb(18 20 25 / 0.08);
+  --shadow-pop: 0 8px 24px rgb(15 17 21 / 0.08), 0 1px 2px rgb(15 17 21 / 0.05);
+  --shadow-dialog: 0 24px 64px rgb(15 17 21 / 0.16), 0 2px 8px rgb(15 17 21 / 0.06);
 
   /* One curve everywhere, so the whole product feels like one hand made it. */
   --ease-out-soft: cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 
-/*
- * Dark is a real mode, not an inversion: blue-black, contrast lowered rather
- * than maximised, and the accent lightened so it stays legible without glowing.
- *
- * It keys off one attribute on the html element and nothing else. The system
- * preference is read in JavaScript (see theme.tsx) and written into that same
- * attribute, so "follow my system" and "always dark" arrive here as the same
- * thing.
- *
- * Plain custom properties rather than a second @theme block. @theme is a
- * build-time directive: nested under a selector its variables are emitted
- * unconditionally and win everywhere. Overriding the variables it generated is
- * the way to do this.
- */
 :root[data-theme='light'] {
   color-scheme: light;
 }
@@ -98,35 +83,131 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
 
+  --color-canvas: #0c0d10;
+  --color-surface: #12141a;
+  --color-sunken: #191c24;
+
+  --color-ink: #f2f4f8;
+  --color-ink-2: #9ba2b0;
+  --color-ink-3: #646b7a;
+
+  --color-line: #232732;
+  --color-line-2: #1b1f28;
+
+  --color-accent: #7380ec;
+  --color-accent-2: #838ff0;
+  --color-accent-wash: #1c2038;
+  --color-on-accent: #ffffff;
+
+  --color-sidebar: #101217;
+  --color-sidebar-hover: #181b23;
+  --color-sidebar-active: #20242f;
+  --color-workspace: #7380ec;
+
+  --color-mention-ai: #34d399;
+  --color-mention-ai-wash: #102922;
+
+  --color-danger: #f0647a;
+  --color-danger-wash: #34161e;
+  --color-positive: #34d399;
+
+  --shadow-pop: 0 8px 24px rgb(0 0 0 / 0.45);
+  --shadow-dialog: 0 24px 64px rgb(0 0 0 / 0.6);
+}
+
+/* ---- Style: Pure Monochrome ------------------------------------------------ */
+:root[data-style='mono'] {
+  --color-accent: #111318;
+  --color-accent-2: #272a33;
+  --color-accent-wash: #eff0f3;
+  --color-on-accent: #ffffff;
+  --color-workspace: #111318;
+}
+:root[data-theme='dark'][data-style='mono'] {
+  --color-accent: #f2f4f8;
+  --color-accent-2: #ffffff;
+  --color-accent-wash: #1f232d;
+  --color-on-accent: #0c0d10;
+  --color-workspace: #f2f4f8;
+}
+
+/* ---- Style: Cupertino Paper ------------------------------------------------ */
+:root[data-style='cupertino'] {
+  --color-canvas: #ffffff;
+  --color-surface: #ffffff;
+  --color-sunken: #f5f5f7;
+  --color-ink: #1d1d1f;
+  --color-ink-2: #6e6e73;
+  --color-ink-3: #86868b;
+  --color-line: #e5e5ea;
+  --color-line-2: #f0f0f2;
+  --color-accent: #0071e3;
+  --color-accent-2: #0062c4;
+  --color-accent-wash: #ebf4ff;
+  --color-on-accent: #ffffff;
+  --color-sidebar: #f5f5f7;
+  --color-sidebar-hover: #ebebef;
+  --color-sidebar-active: #e2e2e7;
+  --color-workspace: #0071e3;
+  --radius-sm: 8px;
+  --radius: 10px;
+  --radius-lg: 14px;
+}
+:root[data-theme='dark'][data-style='cupertino'] {
+  --color-canvas: #000000;
+  --color-surface: #141416;
+  --color-sunken: #1c1c1e;
+  --color-ink: #f5f5f7;
+  --color-ink-2: #a1a1a6;
+  --color-ink-3: #6e6e73;
+  --color-line: #2c2c2e;
+  --color-line-2: #1f1f21;
+  --color-accent: #2997ff;
+  --color-accent-2: #4aa7ff;
+  --color-accent-wash: #11263c;
+  --color-on-accent: #000000;
+  --color-sidebar: #111113;
+  --color-sidebar-hover: #1c1c1e;
+  --color-sidebar-active: #27272a;
+  --color-workspace: #2997ff;
+}
+
+/* ---- Style: Classic (Original Outline register) ---------------------------- */
+:root[data-style='classic'] {
+  --color-canvas: #ffffff;
+  --color-surface: #ffffff;
+  --color-sunken: #f4f7fa;
+  --color-ink: #121419;
+  --color-ink-2: #515c6c;
+  --color-ink-3: #9da6b1;
+  --color-line: #dbe1e8;
+  --color-line-2: #e8edf2;
+  --color-accent: #3141f5;
+  --color-accent-2: #2433d9;
+  --color-accent-wash: #eef0ff;
+  --color-on-accent: #ffffff;
+  --color-sidebar: #eef2f6;
+  --color-sidebar-hover: #e3e8ee;
+  --color-sidebar-active: #d9dfe7;
+  --color-workspace: #2866cf;
+}
+:root[data-theme='dark'][data-style='classic'] {
   --color-canvas: #111319;
   --color-surface: #171a21;
   --color-sunken: #1c2029;
-
   --color-ink: #e6e9ee;
   --color-ink-2: #a3abb8;
   --color-ink-3: #6b7482;
-
   --color-line: #272c36;
   --color-line-2: #1f232c;
-
   --color-accent: #7c88ff;
   --color-accent-2: #98a2ff;
   --color-accent-wash: #1e2340;
-
+  --color-on-accent: #ffffff;
   --color-sidebar: #161a21;
   --color-sidebar-hover: #1e232c;
   --color-sidebar-active: #262c37;
   --color-workspace: #3b7be0;
-
-  --color-mention-ai: #4fd1c0;
-  --color-mention-ai-wash: #12302e;
-
-  --color-danger: #ff6b5e;
-  --color-danger-wash: #3a1c1a;
-  --color-positive: #4cc38a;
-
-  --shadow-pop: 0 8px 24px rgb(0 0 0 / 0.45);
-  --shadow-dialog: 0 24px 64px rgb(0 0 0 / 0.6);
 }
 
 /*

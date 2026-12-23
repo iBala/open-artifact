@@ -71,25 +71,26 @@
 }
 .oa-doc-prose h1 {
   font-size: 34px;
-  line-height: 1.2;
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  line-height: 1.15;
+  font-weight: 650;
+  letter-spacing: -0.03em;
   margin: 0.2em 0 0.4em;
 }
 .oa-doc-prose > h1:first-child {
   margin-top: 0;
 }
 .oa-doc-prose h2 {
-  font-size: 24px;
-  line-height: 1.3;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-  margin-top: 1.5em;
+  font-size: 22px;
+  line-height: 1.26;
+  font-weight: 620;
+  letter-spacing: -0.02em;
+  margin-top: 1.6em;
 }
 .oa-doc-prose h3 {
-  font-size: 19px;
-  font-weight: 650;
-  margin-top: 1.3em;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.014em;
+  margin-top: 1.35em;
 }
 .oa-doc-prose a {
   color: var(--doc-accent);
@@ -143,11 +144,12 @@
   margin: 2em 0;
 }
 .oa-doc-prose code {
-  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
-  font-size: 0.88em;
+  font-family: var(--oa-mono, 'SF Mono', ui-monospace, Menlo, monospace);
+  font-size: 0.85em;
   background: var(--doc-hover);
-  border-radius: 4px;
-  padding: 0.1em 0.35em;
+  box-shadow: inset 0 0 0 1px var(--doc-border);
+  border-radius: 5px;
+  padding: 0.12em 0.4em;
 }
 .oa-doc-prose pre {
   background: var(--doc-hover);
@@ -155,11 +157,12 @@
   border-radius: 8px;
   padding: 14px 16px;
   overflow-x: auto;
-  font-size: 13.5px;
-  line-height: 1.55;
+  font-size: 13px;
+  line-height: 1.6;
 }
 .oa-doc-prose pre code {
   background: none;
+  box-shadow: none;
   padding: 0;
   font-size: inherit;
 }
@@ -183,27 +186,42 @@
   outline-offset: 2px;
 }
 
-/* Tables: small uppercase header labels, quiet rules. */
+/* Tables: crisp hairline grid, subtle header surface, tabular figures. */
 .oa-doc-prose table {
   width: 100%;
-  border-collapse: collapse;
-  margin: 1.2em 0;
-  font-size: 14.5px;
+  border-collapse: separate;
+  border-spacing: 0;
+  margin: 1.4em 0;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
   table-layout: fixed;
+  border: 1px solid var(--doc-border);
+  border-radius: 8px;
+  overflow: hidden;
 }
 .oa-doc-prose th,
 .oa-doc-prose td {
-  border-bottom: 1px solid var(--doc-border);
-  padding: 8px 10px;
+  border-bottom: 1px solid var(--oa-border-soft, var(--doc-border));
+  padding: 10px 12px;
   text-align: left;
   vertical-align: top;
 }
+.oa-doc-prose tr:last-child td {
+  border-bottom: 0;
+}
 .oa-doc-prose th {
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  font-size: 11.5px;
+  font-weight: 550;
+  letter-spacing: 0.01em;
   color: var(--doc-muted);
+  background: var(--doc-hover);
+  border-bottom: 1px solid var(--doc-border);
+}
+.oa-doc-prose tbody tr {
+  transition: background-color 100ms ease;
+}
+.oa-doc-prose tbody tr:hover td {
+  background: color-mix(in srgb, var(--doc-hover) 55%, transparent);
 }
 .oa-doc-prose th > p,
 .oa-doc-prose td > p {
@@ -1136,8 +1154,9 @@
   gap: 12px;
   padding: 14px 16px;
   border-radius: 8px;
-  border-left: 3px solid var(--callout-edge, var(--doc-accent));
-  background: var(--callout-bg, var(--doc-surface));
+  border: 1px solid var(--doc-border);
+  box-shadow: inset 2px 0 0 var(--callout-edge, var(--doc-accent));
+  background: var(--callout-bg, var(--doc-hover));
 }
 .oa-callout-emoji {
   position: relative;
@@ -1164,7 +1183,7 @@
   margin-top: 0.5em;
 }
 .oa-callout[data-color='gray'] { --callout-bg: color-mix(in srgb, #8a94a3 12%, var(--doc-bg)); --callout-edge: #8a94a3; }
-.oa-callout[data-color='blue'] { --callout-bg: color-mix(in srgb, #3141f5 7%, var(--doc-bg)); --callout-edge: #3141f5; }
+.oa-callout[data-color='blue'] { --callout-bg: color-mix(in srgb, #5e6ad2 7%, var(--doc-bg)); --callout-edge: #5e6ad2; }
 .oa-callout[data-color='purple'] { --callout-bg: color-mix(in srgb, #8b5cf6 9%, var(--doc-bg)); --callout-edge: #8b5cf6; }
 .oa-callout[data-color='green'] { --callout-bg: color-mix(in srgb, #16a34a 9%, var(--doc-bg)); --callout-edge: #16a34a; }
 .oa-callout[data-color='yellow'] { --callout-bg: color-mix(in srgb, #eab308 13%, var(--doc-bg)); --callout-edge: #d4a106; }

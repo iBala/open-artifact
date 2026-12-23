@@ -44,10 +44,10 @@ export const PRESETS: Record<PresetName, Preset> = {
   studio: {
     label: 'Studio',
     colors: {
-      background: '#ffffff', surface: '#f1f3f8', text: '#121419', muted: '#565f6e', accent: '#3141f5', accent2: '#0a7a6f', on_accent: '#ffffff', line: '#d9dee7',
-      cover_background: '#3141f5', cover_text: '#ffffff', cover_muted: '#d5d9ff', cover_accent: '#ffffff',
+      background: '#ffffff', surface: '#f4f5f7', text: '#0f1115', muted: '#525866', accent: '#5e6ad2', accent2: '#0d7a5f', on_accent: '#ffffff', line: '#e6e8ec',
+      cover_background: '#111318', cover_text: '#f7f8fa', cover_muted: '#9aa1b0', cover_accent: '#7380ec',
     },
-    chart: ['#3141f5', '#f2a600', '#ee7fac', '#008a17', '#a24bc4', '#c2571a'],
+    chart: ['#5e6ad2', '#0d7a5f', '#0f1115', '#64748b', '#b45309', '#be185d'],
     heading: 'sans', body: 'sans',
   },
   ledger: {
@@ -107,10 +107,10 @@ export const PRESETS: Record<PresetName, Preset> = {
   mono: {
     label: 'Mono',
     colors: {
-      background: '#ffffff', surface: '#f2f2f2', text: '#141414', muted: '#5f5f5f', accent: '#141414', accent2: '#0057d9', on_accent: '#ffffff', line: '#d4d4d4',
-      cover_background: '#141414', cover_text: '#ffffff', cover_muted: '#b8b8b8', cover_accent: '#ffffff',
+      background: '#ffffff', surface: '#f4f5f7', text: '#0f1115', muted: '#525866', accent: '#111318', accent2: '#5e6ad2', on_accent: '#ffffff', line: '#e6e8ec',
+      cover_background: '#111318', cover_text: '#f7f8fa', cover_muted: '#9aa1b0', cover_accent: '#ffffff',
     },
-    chart: ['#0057d9', '#f2a600', '#ee7fac', '#008a17', '#a24bc4', '#c2571a'],
+    chart: ['#0f1115', '#525866', '#868c98', '#0d7a5f', '#5e6ad2', '#b45309'],
     heading: 'mono', body: 'sans',
   },
 };

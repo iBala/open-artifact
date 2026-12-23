@@ -12,7 +12,7 @@
 
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/favicon.svg" />
-    <meta name="theme-color" content="#5b5fd6" />
+    <meta name="theme-color" content="#5e6ad2" />
 
     <!-- Link previews for Slack, X, HN and anywhere else this URL gets posted. -->
     <meta property="og:type" content="website" />
@@ -55,8 +55,14 @@
             : matchMedia('(prefers-color-scheme: dark)').matches
               ? 'dark'
               : 'light';
+          var style = localStorage.getItem('oa.style');
+          document.documentElement.dataset.style =
+            style === 'linear' || style === 'mono' || style === 'cupertino' || style === 'classic'
+              ? style
+              : 'linear';
         } catch (error) {
           document.documentElement.dataset.theme = 'light';
+          document.documentElement.dataset.style = 'linear';
         }
       })();
     </script>

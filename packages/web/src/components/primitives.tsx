@@ -30,7 +30,7 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const TONES: Record<Tone, string> = {
-  primary: 'bg-accent text-white border-transparent hover:bg-accent-2',
+  primary: 'bg-accent text-on-accent border-transparent hover:bg-accent-2',
   default: 'bg-surface text-ink border-line hover:bg-sunken',
   ghost: 'bg-transparent text-ink-2 border-transparent hover:bg-sunken hover:text-ink',
   danger: 'bg-transparent text-danger border-line hover:bg-danger-wash hover:border-danger',

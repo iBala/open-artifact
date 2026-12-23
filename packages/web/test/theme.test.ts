@@ -13,13 +13,19 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
+  DEFAULT_THEME_STYLE,
+  STYLE_STORAGE_KEY,
   THEME_STORAGE_KEY,
   isThemePreference,
+  isThemeStyle,
   readPreference,
+  readStyle,
   resolveTheme,
   writePreference,
+  writeStyle,
   type PreferenceStore,
   type ThemePreference,
+  type ThemeStyle,
 } from '../src/theme.jsx';
 
 /** A stand-in for localStorage that can also be made to fail. */
@@ -113,5 +119,29 @@ describe('the copy of these rules inline in index.html', () => {
     // way round. Anything narrower here would flash the wrong theme.
     expect(html).toContain("stored === 'light' || stored === 'dark'");
     expect(html).toContain("matchMedia('(prefers-color-scheme: dark)')");
+  });
+
+  it('reads and writes the theme style attribute before paint', () => {
+    expect(html).toContain(`localStorage.getItem('${STYLE_STORAGE_KEY}')`);
+    expect(html).toContain('document.documentElement.dataset.style');
+  });
+});
+
+describe('theme style storage', () => {
+  it('accepts the four supported styles and falls back to linear', () => {
+    for (const style of ['linear', 'mono', 'cupertino', 'classic'] as ThemeStyle[]) {
+      expect(isThemeStyle(style)).toBe(true);
+      expect(readStyle(fakeStore({ [STYLE_STORAGE_KEY]: style }))).toBe(style);
+    }
+    expect(isThemeStyle('warm')).toBe(false);
+    expect(readStyle(fakeStore({ [STYLE_STORAGE_KEY]: 'warm' }))).toBe(DEFAULT_THEME_STYLE);
+    expect(readStyle(fakeStore({}, true))).toBe(DEFAULT_THEME_STYLE);
+  });
+
+  it('stores the chosen style without throwing on unavailable storage', () => {
+    const stored: Record<string, string> = {};
+    writeStyle(fakeStore(stored), 'mono');
+    expect(stored[STYLE_STORAGE_KEY]).toBe('mono');
+    expect(() => writeStyle(fakeStore({}, true), 'mono')).not.toThrow();
   });
 });

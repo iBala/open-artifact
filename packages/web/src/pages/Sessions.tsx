@@ -21,6 +21,7 @@ import {
 } from '../api.js';
 import { useAccount } from '../App.jsx';
 import { AiSettings } from '../components/AiSettings.js';
+import { AppearanceSettings } from '../components/AppearanceSettings.js';
 import { HostSettings } from '../components/HostSettings.js';
 import { WebhookSettings } from '../components/WebhookSettings.js';
 import { useAiStatus } from '../doc/collab/useAiStatus.js';
@@ -108,6 +109,8 @@ export function Sessions() {
           <ErrorNote onRetry={load}>Could not load your sessions.</ErrorNote>
         </div>
       )}
+
+      <AppearanceSettings />
 
       <Group title="Browsers">
         {loading && <LoadingRows />}

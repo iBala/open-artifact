@@ -37,9 +37,9 @@
 }
 .oa-dash-title {
   font-size: calc(24px * var(--oa-scale, 1));
-  font-weight: 650;
-  letter-spacing: -0.015em;
-  line-height: 1.2;
+  font-weight: 620;
+  letter-spacing: -0.025em;
+  line-height: 1.18;
   margin: 0;
 }
 .oa-dash-desc {
@@ -224,7 +224,8 @@
   background: var(--oa-surface);
   border: 1px solid var(--oa-hairline);
   border-radius: var(--oa-radius);
-  padding: calc(var(--oa-gap) + 2px);
+  box-shadow: 0 1px 2px rgb(15 17 21 / 0.03);
+  padding: calc(var(--oa-gap) + 4px);
 }
 .chart-flat .oa-dash-widget:not(.is-bare) {
   border-color: transparent;
@@ -448,9 +449,9 @@
 }
 .oa-dash-kpi-value {
   font-size: calc(30px * var(--oa-scale, 1));
-  font-weight: 650;
-  letter-spacing: -0.01em;
-  line-height: 1.1;
+  font-weight: 620;
+  letter-spacing: -0.03em;
+  line-height: 1.08;
   font-variant-numeric: tabular-nums;
   color: var(--oa-widget-color, var(--oa-text));
 }

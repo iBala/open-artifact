@@ -37,8 +37,78 @@ export type ThemePreference = 'system' | 'light' | 'dark';
 /** What is actually on screen. */
 export type Theme = 'light' | 'dark';
 
+/** Visual register across the app and its artifacts. */
+export type ThemeStyle = 'linear' | 'mono' | 'cupertino' | 'classic';
+
 /** Shared with the inline script in index.html. Keep the two in step. */
 export const THEME_STORAGE_KEY = 'oa.theme';
+export const STYLE_STORAGE_KEY = 'oa.style';
+
+export const DEFAULT_THEME_STYLE: ThemeStyle = 'linear';
+
+export interface ThemeStyleOption {
+  id: ThemeStyle;
+  name: string;
+  description: string;
+  preview: {
+    canvas: string;
+    sidebar: string;
+    ink: string;
+    line: string;
+    accent: string;
+  };
+}
+
+export const THEME_STYLES: readonly ThemeStyleOption[] = [
+  {
+    id: 'linear',
+    name: 'Linear',
+    description: 'Matte surfaces, crisp 1px hairlines, restrained indigo.',
+    preview: {
+      canvas: '#ffffff',
+      sidebar: '#fafafa',
+      ink: '#0f1115',
+      line: '#e6e8ec',
+      accent: '#5e6ad2',
+    },
+  },
+  {
+    id: 'mono',
+    name: 'Pure Mono',
+    description: 'Zero-color chrome; color reserved for status and @AI.',
+    preview: {
+      canvas: '#ffffff',
+      sidebar: '#fafafa',
+      ink: '#0f1115',
+      line: '#e6e8ec',
+      accent: '#111318',
+    },
+  },
+  {
+    id: 'cupertino',
+    name: 'Cupertino',
+    description: 'Pure neutral greys, softer radii, Apple-blue accent.',
+    preview: {
+      canvas: '#ffffff',
+      sidebar: '#f5f5f7',
+      ink: '#1d1d1f',
+      line: '#e5e5ea',
+      accent: '#0071e3',
+    },
+  },
+  {
+    id: 'classic',
+    name: 'Classic',
+    description: 'Original cool blue-grey sidebar and royal indigo.',
+    preview: {
+      canvas: '#ffffff',
+      sidebar: '#eef2f6',
+      ink: '#121419',
+      line: '#dbe1e8',
+      accent: '#3141f5',
+    },
+  },
+];
 
 const DARK_QUERY = '(prefers-color-scheme: dark)';
 
@@ -48,6 +118,9 @@ export interface ThemeApi {
   /** What that works out to right now. */
   theme: Theme;
   setPreference: (preference: ThemePreference) => void;
+  /** Active visual register (Linear, Pure Mono, Cupertino, Classic). */
+  style: ThemeStyle;
+  setStyle: (style: ThemeStyle) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -65,6 +138,10 @@ export interface PreferenceStore {
 
 export function isThemePreference(value: unknown): value is ThemePreference {
   return value === 'system' || value === 'light' || value === 'dark';
+}
+
+export function isThemeStyle(value: unknown): value is ThemeStyle {
+  return value === 'linear' || value === 'mono' || value === 'cupertino' || value === 'classic';
 }
 
 /**
@@ -102,6 +179,25 @@ export function writePreference(store: PreferenceStore | null, preference: Theme
   }
 }
 
+export function readStyle(store: PreferenceStore | null): ThemeStyle {
+  if (!store) return DEFAULT_THEME_STYLE;
+  try {
+    const stored = store.getItem(STYLE_STORAGE_KEY);
+    return isThemeStyle(stored) ? stored : DEFAULT_THEME_STYLE;
+  } catch {
+    return DEFAULT_THEME_STYLE;
+  }
+}
+
+export function writeStyle(store: PreferenceStore | null, style: ThemeStyle): void {
+  if (!store) return;
+  try {
+    store.setItem(STYLE_STORAGE_KEY, style);
+  } catch {
+    // Not remembering is a small loss; the choice still holds for this session.
+  }
+}
+
 // ---------------------------------------------------------------------------
 // The same rules, wired to the page
 // ---------------------------------------------------------------------------
@@ -130,6 +226,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [preference, setPreferenceState] = useState<ThemePreference>(() =>
     readPreference(storage()),
   );
+  const [style, setStyleState] = useState<ThemeStyle>(() => readStyle(storage()));
   const [systemDark, setSystemDark] = useState<boolean>(systemPrefersDark);
 
   // Only worth listening while the answer depends on it.
@@ -148,25 +245,26 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   const theme = resolveTheme(preference, systemDark);
 
-  // The attribute the stylesheet reads. Set on the html element rather than a
-  // wrapper so it also reaches things outside the React tree — the page
-  // background, native scrollbars, form controls.
-  //
-  // Before paint, not after. A plain effect would let the browser draw the
-  // control's indicator in its new position while the page was still the old
-  // colour — one frame of the switch looking half-done, on the one interaction
-  // whose entire job is changing the colour.
+  // The attributes the stylesheet reads. Set on the html element rather than a
+  // wrapper so they also reach things outside the React tree — the page
+  // background, native scrollbars, form controls, and dashboard observers.
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
-  }, [theme]);
+    document.documentElement.dataset.style = style;
+  }, [theme, style]);
 
   const setPreference = useCallback((next: ThemePreference) => {
     setPreferenceState(next);
     writePreference(storage(), next);
   }, []);
 
+  const setStyle = useCallback((next: ThemeStyle) => {
+    setStyleState(next);
+    writeStyle(storage(), next);
+  }, []);
+
   return (
-    <ThemeContext.Provider value={{ preference, theme, setPreference }}>
+    <ThemeContext.Provider value={{ preference, theme, setPreference, style, setStyle }}>
       {children}
     </ThemeContext.Provider>
   );
