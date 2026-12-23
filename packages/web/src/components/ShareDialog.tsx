@@ -75,6 +75,7 @@ export function ShareDialog({
       // The first share is what stamps the deadline, so this one has to report
       // back too or the bar never learns the artifact has one.
       onChanged({ isPublic: next.isPublic, expiresAt: next.expiresAt });
+      window.dispatchEvent(new CustomEvent('oa:artifacts-changed'));
       setEntry('');
     } catch (error) {
       setProblem(error instanceof ApiError ? error.message : 'That did not work.');
@@ -92,6 +93,7 @@ export function ShareDialog({
       // Every mutation here reports back, not just the public toggle: the
       // server may have moved the deadline as a side effect of something else.
       onChanged({ isPublic: next.isPublic, expiresAt: next.expiresAt });
+      window.dispatchEvent(new CustomEvent('oa:artifacts-changed'));
     } catch (error) {
       setProblem(error instanceof ApiError ? error.message : 'That did not work.');
     } finally {

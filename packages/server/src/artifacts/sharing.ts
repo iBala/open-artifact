@@ -756,6 +756,39 @@ export class SharingService {
       .filter((artifact) => artifact.ownerId !== user.id)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
+
+  /**
+   * Which of the given artifact ids are shared with anybody directly (public
+   * link, named person, domain, or workspace). Used by GET /api/artifacts to
+   * mark shared items in the sidebar and home list.
+   */
+  sharedArtifactIds(ids: string[]): Set<string> {
+    const out = new Set<string>();
+    if (ids.length === 0) return out;
+
+    for (const row of this.db
+      .select({ id: artifacts.id, isPublic: artifacts.isPublic, workspaceRole: artifacts.workspaceRole })
+      .from(artifacts)
+      .where(inArray(artifacts.id, ids))
+      .all()) {
+      if (row.isPublic === 1 || row.workspaceRole !== null) out.add(row.id);
+    }
+    for (const row of this.db
+      .select({ artifactId: artifactShares.artifactId })
+      .from(artifactShares)
+      .where(inArray(artifactShares.artifactId, ids))
+      .all()) {
+      out.add(row.artifactId);
+    }
+    for (const row of this.db
+      .select({ artifactId: artifactDomainShares.artifactId })
+      .from(artifactDomainShares)
+      .where(inArray(artifactDomainShares.artifactId, ids))
+      .all()) {
+      out.add(row.artifactId);
+    }
+    return out;
+  }
 }
 
 /** Accepts "@example.com", "Example.com" and "https://example.com". */

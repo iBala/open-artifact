@@ -149,7 +149,8 @@ export function Home({
               title={artifact.title}
               type={artifact.type}
               updatedAt={artifact.updatedAt}
-              trailing={artifact.isPublic === 1 ? <Badge tone="accent">Public</Badge> : null}
+              isPublic={artifact.isPublic === 1}
+              shared={Boolean(artifact.shared)}
               onDelete={() => {
                 setDeleteError(null);
                 setDeleting(artifact);
@@ -234,7 +235,8 @@ function Row({
   type,
   updatedAt,
   byline,
-  trailing,
+  isPublic = false,
+  shared = false,
   onDelete,
   index,
 }: {
@@ -244,13 +246,25 @@ function Row({
   type: ArtifactType;
   updatedAt: string;
   byline?: string;
-  trailing?: React.ReactNode;
+  isPublic?: boolean;
+  shared?: boolean;
   onDelete?: () => void;
   index: number;
 }) {
   const folders = useFolders();
   const folderId = folders.folderOf(id);
   const folder = folderId ? folders.listing.folders.find((candidate) => candidate.id === folderId) : undefined;
+  const folderShared = (() => {
+    let cur = folder;
+    const seen = new Set<string>();
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      if (cur.shared) return true;
+      cur = cur.parentId ? folders.listing.folders.find((f) => f.id === cur!.parentId) : undefined;
+    }
+    return false;
+  })();
+  const isShared = shared || folderShared;
 
   return (
     <li
@@ -284,7 +298,21 @@ function Row({
           </span>
         )}
 
-        {trailing}
+        {isPublic ? (
+          <Badge tone="accent">
+            <span className="inline-flex items-center gap-1">
+              <Glyph name="share" size={10} />
+              Public
+            </span>
+          </Badge>
+        ) : isShared ? (
+          <Badge>
+            <span className="inline-flex items-center gap-1">
+              <Glyph name="share" size={10} />
+              Shared
+            </span>
+          </Badge>
+        ) : null}
 
         <span className="shrink-0 text-[11.5px] tabular-nums text-ink-3">
           <RelativeTime iso={updatedAt} />

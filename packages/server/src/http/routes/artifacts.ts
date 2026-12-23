@@ -140,10 +140,13 @@ export function registerArtifactRoutes(app: Hono<AppEnv>, context: AppContext): 
   app.get('/api/artifacts', requireUser, (c) => {
     const userId = currentUser(c).id;
     const starred = artifacts.starredArtifactIdsFor(userId);
+    const owned = artifacts.listOwnedBy(userId, callerOf(c).workspace?.id);
+    const sharedIds = sharing.sharedArtifactIds(owned.map((artifact) => artifact.id));
     return c.json({
-      artifacts: artifacts.listOwnedBy(userId, callerOf(c).workspace?.id).map((artifact) => ({
+      artifacts: owned.map((artifact) => ({
         ...withUrl(artifact, config.baseUrl),
         starred: starred.has(artifact.id),
+        shared: artifact.isPublic === 1 || sharedIds.has(artifact.id),
       })),
     });
   });

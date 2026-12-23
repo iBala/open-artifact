@@ -123,6 +123,22 @@ function Sidebar({
   };
   const { unread, setUnread } = useNotificationPolling(openNotificationArtifact, bellOpen);
   const ownedIds = new Set(data.mine.map((artifact) => artifact.id));
+  const sharedFolderIds = new Set<string>();
+  {
+    const byId = new Map(folders.listing.folders.map((f) => [f.id, f]));
+    for (const folder of folders.listing.folders) {
+      let cur: typeof folder | undefined = folder;
+      const seen = new Set<string>();
+      while (cur && !seen.has(cur.id)) {
+        seen.add(cur.id);
+        if (cur.shared) {
+          sharedFolderIds.add(folder.id);
+          break;
+        }
+        cur = cur.parentId ? byId.get(cur.parentId) : undefined;
+      }
+    }
+  }
   // Only somebody who has not connected an assistant yet gets the nudge.
   const notConnected = user.connectedApps.length === 0;
 
@@ -157,23 +173,30 @@ function Sidebar({
   const mine = data.mine.filter(unfiled);
   const shared = data.shared.filter((artifact) => unfiled(artifact) && !inSharedFolder.has(artifact.id));
 
-  const row = (artifact: ArtifactSummary, options: { subtitle?: string; depth?: number } = {}): React.ReactNode => (
-    <Fragment key={artifact.id}>
-      <ArtifactLink
-        artifact={artifact}
-        subtitle={options.subtitle}
-        depth={options.depth ?? 0}
-        active={path === `/a/${artifact.slug}`}
-        starred={stars.isStarred(artifact.id)}
-        onToggleStar={() => stars.toggle(artifact.id)}
-        onDelete={ownedIds.has(artifact.id) ? () => setDeleting(artifact) : undefined}
-      />
-      {(options.depth ?? 0) < 6 &&
-        (tree[artifact.id] ?? []).map((child) =>
-          row(known.get(child.id)?.artifact ?? summaryOf(child), { depth: (options.depth ?? 0) + 1 }),
-        )}
-    </Fragment>
-  );
+  const row = (artifact: ArtifactSummary, options: { subtitle?: string; depth?: number } = {}): React.ReactNode => {
+    const folderId = folders.folderOf(artifact.id);
+    const isShared =
+      ownedIds.has(artifact.id) &&
+      (Boolean(artifact.shared) || artifact.isPublic === 1 || (folderId !== null && sharedFolderIds.has(folderId)));
+    return (
+      <Fragment key={artifact.id}>
+        <ArtifactLink
+          artifact={artifact}
+          subtitle={options.subtitle}
+          depth={options.depth ?? 0}
+          active={path === `/a/${artifact.slug}`}
+          starred={stars.isStarred(artifact.id)}
+          shared={isShared}
+          onToggleStar={() => stars.toggle(artifact.id)}
+          onDelete={ownedIds.has(artifact.id) ? () => setDeleting(artifact) : undefined}
+        />
+        {(options.depth ?? 0) < 6 &&
+          (tree[artifact.id] ?? []).map((child) =>
+            row(known.get(child.id)?.artifact ?? summaryOf(child), { depth: (options.depth ?? 0) + 1 }),
+          )}
+      </Fragment>
+    );
+  };
 
   if (collapsed) {
     return (
@@ -514,6 +537,7 @@ function ArtifactLink({
   depth,
   active,
   starred = false,
+  shared = false,
   onToggleStar,
   onDelete,
 }: {
@@ -522,6 +546,7 @@ function ArtifactLink({
   depth: number;
   active: boolean;
   starred?: boolean;
+  shared?: boolean;
   onToggleStar?: () => void;
   onDelete?: () => void;
 }) {
@@ -548,8 +573,19 @@ function ArtifactLink({
         <span style={{ width: depth === 0 ? 10 : 18 + depth * 14 }} className="shrink-0" aria-hidden="true" />
         <TypeIcon type={artifact.type} />
         <span className="min-w-0 flex-1">
-          <span className={['block truncate text-[13.5px] leading-[1.35]', active ? 'font-medium' : ''].join(' ')}>
-            {artifact.title}
+          <span className="flex items-center gap-1.5">
+            <span className={['truncate text-[13.5px] leading-[1.35]', active ? 'font-medium' : ''].join(' ')}>
+              {artifact.title}
+            </span>
+            {shared && (
+              <span
+                title={artifact.isPublic === 1 ? 'Public link' : 'Shared'}
+                className="shrink-0 text-ink-3"
+              >
+                <Glyph name="share" size={11} />
+                <span className="sr-only">(shared)</span>
+              </span>
+            )}
           </span>
           {subtitle && <span className="block truncate text-[11px] text-ink-3">{subtitle}</span>}
         </span>

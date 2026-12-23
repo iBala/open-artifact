@@ -72,6 +72,11 @@ export interface ArtifactSummary {
   /** The full viewing URL, so no client has to know how to build one. */
   url: string;
   /**
+   * True when this artifact is shared with anyone (public link, people, domain,
+   * or workspace). Sent on the owner's listing so the UI can show a shared icon.
+   */
+  shared?: boolean;
+  /**
    * Whether the person asking has starred it. Present only on the responses a
    * signed-in person reads in the web app — the two listings and the by-slug
    * read. Absent (undefined) on the CLI and MCP responses, where a private
