@@ -37,9 +37,18 @@ import {
 import { newId } from '../ids.js';
 import { nowIso } from '../time.js';
 import { normaliseEmail, isValidEmail, domainOf } from '../auth/email-address.js';
-import { mentionedAddresses, type MentionCandidate } from './mentions.js';
+import { mentionedAddresses, assignedAddresses, type MentionCandidate } from './mentions.js';
 
-export type NotificationType = 'share' | 'mention' | 'reply' | 'access-request';
+export type NotificationType =
+  | 'share'
+  | 'mention'
+  | 'reply'
+  | 'access-request'
+  | 'comment'
+  | 'suggestion'
+  | 'assigned'
+  | 'deleted'
+  | 'permission-change';
 
 export interface NotificationView {
   id: string;
@@ -166,6 +175,7 @@ export class NotificationService {
     shareBudget?: () => boolean;
   }): MentionOutcome {
     const named = mentionedAddresses(input.comment.body);
+    const assigned = new Set(assignedAddresses(input.comment.body));
     const outcome: MentionOutcome = { notified: [], shared: [], awaitingAccess: [] };
 
     for (const address of named) {
@@ -173,7 +183,7 @@ export class NotificationService {
       // whose comment is already saved. Worst case one mention is lost, which
       // is the trade the module contract at the top of this file already made.
       try {
-        this.handleMention(input, address, outcome);
+        this.handleMention(input, address, outcome, assigned.has(address) ? 'assigned' : 'mention');
       } catch {
         // Logged nowhere on purpose: there is no logger here, and the failure
         // repeats visibly the next time the same address is named.
@@ -195,6 +205,7 @@ export class NotificationService {
     },
     address: string,
     outcome: MentionOutcome,
+    bellType: 'mention' | 'assigned' = 'mention',
   ): void {
     // Naming yourself is not a notification.
     if (address === input.author.email) return;
@@ -213,7 +224,7 @@ export class NotificationService {
       // their bell; either way they get the email, because being shared
       // something and not yet having signed in is the ordinary case here and
       // an email is exactly how they find out about it.
-      if (knownUser && !knownUser.deletedAt) this.mentionBell(input, knownUser.id, false);
+      if (knownUser && !knownUser.deletedAt) this.mentionBell(input, knownUser.id, false, bellType);
       outcome.notified.push(address);
       return;
     }
@@ -228,7 +239,7 @@ export class NotificationService {
       }
 
       this.recordMention(input, address, knownUser?.id ?? null);
-      if (knownUser && !knownUser.deletedAt) this.mentionBell(input, knownUser.id, false);
+      if (knownUser && !knownUser.deletedAt) this.mentionBell(input, knownUser.id, false, bellType);
       outcome.notified.push(address);
       outcome.shared.push(address);
       return;
@@ -266,12 +277,12 @@ export class NotificationService {
       // Anybody can already read this page, so holding the mention would be
       // pointing at an open door. They are told now; what still waits on the
       // owner is the right to comment.
-      if (knownUser && !knownUser.deletedAt) this.mentionBell(input, knownUser.id, false);
+      if (knownUser && !knownUser.deletedAt) this.mentionBell(input, knownUser.id, false, bellType);
       outcome.notified.push(address);
     } else {
       // Held, not sent. Pointing somebody at a document they cannot open is
       // worse than saying nothing until they can.
-      if (knownUser && !knownUser.deletedAt) this.mentionBell(input, knownUser.id, true);
+      if (knownUser && !knownUser.deletedAt) this.mentionBell(input, knownUser.id, true, bellType);
       outcome.awaitingAccess.push(address);
     }
   }
@@ -323,10 +334,11 @@ export class NotificationService {
     },
     userId: string,
     held: boolean,
+    type: 'mention' | 'assigned' = 'mention',
   ): void {
     this.notify({
       userId,
-      type: 'mention',
+      type,
       actorUserId: input.author.id,
       artifactId: input.artifact.id,
       threadId: input.comment.threadId,
@@ -384,6 +396,75 @@ export class NotificationService {
       threadId: null,
       commentId: null,
       held: false,
+    });
+  }
+
+  /** Tells an artifact's owner that somebody else commented or suggested an edit. */
+  notifyOwnerActivity(input: {
+    artifact: { id: string; ownerId: string };
+    author: UserRow;
+    threadId: string | null;
+    commentId: string | null;
+    kind: 'comment' | 'suggestion';
+  }): void {
+    if (input.artifact.ownerId === input.author.id) return;
+    if (input.commentId) {
+      const mentioned = this.db
+        .select()
+        .from(commentMentions)
+        .where(eq(commentMentions.commentId, input.commentId))
+        .all()
+        .some((m) => m.userId === input.artifact.ownerId);
+      if (mentioned) return;
+    }
+    this.notify({
+      userId: input.artifact.ownerId,
+      type: input.kind,
+      actorUserId: input.author.id,
+      artifactId: input.artifact.id,
+      threadId: input.threadId,
+      commentId: input.commentId,
+      held: false,
+    });
+  }
+
+  /** Tells an owner that somebody else deleted their document. */
+  notifyDeleted(input: {
+    ownerId: string;
+    actorUserId: string | null;
+    title: string;
+  }): void {
+    if (input.actorUserId && input.actorUserId === input.ownerId) return;
+    this.notify({
+      userId: input.ownerId,
+      type: 'deleted',
+      actorUserId: input.actorUserId,
+      artifactId: null,
+      threadId: null,
+      commentId: null,
+      held: false,
+      detail: JSON.stringify({ title: input.title }),
+    });
+  }
+
+  /** Tells an owner or collaborator that sharing permissions on a doc or folder changed. */
+  notifyPermissionChange(input: {
+    recipientUserId: string;
+    actorUserId: string | null;
+    artifactId: string | null;
+    targetName: string;
+    change: string;
+  }): void {
+    if (input.actorUserId && input.actorUserId === input.recipientUserId) return;
+    this.notify({
+      userId: input.recipientUserId,
+      type: 'permission-change',
+      actorUserId: input.actorUserId,
+      artifactId: input.artifactId,
+      threadId: null,
+      commentId: null,
+      held: false,
+      detail: JSON.stringify({ targetName: input.targetName, change: input.change }),
     });
   }
 
@@ -548,6 +629,21 @@ export class NotificationService {
     return result.changes > 0;
   }
 
+  markBatchRead(userId: string, ids: string[]): number {
+    if (ids.length === 0) return 0;
+    return this.db
+      .update(notifications)
+      .set({ readAt: nowIso() })
+      .where(
+        and(
+          eq(notifications.userId, userId),
+          inArray(notifications.id, ids),
+          isNull(notifications.readAt),
+        ),
+      )
+      .run().changes;
+  }
+
   markAllRead(userId: string): number {
     return this.db
       .update(notifications)
@@ -568,6 +664,7 @@ export class NotificationService {
     threadId: string | null;
     commentId: string | null;
     held: boolean;
+    detail?: string | null;
   }): void {
     this.db
       .insert(notifications)
@@ -575,6 +672,7 @@ export class NotificationService {
         id: newId('ntf'),
         userId: input.userId,
         type: input.type,
+        detail: input.detail ?? null,
         actorUserId: input.actorUserId,
         artifactId: input.artifactId,
         threadId: input.threadId,
@@ -594,8 +692,9 @@ export class NotificationService {
       ? this.db.select().from(artifacts).where(eq(artifacts.id, row.artifactId)).get()
       : undefined;
 
+    const parsed = parseDetail(row.detail);
     const who = actor && !actor.deletedAt ? (actor.displayName ?? actor.email) : 'Somebody';
-    const what = artifact?.title ?? 'an artifact';
+    const what = artifact?.title ?? parsed.title ?? parsed.targetName ?? 'an artifact';
 
     return {
       id: row.id,
@@ -616,14 +715,34 @@ export class NotificationService {
   }
 }
 
+function parseDetail(raw: string | null | undefined): { title?: string; targetName?: string; change?: string } {
+  if (!raw) return {};
+  try {
+    const value = JSON.parse(raw) as unknown;
+    return value && typeof value === 'object' ? (value as { title?: string; targetName?: string; change?: string }) : {};
+  } catch {
+    return {};
+  }
+}
+
 function summarise(type: NotificationType, who: string, what: string): string {
   switch (type) {
     case 'share':
       return `${who} shared ${what} with you`;
     case 'mention':
       return `${who} mentioned you on ${what}`;
+    case 'assigned':
+      return `${who} assigned you a comment on ${what}`;
     case 'reply':
       return `${who} replied on ${what}`;
+    case 'comment':
+      return `${who} commented on ${what}`;
+    case 'suggestion':
+      return `${who} suggested an edit on ${what}`;
+    case 'deleted':
+      return `${who} deleted ${what}`;
+    case 'permission-change':
+      return `${who} changed sharing permissions on ${what}`;
     case 'access-request':
       return `${who} wants to add somebody to ${what}`;
   }

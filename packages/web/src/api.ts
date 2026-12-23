@@ -276,7 +276,16 @@ export interface PersonShare {
 
 export interface NotificationView {
   id: string;
-  type: 'share' | 'mention' | 'reply' | 'access-request';
+  type:
+    | 'share'
+    | 'mention'
+    | 'reply'
+    | 'access-request'
+    | 'comment'
+    | 'suggestion'
+    | 'assigned'
+    | 'deleted'
+    | 'permission-change';
   createdAt: string;
   read: boolean;
   actor: { email: string; displayName: string | null } | null;
@@ -902,6 +911,9 @@ export const endpoints = {
 
   markNotificationRead: (id: string) =>
     api<void>(`/api/notifications/${id}/read`, { method: 'POST' }),
+
+  markNotificationsBatchRead: (ids: string[]) =>
+    api<{ marked: number }>('/api/notifications/read-batch', post({ ids })),
 
   markAllNotificationsRead: () =>
     api<{ marked: number }>('/api/notifications/read-all', { method: 'POST' }),

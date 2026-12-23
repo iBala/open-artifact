@@ -339,6 +339,16 @@ const editDoc: McpTool = {
       throw error;
     }
 
+    if (!result.dryRun && mode === 'suggest' && result.suggestionIds.length > 0) {
+      ctx.notifications.notifyOwnerActivity({
+        artifact,
+        author: ctx.user,
+        threadId: threadId ?? null,
+        commentId: null,
+        kind: 'suggestion',
+      });
+    }
+
     const what = result.dryRun
       ? `Dry run: the batch is valid and would make ${result.applied} change(s). Nothing was changed.`
       : mode === 'suggest'

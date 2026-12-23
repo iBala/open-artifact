@@ -42,9 +42,11 @@ export function useSharedFolders(refreshKey: string): SharedFolderListing | null
 export function SharedFoldersSection({
   listing,
   renderArtifact,
+  embedded = false,
 }: {
   listing: SharedFolderListing;
   renderArtifact: (artifact: SharedArtifact, depth: number) => React.ReactNode;
+  embedded?: boolean;
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(readExpanded);
   const setOpen = useCallback((folderId: string, open: boolean) => {
@@ -67,26 +69,32 @@ export function SharedFoldersSection({
   const owners = new Map(listing.folders.map((folder) => [folder.id, folder.ownerName ?? folder.ownerEmail]));
   const tree = buildTree(listing.folders);
 
+  const treeView = (
+    <div role="tree" aria-label="Folders shared with you" className="flex flex-col">
+      {tree.map((node) => (
+        <SharedFolderRow
+          key={node.folder.id}
+          node={node}
+          owner={owners.get(node.folder.id) ?? null}
+          listing={listing}
+          byId={byId}
+          expanded={expanded}
+          setOpen={setOpen}
+          renderArtifact={renderArtifact}
+        />
+      ))}
+    </div>
+  );
+
+  if (embedded) return treeView;
+
   return (
     <section className="mt-4">
       <div className="flex items-center gap-1.5 px-2.5 py-1">
         <h2 className="text-[11px] font-semibold uppercase tracking-[0.09em] text-ink-3">Shared folders</h2>
         <span className="text-[11px] tabular-nums text-ink-3">{tree.length}</span>
       </div>
-      <div role="tree" aria-label="Folders shared with you" className="flex flex-col">
-        {tree.map((node) => (
-          <SharedFolderRow
-            key={node.folder.id}
-            node={node}
-            owner={owners.get(node.folder.id) ?? null}
-            listing={listing}
-            byId={byId}
-            expanded={expanded}
-            setOpen={setOpen}
-            renderArtifact={renderArtifact}
-          />
-        ))}
-      </div>
+      {treeView}
     </section>
   );
 }

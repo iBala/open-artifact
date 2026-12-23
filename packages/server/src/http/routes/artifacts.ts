@@ -193,8 +193,14 @@ export function registerArtifactRoutes(app: Hono<AppEnv>, context: AppContext): 
         'Deleting is permanent. Repeat the request with ?confirm=true to go ahead.',
       );
     }
+    const actor = actorOf(currentCaller(c));
     // Announces artifact.deleted; open live connections close (a subscriber).
-    artifacts.delete(artifact.id, actorOf(currentCaller(c)));
+    artifacts.delete(artifact.id, actor);
+    context.notifications.notifyDeleted({
+      ownerId: artifact.ownerId,
+      actorUserId: actor.userId,
+      title: artifact.title,
+    });
     return c.body(null, 204);
   });
 

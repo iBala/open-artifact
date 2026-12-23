@@ -36,16 +36,28 @@ export function attachSubscribers(bus: EventBus, deps: SubscriberDeps): void {
 
   // A person given access hears about it, and anything held for their
   // address (a mention made before they could see the doc) goes out now.
+  // If somebody else changed sharing on an owner's doc, the owner hears too.
   bus.on('share.changed', (event) => {
+    const artifact = deps.artifacts.get(event.data.artifactId);
     const person = event.data.person;
-    if (!person) return;
-    if (person.userId && event.actor.userId) {
-      const actor = deps.db.select().from(users).where(eq(users.id, event.actor.userId)).get();
-      if (actor) {
-        deps.notifications.notifyShare({ recipientUserId: person.userId, actor, artifactId: event.data.artifactId });
+    if (person) {
+      if (person.userId && event.actor.userId) {
+        const actor = deps.db.select().from(users).where(eq(users.id, event.actor.userId)).get();
+        if (actor) {
+          deps.notifications.notifyShare({ recipientUserId: person.userId, actor, artifactId: event.data.artifactId });
+        }
       }
+      deps.notifications.releaseHeldFor(person.email, event.data.artifactId);
     }
-    deps.notifications.releaseHeldFor(person.email, event.data.artifactId);
+    if (event.actor.userId && artifact.ownerId !== event.actor.userId) {
+      deps.notifications.notifyPermissionChange({
+        recipientUserId: artifact.ownerId,
+        actorUserId: event.actor.userId,
+        artifactId: artifact.id,
+        targetName: artifact.title,
+        change: event.data.change,
+      });
+    }
   });
 
   // Everybody with it open hears a comment was written (an embed tells its host).
@@ -58,17 +70,29 @@ export function attachSubscribers(bus: EventBus, deps: SubscriberDeps): void {
     });
   });
 
-  // Everybody already on a thread hears about a reply to it.
+  // Everybody already on a thread hears about a reply, and the artifact owner
+  // hears about new comments/replies on their own documents.
   bus.on('comment.created', (event) => {
-    if (!event.data.isReply || !event.actor.userId) return;
+    if (!event.actor.userId) return;
     const author = deps.db.select().from(users).where(eq(users.id, event.actor.userId)).get();
     if (!author) return;
-    deps.notifications.notifyReply({
-      comment: { id: event.data.commentId, threadId: event.data.threadId },
-      artifact: deps.artifacts.get(event.data.artifactId),
-      author,
-      participantIds: deps.comments.participantsOn(event.data.threadId),
-    });
+    const artifact = deps.artifacts.get(event.data.artifactId);
+    if (event.data.isReply) {
+      deps.notifications.notifyReply({
+        comment: { id: event.data.commentId, threadId: event.data.threadId },
+        artifact,
+        author,
+        participantIds: [...deps.comments.participantsOn(event.data.threadId), artifact.ownerId],
+      });
+    } else {
+      deps.notifications.notifyOwnerActivity({
+        artifact,
+        author,
+        threadId: event.data.threadId,
+        commentId: event.data.commentId,
+        kind: 'comment',
+      });
+    }
   });
 
   // @agent queues the thread for the writer's own connected agent; @AI asks

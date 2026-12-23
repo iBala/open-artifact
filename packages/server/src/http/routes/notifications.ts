@@ -30,6 +30,14 @@ export function registerNotificationRoutes(app: Hono<AppEnv>, context: AppContex
     return c.body(null, 204);
   });
 
+  app.post('/api/notifications/read-batch', requireUser, async (c) => {
+    const body = await readJson(c.req.raw);
+    const ids = Array.isArray(body.ids)
+      ? body.ids.filter((id): id is string => typeof id === 'string' && id.length > 0)
+      : [];
+    return c.json({ marked: notifications.markBatchRead(currentUser(c).id, ids) });
+  });
+
   app.post('/api/notifications/read-all', requireUser, (c) => {
     return c.json({ marked: notifications.markAllRead(currentUser(c).id) });
   });

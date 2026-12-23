@@ -35,6 +35,23 @@ export function mentionedAddresses(body: string): string[] {
 }
 
 /**
+ * Addresses explicitly assigned in a comment body, e.g.
+ * "assign @alice@example.com", "assigned to @alice@example.com", or "/assign @alice@example.com".
+ */
+export function assignedAddresses(body: string): string[] {
+  const found = new Set<string>();
+
+  for (const match of body.matchAll(
+    /(?:^|[\s(])\/?assign(?:ed)?(?:\s+to)?\s+@([^\s@]+@[^\s@]+\.[^\s@]+?)(?=[\s.,;:!?)\]]|$)/gi,
+  )) {
+    const address = match[1];
+    if (address) found.add(normaliseEmail(address));
+  }
+
+  return [...found];
+}
+
+/**
  * Who may be named on an artifact.
  *
  * The people it is explicitly shared with, plus anybody who has already

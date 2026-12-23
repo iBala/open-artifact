@@ -726,8 +726,14 @@ export const notifications = sqliteTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
 
-    /** 'share', 'mention', 'reply' or 'access-request'. */
+    /**
+     * 'share', 'mention', 'reply', 'access-request', 'comment', 'suggestion',
+     * 'assigned', 'deleted', or 'permission-change'.
+     */
     type: text('type').notNull(),
+
+    /** Optional JSON payload (e.g. deleted doc title, folder name, permission detail). */
+    detail: text('detail'),
 
     /** Whoever caused it. Null once their account is closed. */
     actorUserId: text('actor_user_id').references(() => users.id, { onDelete: 'set null' }),

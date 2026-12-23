@@ -46,12 +46,17 @@ function readExpanded(): Set<string> {
 }
 
 export function FoldersSection({
+  title = 'My Folders',
   renderArtifact,
   onNewDoc,
+  children,
 }: {
+  title?: string;
   /** Draws a filed artifact's row, or nothing if it is not one this person can see. */
   renderArtifact: (artifactId: string, depth: number) => React.ReactNode;
   onNewDoc: (folderId: string) => void;
+  /** Root-level unfiled documents owned by this user, shown inside the root folder. */
+  children?: React.ReactNode;
 }) {
   const folders = useFolders();
   const [expanded, setExpanded] = useState<Set<string>>(readExpanded);
@@ -90,9 +95,9 @@ export function FoldersSection({
           'group/header flex items-center gap-1.5 rounded-[--radius-sm] py-1 pl-2.5 pr-1',
           rootDrop ? 'bg-accent-wash' : '',
         ].join(' ')}
-        // Dropping a folder on the header takes it back to the top level.
+        // Dropping a folder or artifact on the root header moves it to the top level.
         onDragOver={(event) => {
-          if (!event.dataTransfer.types.includes(FOLDER_DRAG)) return;
+          if (!event.dataTransfer.types.includes(FOLDER_DRAG) && !isArtifactDrag(event)) return;
           event.preventDefault();
           setRootDrop(true);
         }}
@@ -100,10 +105,15 @@ export function FoldersSection({
         onDrop={(event) => {
           setRootDrop(false);
           const folderId = event.dataTransfer.getData(FOLDER_DRAG);
-          if (folderId) folders.moveFolder(folderId, null);
+          if (folderId) {
+            folders.moveFolder(folderId, null);
+            return;
+          }
+          const artifactId = event.dataTransfer.getData(ARTIFACT_DRAG);
+          if (artifactId) folders.fileArtifact(artifactId, null);
         }}
       >
-        <h2 className="flex-1 text-[11px] font-semibold uppercase tracking-[0.09em] text-ink-3">Folders</h2>
+        <h2 className="flex-1 text-[11px] font-semibold uppercase tracking-[0.09em] text-ink-3">{title}</h2>
         <button
           type="button"
           onClick={() => void newFolder(null)}
@@ -124,7 +134,7 @@ export function FoldersSection({
         </div>
       )}
 
-      <div role="tree" aria-label="Folders" className="flex flex-col">
+      <div role="tree" aria-label={title} className="flex flex-col">
         {tree.map((node) => (
           <FolderRow
             key={node.folder.id}
@@ -141,6 +151,8 @@ export function FoldersSection({
           />
         ))}
       </div>
+
+      {children && <div className="flex flex-col gap-px">{children}</div>}
 
       <button
         type="button"

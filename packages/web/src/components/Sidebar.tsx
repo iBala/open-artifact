@@ -17,7 +17,11 @@ import { type ArtifactSummary, type SharedArtifact } from '../api.js';
 import { TYPE_LETTER } from '../type-letter.js';
 import type { ArtifactType } from '@open-artifact/shared';
 import { Button, Dialog, Spinner } from './primitives.js';
-import { NotificationsButton, NotificationsPanel } from './Notifications.js';
+import {
+  NotificationsIconButton,
+  NotificationsPanel,
+  useNotificationPolling,
+} from './Notifications.js';
 import { endpoints } from '../api.js';
 import { useStars } from '../stars.js';
 import { ThemeControl } from './ThemeControl.js';
@@ -113,6 +117,11 @@ function Sidebar({
   const newDoc = useNewDoc(data.refresh ?? noop);
   const newDashboard = useNewDashboard(data.refresh ?? noop);
   const [deleting, setDeleting] = useState<ArtifactSummary | null>(null);
+  const [bellOpen, setBellOpen] = useState(false);
+  const openNotificationArtifact = (slug: string, threadId: string | null) => {
+    navigate(threadId ? `/a/${slug}?thread=${threadId}` : `/a/${slug}`);
+  };
+  const { unread, setUnread } = useNotificationPolling(openNotificationArtifact, bellOpen);
   const ownedIds = new Set(data.mine.map((artifact) => artifact.id));
   // Only somebody who has not connected an assistant yet gets the nudge.
   const notConnected = user.connectedApps.length === 0;
@@ -178,6 +187,11 @@ function Sidebar({
         >
           <PanelIcon />
         </button>
+        <NotificationsIconButton
+          unread={unread}
+          open={bellOpen}
+          onToggle={() => setBellOpen((wasOpen) => !wasOpen)}
+        />
         <NewMenuButton
           compact
           busyLabel={newDoc.busy ? 'Making a doc…' : newDashboard.busy ? 'Making a dashboard…' : null}
@@ -186,9 +200,20 @@ function Sidebar({
           onNewDeck={() => requestNewDeck()}
           onImport={() => requestNewDoc({ folderId: null, onCreated: data.refresh ?? noop, mode: 'import' })}
         />
+        {bellOpen && (
+          <NotificationsPanel
+            anchorClass="top-10 left-[calc(100%+8px)]"
+            onCountChanged={setUnread}
+            onClose={() => setBellOpen(false)}
+            onOpenArtifact={openNotificationArtifact}
+          />
+        )}
       </aside>
     );
   }
+
+  const sharedFolderCount = sharedFolders?.folders.length ?? 0;
+  const totalSharedCount = shared.length + sharedFolderCount;
 
   return (
     // z-10: the notifications panel pops out of this sidebar over the content
@@ -215,6 +240,11 @@ function Sidebar({
             </span>
           </span>
         </Link>
+        <NotificationsIconButton
+          unread={unread}
+          open={bellOpen}
+          onToggle={() => setBellOpen((wasOpen) => !wasOpen)}
+        />
         <button
           type="button"
           onClick={onToggle}
@@ -225,6 +255,14 @@ function Sidebar({
           <PanelIcon />
         </button>
       </div>
+      {bellOpen && (
+        <NotificationsPanel
+          anchorClass="top-12 left-[calc(100%+8px)]"
+          onCountChanged={setUnread}
+          onClose={() => setBellOpen(false)}
+          onOpenArtifact={openNotificationArtifact}
+        />
+      )}
       <WorkspaceSwitcher />
 
       <nav aria-label="Workspace" className="oa-scroll flex-1 overflow-y-auto px-2.5 pb-3">
@@ -265,25 +303,27 @@ function Sidebar({
         )}
 
         <FoldersSection
+          title="My Folders"
           onNewDoc={(folderId) => void newDoc.create(folderId)}
           renderArtifact={(artifactId, depth) => {
             const entry = known.get(artifactId);
             return entry ? row(entry.artifact, { subtitle: entry.subtitle, depth }) : null;
           }}
-        />
-
-        {sharedFolders && (
-          <SharedFoldersSection listing={sharedFolders} renderArtifact={(artifact, depth) => row(artifact, { depth })} />
-        )}
-
-        <Section title="Yours" count={mine.length} loading={data.loading} unfileOnDrop>
+        >
           {mine.map((artifact) => row(artifact))}
           {!data.loading && data.mine.length === 0 && <Nothing>Nothing published yet</Nothing>}
-        </Section>
+        </FoldersSection>
 
-        <Section title="Shared with you" count={shared.length} loading={data.loading} unfileOnDrop>
+        <Section title="Shared with me" count={totalSharedCount} loading={data.loading} unfileOnDrop>
+          {sharedFolders && (
+            <SharedFoldersSection
+              embedded
+              listing={sharedFolders}
+              renderArtifact={(artifact, depth) => row(artifact, { depth })}
+            />
+          )}
           {shared.map((artifact) => row(artifact, { subtitle: artifact.ownerName ?? artifact.ownerEmail ?? undefined }))}
-          {!data.loading && data.shared.length === 0 && <Nothing>Nothing yet</Nothing>}
+          {!data.loading && totalSharedCount === 0 && <Nothing>Nothing yet</Nothing>}
         </Section>
       </nav>
 
@@ -730,31 +770,8 @@ function SparkIcon() {
 function AccountRow() {
   const { user, signOut } = useAccount();
   const { navigate, path } = useRouter();
-  const [bellOpen, setBellOpen] = useState(false);
-  const [unread, setUnread] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
-
-  // Polled rather than pushed. A live connection for a count that changes a few
-  // times a day is a lot of moving parts to keep working; a request every half
-  // minute is not.
-  useEffect(() => {
-    let alive = true;
-
-    const check = () => {
-      endpoints
-        .notifications()
-        .then((response) => alive && setUnread(response.unread))
-        .catch(() => undefined);
-    };
-
-    check();
-    const timer = setInterval(check, 30_000);
-    return () => {
-      alive = false;
-      clearInterval(timer);
-    };
-  }, [bellOpen]);
 
   // The settings menu closes when you click away from it or press Escape, the
   // way a menu is expected to. Bound only while it is open.
@@ -778,22 +795,6 @@ function AccountRow() {
 
   return (
     <div className="relative shrink-0 border-t border-line-2 px-2.5 py-2">
-      <NotificationsButton
-        unread={unread}
-        open={bellOpen}
-        onToggle={() => setBellOpen((wasOpen) => !wasOpen)}
-      />
-
-      {bellOpen && (
-        <NotificationsPanel
-          onCountChanged={setUnread}
-          onClose={() => setBellOpen(false)}
-          onOpenArtifact={(slug, threadId) => {
-            navigate(threadId ? `/a/${slug}?thread=${threadId}` : `/a/${slug}`);
-          }}
-        />
-      )}
-
       <div className="flex items-center gap-1">
         <button
           type="button"
