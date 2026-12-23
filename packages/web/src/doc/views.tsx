@@ -24,6 +24,7 @@ import { CALLOUT_COLORS, embedFor, embedPagePath, isSafeMediaSrc } from '@open-a
 import { endpoints } from '../api';
 import { useRouter } from '../router';
 import { EmojiPicker } from './EmojiPicker';
+import { observeMermaidTheme, renderMermaid } from './mermaid-render';
 import { artifactContentPath, artifactPath, imageSrc, isAssetPath, webUrl } from './safe-urls';
 
 type View = (props: NodeViewProps) => ReactNode;
@@ -584,7 +585,85 @@ export const CODE_LANGUAGES = [
 function CodeView({ node, updateAttributes, editor }: NodeViewProps) {
   const language = (node.attrs.language as string | null) ?? '';
   const [copied, setCopied] = useState(false);
+  const [showCode, setShowCode] = useState(() => !node.textContent.trim());
+  const [hasError, setHasError] = useState(false);
+  const [docEditable, setDocEditable] = useState(() => editor.isEditable);
+  const wrapperRef = useRef<HTMLDivElement>(null);
   const known = CODE_LANGUAGES.some(([value]) => value === language);
+  const isMermaid = language === 'mermaid';
+
+  useEffect(() => {
+    if (!isMermaid) return;
+    const host = wrapperRef.current?.closest<HTMLElement>('.oa-doc');
+    if (!host) {
+      setDocEditable(editor.isEditable);
+      return;
+    }
+    const sync = () => {
+      const next = editor.isEditable && host.dataset.docEditable !== 'false';
+      setDocEditable(next);
+      if (!next) setShowCode(false);
+    };
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(host, { attributes: true, attributeFilter: ['data-doc-editable'] });
+    return () => observer.disconnect();
+  }, [editor, isMermaid]);
+
+  if (isMermaid) {
+    const canEdit = editor.isEditable && docEditable;
+    const codeVisible = canEdit && (showCode || hasError || !node.textContent.trim());
+    return (
+      <NodeViewWrapper
+        ref={wrapperRef}
+        className={`oa-code oa-mermaid-block${codeVisible ? ' is-editing-code' : ''}${canEdit ? '' : ' is-readonly'}`}
+        data-language="mermaid"
+      >
+        <div className={`oa-mermaid-source${codeVisible ? '' : ' is-hidden'}`}>
+          <div className="oa-code-head" contentEditable={false}>
+            <select
+              value={language}
+              aria-label="Language"
+              onChange={(event) => updateAttributes({ language: event.target.value || null })}
+            >
+              {CODE_LANGUAGES.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            <div className="oa-mermaid-head-actions">
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(node.textContent).then(() => {
+                    setCopied(true);
+                    window.setTimeout(() => setCopied(false), 1400);
+                  });
+                }}
+              >
+                {copied ? 'Copied' : 'Copy'}
+              </button>
+              <button type="button" onClick={() => setShowCode(false)}>
+                Done
+              </button>
+            </div>
+          </div>
+          <pre>
+            <NodeViewContent<'code'> as="code" className="hljs language-mermaid" />
+          </pre>
+        </div>
+        <MermaidPreview
+          source={node.textContent}
+          canEdit={canEdit}
+          codeVisible={codeVisible}
+          onToggleCode={() => setShowCode((v) => !v)}
+          onErrorChange={setHasError}
+        />
+      </NodeViewWrapper>
+    );
+  }
+
   return (
     <NodeViewWrapper className="oa-code" data-language={language || undefined}>
       <div className="oa-code-head" contentEditable={false}>
@@ -615,42 +694,133 @@ function CodeView({ node, updateAttributes, editor }: NodeViewProps) {
       <pre>
         <NodeViewContent<'code'> as="code" className={language ? `hljs language-${language}` : 'hljs'} />
       </pre>
-      {language === 'mermaid' && <MermaidPreview source={node.textContent} />}
     </NodeViewWrapper>
   );
 }
 
-let mermaidCount = 0;
-export function MermaidPreview({ source }: { source: string }) {
+export function MermaidPreview({
+  source,
+  canEdit = false,
+  codeVisible = false,
+  onToggleCode,
+  onErrorChange,
+}: {
+  source: string;
+  canEdit?: boolean;
+  codeVisible?: boolean;
+  onToggleCode?: () => void;
+  onErrorChange?: (hasError: boolean) => void;
+}) {
   const [svg, setSvg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [themeTick, setThemeTick] = useState(0);
+  const [expanded, setExpanded] = useState(false);
+  const [zoom, setZoom] = useState(1);
+
+  useEffect(() => observeMermaidTheme(() => setThemeTick((t) => t + 1)), []);
+
   useEffect(() => {
     let live = true;
+    const trimmed = source.trim();
+    if (!trimmed) {
+      setSvg(null);
+      setError(null);
+      onErrorChange?.(false);
+      return;
+    }
     const timer = window.setTimeout(() => {
-      void import('mermaid').then(async ({ default: mermaid }) => {
-        const dark = document.documentElement.dataset.theme === 'dark';
-        mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: dark ? 'dark' : 'neutral', fontFamily: 'inherit' });
-        try {
-          mermaidCount += 1;
-          const { svg: drawn } = await mermaid.render(`oa-mermaid-${mermaidCount}`, source);
-          if (live) {
-            setSvg(drawn);
-            setError(null);
-          }
-        } catch (failure) {
-          if (live) setError(failure instanceof Error ? failure.message.split('\n')[0] ?? 'Could not draw this.' : 'Could not draw this.');
-        }
-      });
-    }, 250);
+      void renderMermaid(trimmed).then(
+        (drawn) => {
+          if (!live) return;
+          setSvg(drawn);
+          setError(null);
+          onErrorChange?.(false);
+        },
+        (failure) => {
+          if (!live) return;
+          setError(failure instanceof Error ? failure.message.split('\n')[0] ?? 'Could not draw this.' : 'Could not draw this.');
+          onErrorChange?.(true);
+        },
+      );
+    }, 180);
     return () => {
       live = false;
       window.clearTimeout(timer);
     };
-  }, [source]);
+  }, [source, themeTick, onErrorChange]);
+
+  useEffect(() => {
+    if (!expanded) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setExpanded(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [expanded]);
+
   return (
     <div className="oa-mermaid-preview" contentEditable={false}>
+      {(canEdit || svg) && (
+        <div className="oa-mermaid-toolbar">
+          {canEdit && onToggleCode && (
+            <button type="button" onClick={onToggleCode}>
+              {codeVisible ? 'Hide code' : 'Edit'}
+            </button>
+          )}
+          {svg && (
+            <button
+              type="button"
+              onClick={() => {
+                setZoom(1);
+                setExpanded(true);
+              }}
+              aria-label="Expand diagram"
+            >
+              Expand
+            </button>
+          )}
+        </div>
+      )}
       {svg && <div className="oa-mermaid-svg" dangerouslySetInnerHTML={{ __html: svg }} />}
+      {!svg && !error && source.trim() && <div className="oa-mermaid-loading" aria-hidden="true" />}
       {error && <p className="oa-mermaid-error">{error}</p>}
+
+      {expanded && svg && (
+        <div
+          className="oa-mermaid-lightbox"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Diagram preview"
+          onClick={() => setExpanded(false)}
+        >
+          <div className="oa-mermaid-lightbox-card" onClick={(e) => e.stopPropagation()}>
+            <div className="oa-mermaid-lightbox-bar">
+              <span className="oa-mermaid-lightbox-title">Diagram</span>
+              <div className="oa-mermaid-lightbox-controls">
+                <button type="button" onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.2).toFixed(2))))} aria-label="Zoom out">
+                  −
+                </button>
+                <button type="button" onClick={() => setZoom(1)}>
+                  {Math.round(zoom * 100)}%
+                </button>
+                <button type="button" onClick={() => setZoom((z) => Math.min(2.4, Number((z + 0.2).toFixed(2))))} aria-label="Zoom in">
+                  +
+                </button>
+                <button type="button" onClick={() => setExpanded(false)} aria-label="Close">
+                  Close
+                </button>
+              </div>
+            </div>
+            <div className="oa-mermaid-lightbox-stage">
+              <div
+                className="oa-mermaid-svg"
+                style={{ transform: `scale(${zoom})`, transformOrigin: 'center top' }}
+                dangerouslySetInnerHTML={{ __html: svg }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

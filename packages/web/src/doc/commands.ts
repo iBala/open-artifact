@@ -129,13 +129,17 @@ export const BLOCK_COMMANDS: BlockCommand[] = [
   },
   {
     id: 'mermaid',
-    label: 'Mermaid diagram',
-    hint: 'A flowchart drawn from text',
+    label: 'Flowchart / Mermaid',
+    hint: 'A flowchart, sequence, or architecture diagram',
     group: 'Advanced',
-    keywords: ['diagram', 'flowchart', 'chart', 'sequence', 'graph'],
+    keywords: ['diagram', 'flowchart', 'flow', 'mermaid', 'chart', 'sequence', 'architecture', 'graph'],
     icon: '⇄',
     run: (e) =>
-      insertBlock(e, { type: 'codeBlock', attrs: { language: 'mermaid' }, content: [{ type: 'text', text: 'flowchart LR\n  A[Start] --> B[Next step]' }] }),
+      insertBlock(e, {
+        type: 'codeBlock',
+        attrs: { language: 'mermaid' },
+        content: [{ type: 'text', text: 'flowchart LR\n  A[Trigger] --> B{Review}\n  B -->|Approved| C[Publish]\n  B -->|Revise| A' }],
+      }),
   },
   { id: 'toc', label: 'Table of contents', hint: 'A live list of the headings', group: 'Advanced', keywords: ['toc', 'outline', 'contents', 'index'], icon: '☰', run: (e) => insertBlock(e, [{ type: 'toc' }, paragraph]) },
   {

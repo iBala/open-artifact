@@ -11,6 +11,7 @@ import { useLiveEmbeds } from './reader-embeds';
 import './doc.css';
 import './page-design.css';
 import { Letterhead, PageFooterView, Watermark, designClasses } from './PageDesign';
+import { observeMermaidTheme, renderMermaid } from './mermaid-render';
 
 export function DocReader({ slug, artifactId }: { slug: string; artifactId: string }) {
   const [html, setHtml] = useState<string | null>(null);
@@ -45,30 +46,45 @@ export function DocReader({ slug, artifactId }: { slug: string; artifactId: stri
     );
 
     const diagrams = Array.from(root.querySelectorAll<HTMLElement>('pre.oa-mermaid'));
+    const slots: Array<{ host: HTMLElement; source: string }> = [];
+    for (const pre of diagrams) {
+      const source = (pre.textContent ?? '').trim();
+      const host = document.createElement('div');
+      host.className = 'oa-mermaid-preview oa-mermaid-reader';
+      host.innerHTML = '<div class="oa-mermaid-loading" aria-hidden="true"></div>';
+      pre.replaceWith(host);
+      slots.push({ host, source });
+    }
+
     let live = true;
-    if (diagrams.length) {
-      void import('mermaid').then(async ({ default: mermaid }) => {
-        const dark = document.documentElement.dataset.theme === 'dark';
-        mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: dark ? 'dark' : 'neutral', fontFamily: 'inherit' });
-        for (const [index, pre] of diagrams.entries()) {
-          // The doc may have been redrawn or closed while the renderer loaded.
-          if (!live || !pre.isConnected) continue;
-          try {
-            const { svg } = await mermaid.render(`oa-read-mermaid-${index}`, pre.textContent ?? '');
-            const figure = document.createElement('div');
-            figure.className = 'oa-mermaid-svg';
-            figure.innerHTML = svg;
-            pre.replaceWith(figure);
-          } catch {
-            // Leave the source showing: still readable.
-          }
+    const drawAll = async () => {
+      for (const { host, source } of slots) {
+        if (!live || !host.isConnected || !source) continue;
+        try {
+          const svg = await renderMermaid(source);
+          if (!live || !host.isConnected) continue;
+          host.innerHTML = '';
+          const figure = document.createElement('div');
+          figure.className = 'oa-mermaid-svg';
+          figure.innerHTML = svg;
+          host.appendChild(figure);
+        } catch {
+          if (!live || !host.isConnected) continue;
+          host.innerHTML = '<p class="oa-mermaid-error">Could not render diagram.</p>';
         }
-      }, () => {
-        // The renderer didn't load: the diagrams stay as their source.
+      }
+    };
+
+    let stopObserver = () => {};
+    if (slots.length) {
+      void drawAll();
+      stopObserver = observeMermaidTheme(() => {
+        void drawAll();
       });
     }
     return () => {
       live = false;
+      stopObserver();
     };
   }, [html]);
 

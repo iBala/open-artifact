@@ -464,7 +464,10 @@ function LiveEditor({
   const sheet = page?.settings.layout === 'page';
 
   return (
-    <div className={`oa-doc ${pageClasses(page?.settings)} ${designClasses(page?.settings)}`}>
+    <div
+      className={`oa-doc ${pageClasses(page?.settings)} ${designClasses(page?.settings)}`}
+      data-doc-editable={formatting && !locked ? 'true' : 'false'}
+    >
       <div className="oa-doc-status" role="status" aria-live="polite">
         {!editable && !addons && live.status !== 'refused' && <span className="oa-doc-pill">View only</span>}
         {locked && <span className="oa-doc-pill">🔒 Locked</span>}
