@@ -236,10 +236,30 @@ export interface DocExtensionOptions {
   resizableTables?: boolean;
 }
 
+/**
+ * StarterKit's `code` mark ships with `excludes: '_'` (excludes every other
+ * mark), which silently prevents `suggestInsert` and `suggestDelete` from
+ * attaching to inline code spans. When an agent suggests replacing or deleting
+ * a block containing inline code (for example a table cell with `ap-southeast-1`),
+ * accepting or rejecting the suggestion would leave behind a ghost block holding
+ * only the inline code span. Keep `code` excluding formatting marks, while
+ * allowing suggestion marks and links to coexist with it.
+ */
+const DocStarterKit = StarterKit.extend({
+  addExtensions() {
+    const parent = this.parent?.() ?? [];
+    return parent.map((ext) =>
+      ext.name === 'code'
+        ? ext.extend({ excludes: 'bold italic strike underline highlight textColor' })
+        : ext,
+    );
+  },
+});
+
 /** The single extension list for the doc type: server (headless) and editor. */
 export function docExtensions(options: DocExtensionOptions = {}): AnyExtension[] {
   const list: AnyExtension[] = [
-    StarterKit.configure({
+    DocStarterKit.configure({
       heading: { levels: [1, 2, 3] },
       codeBlock: false,
       undoRedo: options.collaboration ? false : {},

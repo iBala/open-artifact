@@ -119,6 +119,21 @@ describe('suggestions on one document', () => {
     const accepted = s1.apply(decideSuggestions(s1, 'all', 'accept'));
     expect(docToMarkdown(accepted.doc.toJSON())).toBe('**strong and bold words**\n');
   });
+
+  it('suggests deleting and replacing inline code inside tables without leaving a ghost table', () => {
+    const tableMd = [
+      '| Category | Cost |',
+      '| --- | --- |',
+      '| AWS (`ap-southeast-1`) | $200 / mo |',
+    ].join('\n');
+    const s0 = stateOf(tableMd);
+    // Mark the entire table as suggested for deletion, then accept: whole table must go.
+    const s1 = s0.apply(suggestDeleteRange(s0, 0, s0.doc.content.size, claude)!);
+    const accepted = s1.apply(decideSuggestions(s1, 'all', 'accept'));
+    expect(docToMarkdown(accepted.doc.toJSON())).not.toContain('ap-southeast-1');
+    expect(accepted.doc.childCount).toBe(1);
+    expect(accepted.doc.firstChild!.type.name).toBe('paragraph');
+  });
 });
 
 /** A headless collaborator: a ProseMirror state bound to its own Y.Doc. */
