@@ -21,7 +21,15 @@ interface DocRef {
   type: string;
 }
 
-export function DocMoreMenu({ artifact, canSaveTemplate }: { artifact: DocRef; canSaveTemplate: boolean }) {
+export function DocMoreMenu({
+  artifact,
+  canSaveTemplate,
+  onDelete,
+}: {
+  artifact: DocRef;
+  canSaveTemplate: boolean;
+  onDelete?: () => void;
+}) {
   const isDeck = artifact.type === 'deck';
   const { navigate } = useRouter();
   const button = useRef<HTMLButtonElement>(null);
@@ -227,6 +235,22 @@ export function DocMoreMenu({ artifact, canSaveTemplate }: { artifact: DocRef; c
                 Make a copy
               </MenuItem>
             )}
+          </>
+        )}
+
+        {onDelete && (
+          <>
+            <div className="mx-2 my-1 border-t border-line" />
+            <MenuItem
+              icon="trash"
+              tone="danger"
+              onSelect={() => {
+                close();
+                onDelete();
+              }}
+            >
+              Delete
+            </MenuItem>
           </>
         )}
       </Popover>

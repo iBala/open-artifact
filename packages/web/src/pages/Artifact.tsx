@@ -168,6 +168,7 @@ export function Artifact({ slug }: { slug: string }) {
           <DocMoreMenu
             artifact={{ id: artifact.id, slug: artifact.slug, title: artifact.title ?? '', type: artifact.type }}
             canSaveTemplate={viewOf(artifact.type).templates}
+            onDelete={isOwner ? () => setDeleteOpen(true) : undefined}
           />
         )}
       </Bar>

@@ -16,7 +16,7 @@ import { useAccount } from '../App.jsx';
 import { type ArtifactSummary, type SharedArtifact } from '../api.js';
 import { TYPE_LETTER } from '../type-letter.js';
 import type { ArtifactType } from '@open-artifact/shared';
-import { Spinner } from './primitives.js';
+import { Button, Dialog, Spinner } from './primitives.js';
 import { NotificationsButton, NotificationsPanel } from './Notifications.js';
 import { endpoints } from '../api.js';
 import { useStars } from '../stars.js';
@@ -106,12 +106,14 @@ function Sidebar({
   collapsed: boolean;
   onToggle: () => void;
 }) {
-  const { path } = useRouter();
+  const { path, navigate } = useRouter();
   const { user } = useAccount();
   const stars = useStars();
   const folders = useFolders();
   const newDoc = useNewDoc(data.refresh ?? noop);
   const newDashboard = useNewDashboard(data.refresh ?? noop);
+  const [deleting, setDeleting] = useState<ArtifactSummary | null>(null);
+  const ownedIds = new Set(data.mine.map((artifact) => artifact.id));
   // Only somebody who has not connected an assistant yet gets the nudge.
   const notConnected = user.connectedApps.length === 0;
 
@@ -155,6 +157,7 @@ function Sidebar({
         active={path === `/a/${artifact.slug}`}
         starred={stars.isStarred(artifact.id)}
         onToggleStar={() => stars.toggle(artifact.id)}
+        onDelete={ownedIds.has(artifact.id) ? () => setDeleting(artifact) : undefined}
       />
       {(options.depth ?? 0) < 6 &&
         (tree[artifact.id] ?? []).map((child) =>
@@ -285,6 +288,16 @@ function Sidebar({
       </nav>
 
       <AccountRow />
+      <DeleteArtifactDialog
+        artifact={deleting}
+        onClose={() => setDeleting(null)}
+        onDeleted={(removed) => {
+          setDeleting(null);
+          data.refresh?.();
+          window.dispatchEvent(new CustomEvent('oa:artifacts-changed'));
+          if (path === `/a/${removed.slug}`) navigate('/');
+        }}
+      />
     </aside>
   );
 }
@@ -462,6 +475,7 @@ function ArtifactLink({
   active,
   starred = false,
   onToggleStar,
+  onDelete,
 }: {
   artifact: ArtifactSummary;
   subtitle?: string;
@@ -469,6 +483,7 @@ function ArtifactLink({
   active: boolean;
   starred?: boolean;
   onToggleStar?: () => void;
+  onDelete?: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [moving, setMoving] = useState(false);
@@ -549,6 +564,21 @@ function ArtifactLink({
             {starred ? 'Remove star' : 'Star'}
           </MenuItem>
         )}
+        {onDelete && (
+          <>
+            <MenuSeparator />
+            <MenuItem
+              icon="trash"
+              tone="danger"
+              onSelect={() => {
+                setMenuOpen(false);
+                onDelete();
+              }}
+            >
+              Delete
+            </MenuItem>
+          </>
+        )}
       </Popover>
       <MoveToPopover
         anchor={menuButton.current}
@@ -558,6 +588,62 @@ function ArtifactLink({
         artifactTitle={artifact.title}
       />
     </div>
+  );
+}
+
+function DeleteArtifactDialog({
+  artifact,
+  onClose,
+  onDeleted,
+}: {
+  artifact: ArtifactSummary | null;
+  onClose: () => void;
+  onDeleted: (artifact: ArtifactSummary) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const last = useRef<ArtifactSummary | null>(null);
+  if (artifact) last.current = artifact;
+  const shown = artifact ?? last.current;
+
+  async function confirm() {
+    if (!artifact) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await endpoints.deleteArtifact(artifact.id);
+      onDeleted(artifact);
+    } catch {
+      setError('Could not delete this document. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog
+      open={artifact !== null}
+      onClose={() => {
+        if (!busy) {
+          setError(null);
+          onClose();
+        }
+      }}
+      title={shown ? `Delete “${shown.title}”?` : 'Delete this document?'}
+      description="This document and its history will be permanently deleted, and anyone with the link will no longer be able to open it."
+      footer={
+        <>
+          <Button size="sm" onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button size="sm" tone="danger" busy={busy} onClick={() => void confirm()}>
+            Delete
+          </Button>
+        </>
+      }
+    >
+      {error && <p role="alert" className="text-[12.5px] text-danger">{error}</p>}
+    </Dialog>
   );
 }
 

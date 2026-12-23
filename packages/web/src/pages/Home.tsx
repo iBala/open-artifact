@@ -6,13 +6,14 @@
  * documents and a list is how you scan documents.
  */
 
+import { useRef, useState } from 'react';
 import { instanceUrl } from '../base-path';
-import { type ArtifactSummary, type SharedArtifact } from '../api.js';
+import { endpoints, type ArtifactSummary, type SharedArtifact } from '../api.js';
 import { TYPE_LETTER } from '../type-letter.js';
 import type { ArtifactType } from '@open-artifact/shared';
 import { Link } from '../router.jsx';
 import { useAccount } from '../App.jsx';
-import { Badge, EmptyState, RelativeTime } from '../components/primitives.js';
+import { Badge, Button, Dialog, EmptyState, RelativeTime } from '../components/primitives.js';
 import { SetupGuide } from '../components/SetupGuide.js';
 import { useFolders } from '../components/folders/FoldersProvider.js';
 import { useNewDoc } from '../components/folders/new-doc.js';
@@ -38,6 +39,28 @@ export function Home({
   const newDoc = useNewDoc(onRetry);
   const newDashboard = useNewDashboard(onRetry);
   const firstName = (user.displayName ?? '').trim().split(/\s+/)[0] || null;
+  const [deleting, setDeleting] = useState<ArtifactSummary | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const lastDeleting = useRef<ArtifactSummary | null>(null);
+  if (deleting) lastDeleting.current = deleting;
+  const shownDeleting = deleting ?? lastDeleting.current;
+
+  async function confirmDelete() {
+    if (!deleting) return;
+    setDeleteBusy(true);
+    setDeleteError(null);
+    try {
+      await endpoints.deleteArtifact(deleting.id);
+      setDeleting(null);
+      onRetry();
+      window.dispatchEvent(new CustomEvent('oa:artifacts-changed'));
+    } catch {
+      setDeleteError('Could not delete this document. Try again.');
+    } finally {
+      setDeleteBusy(false);
+    }
+  }
 
   return (
     <div className="min-h-dvh">
@@ -127,6 +150,10 @@ export function Home({
               type={artifact.type}
               updatedAt={artifact.updatedAt}
               trailing={artifact.isPublic === 1 ? <Badge tone="accent">Public</Badge> : null}
+              onDelete={() => {
+                setDeleteError(null);
+                setDeleting(artifact);
+              }}
               index={index}
             />
           ))}
@@ -153,6 +180,30 @@ export function Home({
           ))}
         </Group>
       </div>
+
+      <Dialog
+        open={deleting !== null}
+        onClose={() => {
+          if (!deleteBusy) {
+            setDeleteError(null);
+            setDeleting(null);
+          }
+        }}
+        title={shownDeleting ? `Delete “${shownDeleting.title}”?` : 'Delete this document?'}
+        description="This document and its history will be permanently deleted, and anyone with the link will no longer be able to open it."
+        footer={
+          <>
+            <Button size="sm" onClick={() => setDeleting(null)} disabled={deleteBusy}>
+              Cancel
+            </Button>
+            <Button size="sm" tone="danger" busy={deleteBusy} onClick={() => void confirmDelete()}>
+              Delete
+            </Button>
+          </>
+        }
+      >
+        {deleteError && <p role="alert" className="text-[12.5px] text-danger">{deleteError}</p>}
+      </Dialog>
     </div>
   );
 }
@@ -184,6 +235,7 @@ function Row({
   updatedAt,
   byline,
   trailing,
+  onDelete,
   index,
 }: {
   id: string;
@@ -193,6 +245,7 @@ function Row({
   updatedAt: string;
   byline?: string;
   trailing?: React.ReactNode;
+  onDelete?: () => void;
   index: number;
 }) {
   const folders = useFolders();
@@ -201,14 +254,14 @@ function Row({
 
   return (
     <li
-      className="oa-rise border-b border-line-2 last:border-0"
+      className="oa-rise group flex items-center gap-1 border-b border-line-2 last:border-0"
       // Rows land a beat apart, so a list reads as a list rather than appearing
       // all at once. Capped, or a long list would crawl in.
       style={{ animationDelay: `${Math.min(index, 6) * 25}ms` }}
     >
       <Link
         to={`/a/${slug}`}
-        className="group flex items-center gap-3 rounded-[--radius-sm] px-2 py-2.5 transition-colors hover:bg-sunken"
+        className="flex min-w-0 flex-1 items-center gap-3 rounded-[--radius-sm] px-2 py-2.5 transition-colors hover:bg-sunken"
       >
         <span
           aria-hidden="true"
@@ -237,6 +290,17 @@ function Row({
           <RelativeTime iso={updatedAt} />
         </span>
       </Link>
+      {onDelete && (
+        <button
+          type="button"
+          onClick={onDelete}
+          aria-label={`Delete ${title}`}
+          title="Delete"
+          className="grid size-7 shrink-0 place-items-center rounded-[--radius-sm] text-ink-3 opacity-0 transition hover:bg-danger-wash hover:text-danger focus-visible:opacity-100 group-hover:opacity-100"
+        >
+          <Glyph name="trash" size={13} />
+        </button>
+      )}
     </li>
   );
 }
