@@ -20,10 +20,12 @@ import {
   ShadingType,
   Table,
   TableCell,
+  TableLayoutType,
   TableRow,
   TabStopPosition,
   TabStopType,
   TextRun,
+  VerticalAlign,
   WidthType,
   type IParagraphOptions,
   type ParagraphChild,
@@ -144,13 +146,93 @@ function blockToDocx(node: JSONContent, context: Context, depth: number): Block[
       return [new Paragraph({ children: [imageRun(node, context)] })];
     case 'table':
       return [table(node, context)];
+    case 'columns':
+      return columnsLayout(node, context, depth);
+    case 'callout':
+      return [calloutBox(node, context, depth)];
     default:
-      // Blocks Word has no equivalent for (callouts, columns, embeds) keep their text.
+      // Blocks Word has no equivalent for (embeds, bookmarks) keep their text.
       if (node.content?.some((child) => child.type === 'text')) {
         return [new Paragraph({ children: inlines(node.content, context) })];
       }
       return (node.content ?? []).flatMap((child) => blockToDocx(child, context, depth));
   }
+}
+
+const NO_BORDER = { style: BorderStyle.NONE, size: 0, color: 'auto' } as const;
+const BORDERLESS = {
+  top: NO_BORDER,
+  bottom: NO_BORDER,
+  left: NO_BORDER,
+  right: NO_BORDER,
+  insideHorizontal: NO_BORDER,
+  insideVertical: NO_BORDER,
+} as const;
+
+/** Standard 6.5" body width in twips (DXA) so Word, Google Docs and LibreOffice all size columns equally. */
+const BODY_WIDTH_DXA = 9360;
+
+function columnsLayout(node: JSONContent, context: Context, depth: number): Block[] {
+  const cols = (node.content ?? []).filter((child) => child.type === 'column');
+  if (cols.length === 0) return [];
+  const colWidth = Math.floor(BODY_WIDTH_DXA / cols.length);
+  const lastIndex = cols.length - 1;
+
+  return [
+    new Table({
+      width: { size: BODY_WIDTH_DXA, type: WidthType.DXA },
+      layout: TableLayoutType.FIXED,
+      columnWidths: cols.map(() => colWidth),
+      borders: BORDERLESS,
+      rows: [
+        new TableRow({
+          cantSplit: true,
+          children: cols.map((col, index) => {
+            const blocks = (col.content ?? []).flatMap((child) => blockToDocx(child, context, depth));
+            return new TableCell({
+              width: { size: colWidth, type: WidthType.DXA },
+              verticalAlign: VerticalAlign.TOP,
+              borders: { top: NO_BORDER, bottom: NO_BORDER, left: NO_BORDER, right: NO_BORDER },
+              margins: {
+                top: 40,
+                bottom: 40,
+                left: index === 0 ? 0 : 180,
+                right: index === lastIndex ? 0 : 180,
+              },
+              children: blocks.length ? blocks : [new Paragraph('')],
+            });
+          }),
+        }),
+      ],
+    }),
+  ];
+}
+
+function calloutBox(node: JSONContent, context: Context, depth: number): Table {
+  const blocks = (node.content ?? []).flatMap((child) => blockToDocx(child, context, depth));
+  return new Table({
+    width: { size: 100, type: WidthType.PERCENTAGE },
+    borders: {
+      top: { style: BorderStyle.SINGLE, size: 4, color: 'E6E8EC' },
+      bottom: { style: BorderStyle.SINGLE, size: 4, color: 'E6E8EC' },
+      right: { style: BorderStyle.SINGLE, size: 4, color: 'E6E8EC' },
+      left: { style: BorderStyle.SINGLE, size: 18, color: '5E6AD2' },
+      insideHorizontal: NO_BORDER,
+      insideVertical: NO_BORDER,
+    },
+    rows: [
+      new TableRow({
+        cantSplit: true,
+        children: [
+          new TableCell({
+            shading: { type: ShadingType.CLEAR, fill: 'F4F5F7', color: 'auto' },
+            margins: { top: 120, bottom: 120, left: 180, right: 180 },
+            children: blocks.length ? blocks : [new Paragraph('')],
+          }),
+        ],
+      }),
+    ],
+  });
 }
 
 function quoted(node: JSONContent, context: Context): Paragraph {

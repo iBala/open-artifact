@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { existsSync } from 'node:fs';
 import mammoth from 'mammoth';
 import { toPlainMarkdown } from '../src/export/markdown.js';
-import { imageSize } from '../src/export/docx.js';
+import { docToDocx, imageSize } from '../src/export/docx.js';
 import { closePdfBrowser } from '../src/export/pdf.js';
 import { createTestServer, signIn, jsonBody, type TestServer, type SignedInUser, type PublishedArtifact } from './helpers/server.js';
 
@@ -264,5 +264,44 @@ describe('plain Markdown for the rest of the doc blocks', () => {
       'This is :color[urgent]{color=red}.',
     ].join('\n');
     expect(toPlainMarkdown(source)).toBe('[Demo](https://cdn.example/demo.mp4)\n\nCustomer interviews\n\nThis is urgent.\n');
+  });
+});
+
+describe('DOCX columns and callout layout', () => {
+  it('renders multi-column signature blocks as a borderless fixed-width Word table', async () => {
+    const bytes = await docToDocx(
+      {
+        type: 'doc',
+        content: [
+          { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Execution' }] },
+          {
+            type: 'columns',
+            content: [
+              {
+                type: 'column',
+                content: [
+                  { type: 'paragraph', content: [{ type: 'text', marks: [{ type: 'bold' }], text: 'LAGOM LABS PRIVATE LIMITED' }] },
+                  { type: 'paragraph', content: [{ type: 'text', text: 'Name: Ravishankar Ramachandran' }] },
+                ],
+              },
+              {
+                type: 'column',
+                content: [
+                  { type: 'paragraph', content: [{ type: 'text', marks: [{ type: 'bold' }], text: 'Applied AI Studio' }] },
+                  { type: 'paragraph', content: [{ type: 'text', text: 'Name: Balakumaran Panneerselvam' }] },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      { title: 'Mutual NDA', loadImage: async () => null },
+    );
+
+    const html = (await mammoth.convertToHtml({ buffer: Buffer.from(bytes) })).value;
+    expect(html).toContain('<table><tr><td>');
+    expect(html).toContain('LAGOM LABS PRIVATE LIMITED');
+    expect(html).toContain('Applied AI Studio');
+    expect(html.match(/<td>/g)).toHaveLength(2);
   });
 });
