@@ -1447,3 +1447,16 @@ export const brands = sqliteTable(
 );
 
 export type BrandRow = typeof brands.$inferSelect;
+
+/**
+ * Privacy-preserving daily count of signed-out visits to the landing page (`GET /`).
+ * Stores only the UTC calendar day and an aggregate integer: no cookies, no IP
+ * addresses, no user agents, no per-visitor records.
+ */
+export const landingViews = sqliteTable('landing_views', {
+  /** UTC day, YYYY-MM-DD. */
+  day: text('day').primaryKey(),
+  views: integer('views').notNull().default(0),
+});
+
+export type LandingViewRow = typeof landingViews.$inferSelect;

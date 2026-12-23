@@ -36,6 +36,7 @@ import { fileURLToPath } from 'node:url';
 import type { Hono } from 'hono';
 import type { AppContext, AppEnv } from '../app.js';
 import { previewFor, applyPreview } from '../link-preview.js';
+import { readSessionCookie } from '../cookies.js';
 import { nowIso } from '../../time.js';
 
 const PUBLIC_DIR = resolve(fileURLToPath(new URL('../../../public', import.meta.url)));
@@ -47,6 +48,7 @@ const CONTENT_TYPES: Record<string, string> = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
+  '.gif': 'image/gif',
   '.webp': 'image/webp',
   '.woff2': 'font/woff2',
   '.ico': 'image/x-icon',
@@ -160,7 +162,21 @@ export function registerWebAppRoutes(app: Hono<AppEnv>, context: AppContext): vo
     }
 
     const slug = artifactSlugIn(requestPath);
-    if (slug === null) return c.html(document);
+    if (slug === null) {
+      // Count signed-out landing-page hits per UTC day (no cookies, IP, or UA stored).
+      if (requestPath === '/' && !readSessionCookie(c)) {
+        try {
+          context.database.raw
+            .prepare(
+              'INSERT INTO landing_views (day, views) VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET views = views + 1',
+            )
+            .run(nowIso().slice(0, 10));
+        } catch {
+          // Never fail serving the page if the counter cannot write.
+        }
+      }
+      return c.html(document);
+    }
 
     /*
      * An artifact address, so the link preview can say what this one is.
