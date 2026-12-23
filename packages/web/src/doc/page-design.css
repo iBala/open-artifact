@@ -20,13 +20,20 @@
   max-width: 794px;
   min-height: 1123px;
   margin: 12px auto 40px;
-  padding: 72px 80px 44px;
+  padding: clamp(32px, 6vw, 72px) clamp(20px, 7vw, 80px) 44px;
   background: var(--oa-surface, #fff);
   border-radius: 3px;
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--doc-border) 70%, transparent),
     0 1px 2px rgb(18 20 25 / 0.05),
     0 12px 40px -8px rgb(18 20 25 / 0.12);
+}
+@supports (padding-inline: 1cqi) {
+  .oa-doc.is-sheet .oa-doc-page,
+  .oa-doc.is-sheet.is-full-width .oa-doc-page {
+    padding-top: clamp(32px, 6cqi, 72px);
+    padding-inline: clamp(20px, 7cqi, 80px);
+  }
 }
 :root[data-theme='dark'] .oa-doc.is-sheet .oa-doc-page {
   box-shadow:

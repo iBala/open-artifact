@@ -112,30 +112,35 @@ export function Popover({
 
 export function MenuItem({
   icon,
+  iconNode,
   children,
   onSelect,
   tone = 'default',
   hint,
+  disabled = false,
 }: {
   icon?: React.ComponentProps<typeof Glyph>['name'];
+  iconNode?: React.ReactNode;
   children: React.ReactNode;
   onSelect: () => void;
   tone?: 'default' | 'danger';
   hint?: string;
+  disabled?: boolean;
 }) {
   return (
     <button
       type="button"
       role="menuitem"
+      disabled={disabled}
       onClick={onSelect}
       className={[
-        'mx-1 flex w-[calc(100%-8px)] items-center gap-2.5 rounded-[--radius-sm] px-2 py-[6px] text-left text-[13px] outline-none',
+        'mx-1 flex w-[calc(100%-8px)] items-center gap-2.5 rounded-[--radius-sm] px-2 py-[6px] text-left text-[13px] outline-none disabled:opacity-50',
         tone === 'danger'
           ? 'text-danger hover:bg-danger-wash focus-visible:bg-danger-wash'
           : 'text-ink hover:bg-accent hover:text-white focus-visible:bg-accent focus-visible:text-white',
       ].join(' ')}
     >
-      {icon && <Glyph name={icon} size={14} className="opacity-80" />}
+      {icon ? <Glyph name={icon} size={14} className="opacity-80" /> : iconNode}
       <span className="min-w-0 flex-1 truncate">{children}</span>
       {hint && <span className="text-[11px] opacity-70">{hint}</span>}
     </button>

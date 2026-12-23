@@ -228,7 +228,8 @@ test('download as PowerPoint, and bring it back in', async ({ page }) => {
   expect(download.suggestedFilename()).toMatch(/\.pptx$/);
   const path = await download.path();
   await page.goto(server.baseUrl);
-  await page.getByRole('button', { name: 'Import', exact: true }).first().click();
+  await page.getByRole('button', { name: 'New', exact: true }).first().click();
+  await page.getByRole('menuitem', { name: 'Import', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Import' });
   await shot(page, '14-import');
   await dialog.locator('input[type=file]').setInputFiles({ name: 'review.pptx', mimeType: 'application/octet-stream', buffer: (await import('node:fs')).readFileSync(path) });

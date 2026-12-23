@@ -25,7 +25,7 @@ import { useFolders } from './folders/FoldersProvider.js';
 import { FoldersSection, startArtifactDrag, isArtifactDrag, ARTIFACT_DRAG } from './folders/FolderTree.js';
 import { SharedFoldersSection, useSharedFolders } from './folders/SharedFolders.js';
 import { MoveToPopover } from './folders/MoveTo.js';
-import { Popover, MenuItem } from './folders/Menu.js';
+import { Popover, MenuItem, MenuSeparator } from './folders/Menu.js';
 import { Glyph } from './folders/icons.js';
 import { useNewDoc, requestNewDoc } from './folders/new-doc.js';
 import { useNewDashboard } from './folders/new-dashboard.js';
@@ -175,15 +175,14 @@ function Sidebar({
         >
           <PanelIcon />
         </button>
-        <button
-          type="button"
-          onClick={() => void newDoc.create()}
-          aria-label="New doc"
-          title="New doc"
-          className="grid size-7 place-items-center rounded-[--radius-sm] text-ink-3 transition-colors hover:bg-sidebar-hover hover:text-ink"
-        >
-          <Glyph name="plus" size={14} />
-        </button>
+        <NewMenuButton
+          compact
+          busyLabel={newDoc.busy ? 'Making a doc…' : newDashboard.busy ? 'Making a dashboard…' : null}
+          onNewDoc={() => void newDoc.create()}
+          onNewDashboard={() => void newDashboard.create()}
+          onNewDeck={() => requestNewDeck()}
+          onImport={() => requestNewDoc({ folderId: null, onCreated: data.refresh ?? noop, mode: 'import' })}
+        />
       </aside>
     );
   }
@@ -237,42 +236,13 @@ function Sidebar({
             <span className="flex-1">Search</span>
             <kbd className="rounded border border-line px-1 text-[10.5px] text-ink-3">⌘K</kbd>
           </button>
-          <button
-            type="button"
-            onClick={() => void newDoc.create()}
-            disabled={newDoc.busy}
-            className="flex items-center gap-2.5 rounded-[--radius-sm] px-2.5 py-[6px] text-left text-[14px] text-ink-2 transition-colors hover:bg-sidebar-hover hover:text-ink disabled:opacity-60"
-          >
-            <Glyph name="doc" size={15} className="text-ink-3" />
-            {newDoc.busy ? 'Making a doc…' : 'New doc'}
-          </button>
-          <button
-            type="button"
-            onClick={() => void newDashboard.create()}
-            disabled={newDashboard.busy}
-            className="flex items-center gap-2.5 rounded-[--radius-sm] px-2.5 py-[6px] text-left text-[14px] text-ink-2 transition-colors hover:bg-sidebar-hover hover:text-ink disabled:opacity-60"
-          >
-            <DashboardGlyph />
-            {newDashboard.busy ? 'Making a dashboard…' : 'New dashboard'}
-          </button>
-          <button
-            type="button"
-            onClick={() => requestNewDeck()}
-            className="flex items-center gap-2.5 rounded-[--radius-sm] px-2.5 py-[6px] text-left text-[14px] text-ink-2 transition-colors hover:bg-sidebar-hover hover:text-ink"
-          >
-            <DeckGlyph />
-            New deck
-          </button>
-          <button
-            type="button"
-            onClick={() => requestNewDoc({ folderId: null, onCreated: data.refresh ?? noop, mode: 'import' })}
-            className="flex items-center gap-2.5 rounded-[--radius-sm] px-2.5 py-[6px] text-left text-[14px] text-ink-2 transition-colors hover:bg-sidebar-hover hover:text-ink"
-          >
-            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="text-ink-3">
-              <path d="M8 2.5v8M4.75 7.25 8 10.5l3.25-3.25M2.5 10.5v1.75c0 .69.56 1.25 1.25 1.25h8.5c.69 0 1.25-.56 1.25-1.25V10.5" />
-            </svg>
-            Import
-          </button>
+          <NewMenuButton
+            busyLabel={newDoc.busy ? 'Making a doc…' : newDashboard.busy ? 'Making a dashboard…' : null}
+            onNewDoc={() => void newDoc.create()}
+            onNewDashboard={() => void newDashboard.create()}
+            onNewDeck={() => requestNewDeck()}
+            onImport={() => requestNewDoc({ folderId: null, onCreated: data.refresh ?? noop, mode: 'import' })}
+          />
         </div>
         {(newDoc.error ?? newDashboard.error) && (
           <p role="alert" className="mx-1 mt-1 rounded-[--radius-sm] bg-danger-wash px-2 py-1.5 text-[12px] text-danger">
@@ -320,6 +290,98 @@ function Sidebar({
 }
 
 function noop(): void {}
+
+function NewMenuButton({
+  compact = false,
+  busyLabel,
+  onNewDoc,
+  onNewDashboard,
+  onNewDeck,
+  onImport,
+}: {
+  compact?: boolean;
+  busyLabel: string | null;
+  onNewDoc: () => void;
+  onNewDashboard: () => void;
+  onNewDeck: () => void;
+  onImport: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const busy = busyLabel !== null;
+
+  const choose = (action: () => void) => () => {
+    setOpen(false);
+    action();
+  };
+
+  return (
+    <>
+      {compact ? (
+        <button
+          ref={button}
+          type="button"
+          onClick={() => setOpen((was) => !was)}
+          disabled={busy}
+          aria-label="New"
+          title="New"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          className={[
+            'grid size-7 place-items-center rounded-[--radius-sm] transition-colors disabled:opacity-60',
+            open ? 'bg-sidebar-active text-ink' : 'text-ink-3 hover:bg-sidebar-hover hover:text-ink',
+          ].join(' ')}
+        >
+          <Glyph name="plus" size={14} />
+        </button>
+      ) : (
+        <button
+          ref={button}
+          type="button"
+          onClick={() => setOpen((was) => !was)}
+          disabled={busy}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          className={[
+            'flex items-center gap-2.5 rounded-[--radius-sm] px-2.5 py-[6px] text-left text-[14px] transition-colors disabled:opacity-60',
+            open ? 'bg-sidebar-active font-medium text-ink' : 'text-ink-2 hover:bg-sidebar-hover hover:text-ink',
+          ].join(' ')}
+        >
+          <Glyph name="plus" size={15} className="text-ink-3" />
+          <span className="flex-1">{busyLabel ?? 'New'}</span>
+          <Glyph
+            name="chevron"
+            size={11}
+            className={['text-ink-3 transition-transform duration-150', open ? 'rotate-90' : ''].join(' ')}
+          />
+        </button>
+      )}
+      <Popover anchor={button.current} open={open} onClose={() => setOpen(false)} label="New" width={204}>
+        <MenuItem icon="doc" disabled={busy} onSelect={choose(onNewDoc)}>
+          New doc
+        </MenuItem>
+        <MenuItem iconNode={<DashboardGlyph />} disabled={busy} onSelect={choose(onNewDashboard)}>
+          New dashboard
+        </MenuItem>
+        <MenuItem iconNode={<DeckGlyph />} disabled={busy} onSelect={choose(onNewDeck)}>
+          New deck
+        </MenuItem>
+        <MenuSeparator />
+        <MenuItem iconNode={<ImportGlyph />} disabled={busy} onSelect={choose(onImport)}>
+          Import
+        </MenuItem>
+      </Popover>
+    </>
+  );
+}
+
+function ImportGlyph() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0 opacity-80">
+      <path d="M8 2.5v8M4.75 7.25 8 10.5l3.25-3.25M2.5 10.5v1.75c0 .69.56 1.25 1.25 1.25h8.5c.69 0 1.25-.56 1.25-1.25V10.5" />
+    </svg>
+  );
+}
 
 function NavRow({
   to,
@@ -825,7 +887,7 @@ function PanelIcon() {
 /** A small grid of tiles: the dashboard type. */
 function DashboardGlyph() {
   return (
-    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true" className="shrink-0 text-ink-3">
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true" className="shrink-0 opacity-80">
       <rect x="2" y="2" width="5" height="5" rx="1" />
       <rect x="9" y="2" width="5" height="3" rx="1" />
       <rect x="9" y="7" width="5" height="7" rx="1" />
@@ -837,7 +899,7 @@ function DashboardGlyph() {
 /** A slide on its stand: the deck type. */
 function DeckGlyph() {
   return (
-    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true" className="shrink-0 text-ink-3">
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true" className="shrink-0 opacity-80">
       <rect x="1.75" y="2.5" width="12.5" height="8" rx="1" />
       <path d="M8 10.5v3M5.5 13.5h5" />
     </svg>

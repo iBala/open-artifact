@@ -269,11 +269,14 @@ export interface ContentsItem {
 
 /**
  * A dash per heading beside the page, the current section in the accent.
- * Hovering opens the full outline.
+ * Hovering directly over the dashes opens the full outline after a brief
+ * hover-intent pause so brushing past the margin never flashes it open.
  */
 export function ContentsStrip({ items }: { items: ContentsItem[] }) {
   const [current, setCurrent] = useState(0);
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const openTimer = useRef<number | undefined>(undefined);
   const closeTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
@@ -290,6 +293,14 @@ export function ContentsStrip({ items }: { items: ContentsItem[] }) {
     return () => window.removeEventListener('scroll', onScroll, true);
   }, [items]);
 
+  useEffect(
+    () => () => {
+      window.clearTimeout(openTimer.current);
+      window.clearTimeout(closeTimer.current);
+    },
+    [],
+  );
+
   if (items.length < 2) return null;
   const top = Math.min(...items.map((item) => item.level));
   const jump = (item: ContentsItem) => {
@@ -300,38 +311,79 @@ export function ContentsStrip({ items }: { items: ContentsItem[] }) {
     setOpen(false);
   };
 
+  const scheduleOpen = () => {
+    window.clearTimeout(closeTimer.current);
+    if (open) return;
+    window.clearTimeout(openTimer.current);
+    openTimer.current = window.setTimeout(() => setOpen(true), 180);
+  };
+
+  const keepOpen = () => {
+    window.clearTimeout(openTimer.current);
+    window.clearTimeout(closeTimer.current);
+  };
+
+  const scheduleClose = () => {
+    window.clearTimeout(openTimer.current);
+    window.clearTimeout(closeTimer.current);
+    closeTimer.current = window.setTimeout(() => setOpen(false), 180);
+  };
+
   return (
     <nav
       className="oa-contents"
       aria-label="Contents"
-      onMouseEnter={() => {
-        window.clearTimeout(closeTimer.current);
-        setOpen(true);
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          window.clearTimeout(openTimer.current);
+          setOpen(false);
+        }
       }}
-      onMouseLeave={() => {
-        closeTimer.current = window.setTimeout(() => setOpen(false), 180);
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && open) {
+          event.stopPropagation();
+          window.clearTimeout(openTimer.current);
+          window.clearTimeout(closeTimer.current);
+          setOpen(false);
+          triggerRef.current?.focus();
+        }
       }}
-      onFocus={() => setOpen(true)}
     >
-      <ul className="oa-contents-dashes" aria-hidden={open}>
-        {items.map((item, index) => (
-          <li key={item.key} data-level={item.level - top + 1} className={index === current ? 'is-current' : undefined} />
-        ))}
-      </ul>
-      {open && (
-        <div className="oa-contents-pop">
-          <p className="oa-menu-label">Contents</p>
-          <ul>
+      <div className="oa-contents-anchor">
+        <button
+          ref={triggerRef}
+          type="button"
+          className="oa-contents-trigger"
+          aria-label="Contents"
+          aria-expanded={open}
+          onClick={() => {
+            keepOpen();
+            setOpen((was) => !was);
+          }}
+          onMouseEnter={scheduleOpen}
+          onMouseLeave={scheduleClose}
+        >
+          <ul className="oa-contents-dashes" aria-hidden="true">
             {items.map((item, index) => (
-              <li key={item.key} data-level={item.level - top + 1}>
-                <button type="button" className={index === current ? 'is-current' : undefined} onClick={() => jump(item)}>
-                  {item.text}
-                </button>
-              </li>
+              <li key={item.key} data-level={item.level - top + 1} className={index === current ? 'is-current' : undefined} />
             ))}
           </ul>
-        </div>
-      )}
+        </button>
+        {open && (
+          <div className="oa-contents-pop" onMouseEnter={keepOpen} onMouseLeave={scheduleClose}>
+            <p className="oa-menu-label">Contents</p>
+            <ul>
+              {items.map((item, index) => (
+                <li key={item.key} data-level={item.level - top + 1}>
+                  <button type="button" className={index === current ? 'is-current' : undefined} onClick={() => jump(item)}>
+                    {item.text}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
     </nav>
   );
 }
