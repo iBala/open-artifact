@@ -26,6 +26,7 @@ import { Artifact, PublicArtifact, ExpiredArtifact } from './pages/Artifact.jsx'
 import { ReaderGate } from './components/share/ReaderGate.js';
 import type { ReaderGate as ReaderGateInfo } from './api.js';
 import { Home } from './pages/Home.jsx';
+import { Unfiled } from './pages/Unfiled.jsx';
 import { Sessions } from './pages/Sessions.jsx';
 import { Brands } from './pages/Brands.jsx';
 import { NotFound } from './pages/NotFound.jsx';
@@ -177,6 +178,8 @@ function SignedIn({ path }: { path: string }) {
         <Artifact slug={artifactSlug} />
       ) : path === '/' || path === '/login' ? (
         <Home mine={mine} shared={shared} loading={loading} failed={failed} onRetry={load} />
+      ) : path === '/unfiled' ? (
+        <Unfiled mine={mine} loading={loading} onRefresh={load} />
       ) : path === '/settings/sessions' ? (
         <Sessions />
       ) : path === '/settings/brands' ? (

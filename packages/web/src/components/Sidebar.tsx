@@ -300,6 +300,7 @@ function Sidebar({
             <span className="flex-1">Search</span>
             <kbd className="rounded border border-line px-1 text-[10.5px] text-ink-3">⌘K</kbd>
           </button>
+          <UnfiledNavRow count={mine.length} active={path === '/unfiled'} />
           <NewMenuButton
             busyLabel={newDoc.busy ? 'Making a doc…' : newDashboard.busy ? 'Making a dashboard…' : null}
             onNewDoc={() => void newDoc.create()}
@@ -332,10 +333,7 @@ function Sidebar({
             const entry = known.get(artifactId);
             return entry ? row(entry.artifact, { subtitle: entry.subtitle, depth }) : null;
           }}
-        >
-          {mine.map((artifact) => row(artifact))}
-          {!data.loading && data.mine.length === 0 && <Nothing>Nothing published yet</Nothing>}
-        </FoldersSection>
+        />
 
         <Section title="Shared with me" count={totalSharedCount} loading={data.loading} unfileOnDrop>
           {sharedFolders && (
@@ -456,6 +454,59 @@ function ImportGlyph() {
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0 opacity-80">
       <path d="M8 2.5v8M4.75 7.25 8 10.5l3.25-3.25M2.5 10.5v1.75c0 .69.56 1.25 1.25 1.25h8.5c.69 0 1.25-.56 1.25-1.25V10.5" />
     </svg>
+  );
+}
+
+function UnfiledNavRow({ count, active }: { count: number; active: boolean }) {
+  const folders = useFolders();
+  const [dropping, setDropping] = useState(false);
+
+  return (
+    <div
+      onDragOver={(event) => {
+        if (!isArtifactDrag(event)) return;
+        event.preventDefault();
+        setDropping(true);
+      }}
+      onDragLeave={() => setDropping(false)}
+      onDrop={(event) => {
+        setDropping(false);
+        const artifactId = event.dataTransfer.getData(ARTIFACT_DRAG);
+        if (artifactId) folders.fileArtifact(artifactId, null);
+      }}
+    >
+      <Link
+        to="/unfiled"
+        className={[
+          'flex items-center gap-2.5 rounded-[--radius-sm] px-2.5 py-[6px] text-[14px] transition-colors',
+          dropping
+            ? 'bg-accent-wash text-ink outline outline-[1.5px] outline-accent'
+            : active
+              ? 'bg-sidebar-active font-medium text-ink'
+              : 'text-ink-2 hover:bg-sidebar-hover hover:text-ink',
+        ].join(' ')}
+      >
+        <svg
+          width="15"
+          height="15"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.35"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+          className={active ? 'shrink-0 text-ink' : 'shrink-0 text-ink-3'}
+        >
+          <path d="M2.25 9.25h3.2l1.1 1.75h2.9l1.1-1.75h3.2" />
+          <path d="M3.3 3.25h9.4l1.05 6v3.25a1 1 0 0 1-1 1H3.25a1 1 0 0 1-1-1V9.25l1.05-6Z" />
+        </svg>
+        <span className="flex-1">Unfiled</span>
+        {count > 0 && (
+          <span className="text-[11px] tabular-nums text-ink-3">{count}</span>
+        )}
+      </Link>
+    </div>
   );
 }
 
