@@ -6,6 +6,7 @@
  */
 
 import { CliError, notAuthenticated } from './errors.js';
+import { deviceHeaders } from './device.js';
 
 export interface ApiClientOptions {
   baseUrl: string;
@@ -40,6 +41,7 @@ export class ApiClient {
       response = await this.fetchImpl(`${this.baseUrl}${path}`, {
         ...requestInit,
         headers: {
+          ...deviceHeaders(),
           ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
           ...(requestInit.body ? { 'Content-Type': 'application/json' } : {}),
           ...(requestInit.headers ?? {}),

@@ -302,9 +302,14 @@ export class AuthService {
    * same five attempts — so a terminal sign-in is neither weaker nor stronger than
    * signing in on the site.
    */
-  exchangeCodeForToken(email: string, code: string, label?: string | null): CliSignInResult {
+  exchangeCodeForToken(
+    email: string,
+    code: string,
+    label?: string | null,
+    device?: DeviceDetails | null,
+  ): CliSignInResult {
     const { user, isNewAccount } = this.consumeSignInCode(email, code);
-    const token = this.createApiToken(user.id, label ?? null);
+    const token = this.createApiToken(user.id, label ?? null, device);
     return { email: user.email, isNewAccount, ...token };
   }
 

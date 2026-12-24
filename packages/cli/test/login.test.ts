@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { statSync, existsSync, readFileSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { run } from '../src/run.js';
 import { credentialsPath, loadCredential } from '../src/credentials.js';
+import { deviceIdPath } from '../src/device.js';
 import { startInstance, type TestInstance } from './helpers/instance.js';
 
 /**
@@ -103,6 +105,33 @@ describe('signing in from the command line', () => {
     await signInThroughTheCli();
     // On a shared machine this file is the account.
     expect((statSync(credentialsPath()).mode & 0o777).toString(8)).toBe('600');
+  });
+
+  it('sends device metadata on login and persists a stable device id', async () => {
+    await signInThroughTheCli();
+    expect(existsSync(deviceIdPath())).toBe(true);
+    expect((statSync(deviceIdPath()).mode & 0o777).toString(8)).toBe('600');
+    const savedDeviceId = readFileSync(deviceIdPath(), 'utf8').trim();
+    expect(savedDeviceId).toMatch(/^dev_[0-9a-f]{24}$/);
+
+    const sessionCookie = await instance.signIn('person@example.com');
+    const sessions = (await (
+      await fetch(`${instance.baseUrl}/api/auth/sessions`, { headers: { Cookie: sessionCookie } })
+    ).json()) as {
+      tokens: {
+        deviceId: string | null;
+        os: string | null;
+        hostname: string | null;
+        clientName: string | null;
+      }[];
+    };
+
+    expect(sessions.tokens[0]).toMatchObject({
+      deviceId: savedDeviceId,
+      hostname: hostname(),
+      clientName: 'open-artifact-cli',
+    });
+    expect(sessions.tokens[0]?.os).toBeTruthy();
   });
 
   it('gives the token an expiry about ninety days out', async () => {

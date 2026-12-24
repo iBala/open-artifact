@@ -209,4 +209,41 @@ describe('MCP teamspace tools & auth hardening', () => {
     });
     expect(rejected.status).toBe(401);
   });
+
+  it('captures device metadata on POST /api/auth/cli-token', async () => {
+    server = createTestServer({ SIGNUP_MODE: 'open' });
+    const alice = await signIn(server, 'cli-user@appliedai.club');
+
+    const { code } = contextOf(server.app).auth.requestSignInCode('cli-user@appliedai.club');
+    const tokenRes = await server.request(
+      '/api/auth/cli-token',
+      jsonBody({
+        email: 'cli-user@appliedai.club',
+        code,
+        label: 'macOS terminal',
+        device_id: 'dev_cli_token_123',
+        os: 'macOS 15.3',
+        hostname: 'studio-laptop',
+        client_name: 'open-artifact-cli',
+      }),
+    );
+    expect(tokenRes.status).toBe(200);
+
+    const sessions = (await (await alice.as('/api/auth/sessions')).json()) as {
+      tokens: {
+        label: string | null;
+        deviceId: string | null;
+        os: string | null;
+        hostname: string | null;
+        clientName: string | null;
+      }[];
+    };
+    expect(sessions.tokens[0]).toMatchObject({
+      label: 'macOS terminal',
+      deviceId: 'dev_cli_token_123',
+      os: 'macOS 15.3',
+      hostname: 'studio-laptop',
+      clientName: 'open-artifact-cli',
+    });
+  });
 });

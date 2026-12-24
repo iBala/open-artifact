@@ -20,6 +20,7 @@
 import { ApiClient } from '../api.js';
 import { CliError } from '../errors.js';
 import { saveCredential, normaliseBaseUrl, loadCredential } from '../credentials.js';
+import { collectDeviceMetadata } from '../device.js';
 import type { CommandContext } from '../context.js';
 
 export interface LoginOptions {
@@ -70,9 +71,18 @@ export async function login(
   }
 
   // Code in hand: exchange it for a token and save it.
+  const device = collectDeviceMetadata();
   const result = await client.request<CliToken>('/api/auth/cli-token', {
     method: 'POST',
-    body: JSON.stringify({ email, code: options.code, label: options.label ?? defaultLabel() }),
+    body: JSON.stringify({
+      email,
+      code: options.code,
+      label: options.label ?? defaultLabel(),
+      device_id: device.deviceId,
+      os: device.os,
+      hostname: device.hostname,
+      client_name: device.clientName,
+    }),
   });
 
   saveCredential({

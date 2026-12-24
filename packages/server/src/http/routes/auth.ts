@@ -105,8 +105,14 @@ export function registerAuthRoutes(app: Hono<AppEnv>, context: AppContext): void
     const email = requireEmail(body.email);
     const code = typeof body.code === 'string' ? body.code : '';
     const label = typeof body.label === 'string' ? body.label : null;
+    const device = {
+      deviceId: typeof body.device_id === 'string' ? body.device_id : (c.req.header('x-oa-device-id') ?? null),
+      os: typeof body.os === 'string' ? body.os : (c.req.header('x-oa-os') ?? null),
+      hostname: typeof body.hostname === 'string' ? body.hostname : (c.req.header('x-oa-hostname') ?? null),
+      clientName: typeof body.client_name === 'string' ? body.client_name : (c.req.header('x-oa-client-name') ?? null),
+    };
 
-    const result = auth.exchangeCodeForToken(email, code, label);
+    const result = auth.exchangeCodeForToken(email, code, label, device);
 
     return c.json({
       token: result.token,
