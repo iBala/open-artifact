@@ -402,4 +402,18 @@ describe('org workspace defaults & domain auto-join', () => {
     };
     expect(bobAfter.workspaces.some((w) => w.id === org.id)).toBe(false);
   });
+
+  it('blocks consumer email domains and foreign domains from auto-join', async () => {
+    const gmailRes = await alice.as(
+      '/api/workspaces',
+      jsonBody({ name: 'Bad Gmail Org', autoJoinDomains: ['gmail.com'] }),
+    );
+    expect(gmailRes.status).toBe(400);
+
+    const foreignRes = await alice.as(
+      '/api/workspaces',
+      jsonBody({ name: 'Foreign Org', autoJoinDomains: ['othercorp.com'] }),
+    );
+    expect(foreignRes.status).toBe(403);
+  });
 });

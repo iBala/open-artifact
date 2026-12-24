@@ -170,6 +170,47 @@ export class WorkspaceService {
     return storedDomainsOf(workspace.autoJoinDomains).includes(domain);
   }
 
+  /**
+   * Guard against email enumeration: blocks free consumer domains (e.g. gmail.com)
+   * and requires non-instance-admins to only configure their own verified email domain.
+   */
+  assertAllowedAutoJoinDomains(
+    rawDomains: unknown,
+    caller: Pick<UserRow, 'email' | 'emailVerified'>,
+    isInstanceAdmin: boolean,
+  ): void {
+    if (rawDomains === undefined || rawDomains === null) return;
+    const domains = parseAutoJoinDomainsInput(rawDomains);
+    if (domains.length === 0) return;
+
+    for (const domain of domains) {
+      if (CONSUMER_EMAIL_DOMAINS.has(domain)) {
+        throw new ApiError(
+          'validation_failed',
+          `"${domain}" is a public consumer email provider and cannot be used for domain auto-join.`,
+        );
+      }
+    }
+
+    if (isInstanceAdmin) return;
+
+    const callerDomain = emailDomainOf(caller.email);
+    if (!caller.emailVerified || !callerDomain) {
+      throw new ApiError(
+        'forbidden',
+        'Verify your organization email address before enabling domain auto-join.',
+      );
+    }
+    for (const domain of domains) {
+      if (domain !== callerDomain) {
+        throw new ApiError(
+          'forbidden',
+          `You can only enable domain auto-join for your own email domain (${callerDomain}).`,
+        );
+      }
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // Membership
   // ---------------------------------------------------------------------------
@@ -344,6 +385,33 @@ function parseDefaultShareRole(value: unknown): ShareRole | null {
 }
 
 const DOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
+
+const CONSUMER_EMAIL_DOMAINS = new Set([
+  'gmail.com',
+  'googlemail.com',
+  'yahoo.com',
+  'yahoo.co.in',
+  'yahoo.co.uk',
+  'outlook.com',
+  'hotmail.com',
+  'live.com',
+  'msn.com',
+  'icloud.com',
+  'me.com',
+  'mac.com',
+  'proton.me',
+  'protonmail.com',
+  'aol.com',
+  'zoho.com',
+  'yandex.com',
+  'mail.com',
+  'gmx.com',
+  'hey.com',
+  'foxmail.com',
+  'qq.com',
+  '163.com',
+  '126.com',
+]);
 
 function parseAutoJoinDomainsInput(value: unknown): string[] {
   if (value === null) return [];

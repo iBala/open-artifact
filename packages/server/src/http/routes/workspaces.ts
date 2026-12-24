@@ -88,6 +88,7 @@ export function registerWorkspaceRoutes(app: Hono<AppEnv>, context: AppContext):
     }
     requireScope(caller, 'settings:write');
     const body = await readJsonObject(c.req.raw, BODY_CAP);
+    workspaces.assertAllowedAutoJoinDomains(body.autoJoinDomains, caller.user, isInstanceAdmin(caller));
     const created = workspaces.create({
       name: String(body.name ?? ''),
       allowPublic: body.allowPublic !== false,
@@ -126,6 +127,7 @@ export function registerWorkspaceRoutes(app: Hono<AppEnv>, context: AppContext):
   app.patch('/api/workspaces/:id', requireUser, async (c) => {
     const { workspace, caller } = adminWorkspace(c);
     const body = await readJsonObject(c.req.raw, BODY_CAP);
+    workspaces.assertAllowedAutoJoinDomains(body.autoJoinDomains, caller.user, isInstanceAdmin(caller));
     const updated = workspaces.update(workspace.id, {
       name: body.name,
       allowPublic: body.allowPublic,
@@ -208,6 +210,7 @@ export function registerWorkspaceRoutes(app: Hono<AppEnv>, context: AppContext):
     const caller = currentCaller(c);
     if (!isInstanceAdmin(caller)) throw notFound('page');
     const body = await readJsonObject(c.req.raw, BODY_CAP);
+    workspaces.assertAllowedAutoJoinDomains(body.autoJoinDomains, caller.user, isInstanceAdmin(caller));
     const created = workspaces.create({
       name: String(body.name ?? ''),
       allowPublic: body.allowPublic !== false,
