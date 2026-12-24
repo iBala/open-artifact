@@ -41,13 +41,27 @@ export function registerArtifactRoutes(app: Hono<AppEnv>, context: AppContext): 
     const type = requireString(body, 'type');
     requireScope(caller, 'artifacts:write');
     requireTypeGrant(caller, type, 'write');
+    const teamspaceId = optionalString(body, 'teamspaceId') ?? null;
+    const teamspaceFolderId = optionalString(body, 'teamspaceFolderId') ?? null;
+    const workspaceId = caller.workspace?.id ?? null;
+    if (teamspaceId) {
+      const ts = context.teamspaces.get(teamspaceId);
+      if (workspaceId && ts.workspaceId !== workspaceId) {
+        throw new ApiError('validation_failed', 'Teamspace does not belong to the active workspace.');
+      }
+      if (!context.teamspaces.canEdit(context.teamspaces.roleOf(ts.id, caller.user))) {
+        throw new ApiError('forbidden', 'Only Teamspace editors and admins can create artifacts here.');
+      }
+    }
     const created = artifacts.create({
       ownerId: currentUser(c).id,
       type,
       content: requireString(body, 'content'),
       title: optionalString(body, 'title'),
       // It lands in the workspace the caller is working in.
-      workspaceId: caller.workspace?.id ?? null,
+      workspaceId,
+      teamspaceId,
+      teamspaceFolderId: teamspaceId ? teamspaceFolderId : null,
       actor: actorOf(caller),
     });
     return c.json(withUrl(created, config.baseUrl), 201);

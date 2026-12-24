@@ -9,6 +9,7 @@
 
 import { eq, and, isNull, inArray, isNotNull } from 'drizzle-orm';
 import { WorkspaceService } from '../workspaces/service.js';
+import { TeamspaceService, type TeamspaceRole } from '../teamspaces/service.js';
 import type { Db } from '../db/index.js';
 import {
   artifacts,
@@ -88,15 +89,18 @@ export class SharingService {
   private readonly db: Db;
   /** Membership, for the access facts and for who sharing may offer. */
   readonly workspaces: WorkspaceService;
+  /** Shared Teamspaces in the sidebar, for access facts and public-link policy. */
+  readonly teamspaces: TeamspaceService;
   /**
    * Why an artifact may not be made public, or null when it may. Types add
    * their own rules here: a dashboard marked sensitive is never public.
    */
   publicRefusal: ((artifactId: string) => string | null) | null = null;
 
-  constructor(db: Db, workspaces?: WorkspaceService) {
+  constructor(db: Db, workspaces?: WorkspaceService, teamspaces?: TeamspaceService) {
     this.db = db;
     this.workspaces = workspaces ?? new WorkspaceService(db);
+    this.teamspaces = teamspaces ?? new TeamspaceService(db);
   }
 
   /** Everything the access decision needs, in one read. */
@@ -124,6 +128,7 @@ export class SharingService {
         type: artifacts.type,
         workspaceId: artifacts.workspaceId,
         workspaceRole: artifacts.workspaceRole,
+        teamspaceId: artifacts.teamspaceId,
       })
       .from(artifacts)
       .where(eq(artifacts.id, artifact.id))
@@ -156,12 +161,29 @@ export class SharingService {
         role: verification?.workspaceRole ? roleOf(verification.workspaceRole) : null,
       },
     };
+    const teamspaceRow = verification?.teamspaceId ? this.teamspaces.find(verification.teamspaceId) : undefined;
+    const tsRoles = new Map<string, TeamspaceRole | null>();
+    if (teamspaceRow) {
+      facts.teamspace = {
+        id: teamspaceRow.id,
+        allowPublic: teamspaceRow.allowPublic === 1,
+        roleFor: (userId: string) => {
+          const cached = tsRoles.get(userId);
+          if (cached !== undefined) return cached;
+          const answer = this.teamspaces.roleOfById(teamspaceRow.id, userId);
+          tsRoles.set(userId, answer);
+          return answer;
+        },
+      };
+    }
     this.inheritFromParents(artifact.id, artifact.ownerId, facts);
     this.inheritFromFolders(artifact.id, artifact.ownerId, facts);
     // Whatever the flag says, an artifact that may not be public is not read
     // as public: a dashboard marked sensitive after it was made public, by a
     // live edit or an op, closes at once (dashboards/index.ts then clears the flag).
-    if (facts.isPublic && this.publicRefusal?.(artifact.id)) facts.isPublic = false;
+    if (facts.isPublic && ((facts.teamspace && !facts.teamspace.allowPublic) || this.publicRefusal?.(artifact.id))) {
+      facts.isPublic = false;
+    }
     return facts;
   }
 
@@ -500,6 +522,12 @@ export class SharingService {
       if (workspace && workspace.allowPublic !== 1) {
         throw new ApiError('forbidden', `The workspace "${workspace.name}" does not allow public links.`);
       }
+      if (artifact?.teamspaceId) {
+        const ts = this.teamspaces.find(artifact.teamspaceId);
+        if (ts && ts.allowPublic !== 1) {
+          throw new ApiError('forbidden', `The Teamspace "${ts.name}" does not allow public links.`);
+        }
+      }
       const refused = this.publicRefusal?.(artifactId);
       if (refused) throw new ApiError('forbidden', refused);
     }
@@ -767,11 +795,11 @@ export class SharingService {
     if (ids.length === 0) return out;
 
     for (const row of this.db
-      .select({ id: artifacts.id, isPublic: artifacts.isPublic, workspaceRole: artifacts.workspaceRole })
+      .select({ id: artifacts.id, isPublic: artifacts.isPublic, workspaceRole: artifacts.workspaceRole, teamspaceId: artifacts.teamspaceId })
       .from(artifacts)
       .where(inArray(artifacts.id, ids))
       .all()) {
-      if (row.isPublic === 1 || row.workspaceRole !== null) out.add(row.id);
+      if (row.isPublic === 1 || row.workspaceRole !== null || row.teamspaceId !== null) out.add(row.id);
     }
     for (const row of this.db
       .select({ artifactId: artifactShares.artifactId })

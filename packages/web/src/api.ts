@@ -392,6 +392,64 @@ export interface WorkspaceInput {
   autoJoinDomains?: string[];
 }
 
+export type TeamspaceRole = 'admin' | 'editor' | 'commenter' | 'viewer';
+
+export interface TeamspaceView {
+  id: string;
+  workspaceId: string;
+  name: string;
+  description: string;
+  icon: string | null;
+  color: string | null;
+  defaultRole: ShareRole;
+  autoJoinDomain: string | null;
+  allowPublic: boolean;
+  role: TeamspaceRole;
+  memberCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TeamspaceFolderView {
+  id: string;
+  teamspaceId: string;
+  parentId: string | null;
+  name: string;
+  icon: string | null;
+  color: string | null;
+  position: number;
+}
+
+export interface TeamspaceArtifactView {
+  id: string;
+  slug: string;
+  ownerId: string;
+  type: ArtifactSummary['type'];
+  title: string;
+  version: number;
+  isPublic: number;
+  teamspaceId: string;
+  teamspaceFolderId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TeamspaceMemberView {
+  id: string;
+  email: string;
+  userId: string | null;
+  name: string | null;
+  pending: boolean;
+  role: TeamspaceRole;
+  createdAt: string;
+}
+
+export interface TeamspaceListing {
+  teamspaces: TeamspaceView[];
+  folders: TeamspaceFolderView[];
+  artifacts: TeamspaceArtifactView[];
+}
+
 export interface WorkspaceListing {
   current: string | null;
   canSwitch: boolean;
@@ -849,6 +907,75 @@ export const endpoints = {
   saveAiSettings: (
     change: Partial<{ apiKey: string | null; model: string; userDailyLimit: number; instanceMonthlyLimit: number }>,
   ) => api<AiSettingsView>('/api/admin/ai', { method: 'PUT', body: JSON.stringify(change) }),
+
+  // --- Teamspaces ---
+  teamspaces: () => api<TeamspaceListing>('/api/teamspaces'),
+  createTeamspace: (input: {
+    name: string;
+    description?: string;
+    icon?: string | null;
+    color?: string | null;
+    defaultRole?: ShareRole;
+    autoJoinDomain?: string | null;
+    allowPublic?: boolean;
+    members?: { email: string; role: TeamspaceRole }[];
+  }) => api<TeamspaceView>('/api/teamspaces', post(input)),
+  updateTeamspace: (
+    teamspaceId: string,
+    input: Partial<{
+      name: string;
+      description: string;
+      icon: string | null;
+      color: string | null;
+      defaultRole: ShareRole;
+      autoJoinDomain: string | null;
+      allowPublic: boolean;
+    }>,
+  ) =>
+    api<TeamspaceView>(`/api/teamspaces/${teamspaceId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    }),
+  deleteTeamspace: (teamspaceId: string) =>
+    api<void>(`/api/teamspaces/${teamspaceId}`, { method: 'DELETE' }),
+  teamspaceMembers: (teamspaceId: string) =>
+    api<{ teamspaceId: string; members: TeamspaceMemberView[] }>(`/api/teamspaces/${teamspaceId}/members`),
+  addTeamspaceMember: (teamspaceId: string, email: string, role: TeamspaceRole = 'editor') =>
+    api<{ teamspaceId: string; member: TeamspaceMemberView; members: TeamspaceMemberView[] }>(
+      `/api/teamspaces/${teamspaceId}/members`,
+      post({ email, role }),
+    ),
+  updateTeamspaceMemberRole: (teamspaceId: string, memberId: string, role: TeamspaceRole) =>
+    api<{ teamspaceId: string; members: TeamspaceMemberView[] }>(
+      `/api/teamspaces/${teamspaceId}/members/${memberId}`,
+      { method: 'PUT', body: JSON.stringify({ role }) },
+    ),
+  removeTeamspaceMember: (teamspaceId: string, memberId: string) =>
+    api<{ teamspaceId: string; members: TeamspaceMemberView[] }>(
+      `/api/teamspaces/${teamspaceId}/members/${memberId}`,
+      { method: 'DELETE' },
+    ),
+  createTeamspaceFolder: (teamspaceId: string, input: { name: string; parentId?: string | null }) =>
+    api<TeamspaceFolderView>(`/api/teamspaces/${teamspaceId}/folders`, post(input)),
+  updateTeamspaceFolder: (teamspaceId: string, folderId: string, input: { name?: string; parentId?: string | null }) =>
+    api<TeamspaceFolderView>(`/api/teamspaces/${teamspaceId}/folders/${folderId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    }),
+  deleteTeamspaceFolder: (teamspaceId: string, folderId: string) =>
+    api<void>(`/api/teamspaces/${teamspaceId}/folders/${folderId}`, { method: 'DELETE' }),
+  moveArtifactToTeamspace: (artifactId: string, teamspaceId: string | null, folderId?: string | null) =>
+    api<{ artifactId: string; teamspaceId: string | null; teamspaceFolderId: string | null }>(
+      `/api/artifacts/${artifactId}/teamspace`,
+      { method: 'PUT', body: JSON.stringify({ teamspaceId, folderId: folderId ?? null }) },
+    ),
+  createArtifactInTeamspace: (input: {
+    type: ArtifactSummary['type'];
+    content: string;
+    title?: string;
+    teamspaceId: string;
+    teamspaceFolderId?: string | null;
+  }) => api<ArtifactDetail>('/api/artifacts', post(input)),
 
   // --- Workspaces ---
   workspaces: () => api<WorkspaceListing>('/api/workspaces'),

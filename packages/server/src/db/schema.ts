@@ -378,11 +378,18 @@ export const artifacts = sqliteTable(
     workspaceId: text('workspace_id').notNull().default('wsp_default'),
     /** Shared with every member of its workspace with this role; null when not. */
     workspaceRole: text('workspace_role'),
+
+    // --- Teamspaces (migration 0030) ---------------------------------------
+    /** When set, this artifact lives in a shared Teamspace rather than personal folders. */
+    teamspaceId: text('teamspace_id'),
+    /** Optional subfolder inside the Teamspace (must belong to the same teamspaceId). */
+    teamspaceFolderId: text('teamspace_folder_id'),
   },
   (table) => [
     index('artifacts_updated_at_idx').on(table.updatedAt),
     index('artifacts_parent_idx').on(table.parentId),
     index('artifacts_workspace_idx').on(table.workspaceId, table.ownerId),
+    index('artifacts_teamspace_idx').on(table.teamspaceId, table.teamspaceFolderId),
   ],
 );
 
@@ -1470,3 +1477,86 @@ export const landingViews = sqliteTable('landing_views', {
 });
 
 export type LandingViewRow = typeof landingViews.$inferSelect;
+
+// ---------------------------------------------------------------------------
+// Teamspaces (migration 0030)
+// ---------------------------------------------------------------------------
+
+/**
+ * Shared spaces in the sidebar where every folder and artifact inside is
+ * shared across the team by default — no workspace switching required.
+ */
+export const teamspaces = sqliteTable(
+  'teamspaces',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .default('wsp_default')
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    icon: text('icon'),
+    color: text('color'),
+    /** Role granted to auto-join domain members ('viewer' | 'commenter' | 'editor'). */
+    defaultRole: text('default_role').notNull().default('editor'),
+    /** Optional verified org email domain whose users automatically belong to this Teamspace. */
+    autoJoinDomain: text('auto_join_domain'),
+    /** 0: artifacts inside this Teamspace cannot be made public. */
+    allowPublic: integer('allow_public').notNull().default(1),
+    createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    index('teamspaces_workspace_idx').on(table.workspaceId),
+    index('teamspaces_auto_join_idx').on(table.autoJoinDomain),
+  ],
+);
+
+export type TeamspaceRow = typeof teamspaces.$inferSelect;
+
+/** Explicit Teamspace members and pending invites (claimed on sign-in). */
+export const teamspaceMembers = sqliteTable(
+  'teamspace_members',
+  {
+    id: text('id').primaryKey(),
+    teamspaceId: text('teamspace_id')
+      .notNull()
+      .references(() => teamspaces.id, { onDelete: 'cascade' }),
+    email: text('email').notNull(),
+    userId: text('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    /** 'admin' | 'editor' | 'commenter' | 'viewer'. */
+    role: text('role').notNull().default('editor'),
+    createdAt: text('created_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('teamspace_members_ts_email_unique').on(table.teamspaceId, table.email),
+    index('teamspace_members_user_idx').on(table.userId),
+    index('teamspace_members_email_idx').on(table.email),
+  ],
+);
+
+export type TeamspaceMemberRow = typeof teamspaceMembers.$inferSelect;
+
+/** Canonical shared subfolder tree inside a Teamspace. */
+export const teamspaceFolders = sqliteTable(
+  'teamspace_folders',
+  {
+    id: text('id').primaryKey(),
+    teamspaceId: text('teamspace_id')
+      .notNull()
+      .references(() => teamspaces.id, { onDelete: 'cascade' }),
+    parentId: text('parent_id'),
+    name: text('name').notNull(),
+    icon: text('icon'),
+    color: text('color'),
+    position: integer('position').notNull().default(0),
+    createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [index('teamspace_folders_ts_idx').on(table.teamspaceId, table.parentId, table.position)],
+);
+
+export type TeamspaceFolderRow = typeof teamspaceFolders.$inferSelect;

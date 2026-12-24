@@ -83,6 +83,9 @@ export interface ArtifactSummary {
    * per-person bookmark has no meaning.
    */
   starred?: boolean;
+  /** When set, this artifact lives in a shared Teamspace rather than personal folders. */
+  teamspaceId?: string | null;
+  teamspaceFolderId?: string | null;
   createdAt: string;
   updatedAt: string;
 }

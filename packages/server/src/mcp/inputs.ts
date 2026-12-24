@@ -97,7 +97,12 @@ export const MCP_INPUTS = {
   list_folders: z.object({}),
   file_artifact: z.object({
     artifact_id: z.string().describe('The artifact id, or its link.'),
-    folder_id: z.string().nullable().describe('A folder from list_folders, or null to unfile.'),
+    folder_id: z.string().nullable().optional().describe('A folder from list_folders, or null to unfile.'),
+    teamspace_id: z
+      .string()
+      .nullable()
+      .optional()
+      .describe('Optional Teamspace id from list_folders to place the artifact in a shared Teamspace (or null to move out).'),
   }),
   share_folder: z.object({
     folder_id: folderId,

@@ -1,0 +1,185 @@
+/**
+ * Sidebar Teamspaces REST API.
+ *
+ *   GET    /api/teamspaces                          mine in the current workspace (with folders & artifacts)
+ *   POST   /api/teamspaces                          create a Teamspace (caller becomes admin)
+ *   PATCH  /api/teamspaces/:id                      update name, icon, color, defaultRole, autoJoinDomain, allowPublic
+ *   DELETE /api/teamspaces/:id                      delete a Teamspace (unfiles artifacts cleanly)
+ *   GET    /api/teamspaces/:id/members              list explicit members & pending invites
+ *   POST   /api/teamspaces/:id/members              add / invite a member by email
+ *   PUT    /api/teamspaces/:id/members/:memberId    update a member's role
+ *   DELETE /api/teamspaces/:id/members/:memberId    remove a member (or leave)
+ *   POST   /api/teamspaces/:id/folders              create a subfolder inside the Teamspace
+ *   PATCH  /api/teamspaces/:id/folders/:folderId    rename / move / recolor a subfolder
+ *   DELETE /api/teamspaces/:id/folders/:folderId    delete a subfolder (moves its artifacts to Teamspace root)
+ *   PUT    /api/artifacts/:id/teamspace             move an artifact into or out of a Teamspace
+ */
+
+import type { Context, Hono } from 'hono';
+import type { AppContext, AppEnv } from '../app.js';
+import { ApiError, notFound } from '../../errors.js';
+import { readJsonObject } from '../body.js';
+import { currentCaller, requireUser } from '../session.js';
+import { requireScope, type Caller } from '../../auth/caller.js';
+import { DEFAULT_WORKSPACE_ID } from '../../workspaces/service.js';
+
+const BODY_CAP = 32 * 1024;
+
+export function registerTeamspaceRoutes(app: Hono<AppEnv>, context: AppContext): void {
+  const { teamspaces, config } = context;
+
+  const isInstanceAdmin = (caller: Caller) =>
+    !!caller.user && !caller.user.hostId && caller.via !== 'host' && config.adminEmails.includes(caller.user.email.toLowerCase());
+
+  const workspaceIdOf = (caller: Caller) => caller.workspace?.id ?? DEFAULT_WORKSPACE_ID;
+
+  function memberTeamspace(c: Context<AppEnv>) {
+    const caller = currentCaller(c);
+    const id = c.req.param('id') ?? '';
+    const ts = teamspaces.find(id);
+    if (!ts || ts.workspaceId !== workspaceIdOf(caller)) throw notFound('teamspace');
+    const role = teamspaces.roleOf(id, caller.user);
+    if (!role && !isInstanceAdmin(caller)) throw notFound('teamspace');
+    return { caller, ts, role };
+  }
+
+  function adminTeamspace(c: Context<AppEnv>) {
+    const found = memberTeamspace(c);
+    if (found.role !== 'admin' && !isInstanceAdmin(found.caller)) {
+      throw new ApiError('forbidden', `Only an admin of "${found.ts.name}" can do that.`);
+    }
+    requireScope(found.caller, 'settings:write');
+    return found;
+  }
+
+  // -------------------------------------------------------------------------
+  // Teamspace CRUD & Listing
+  // -------------------------------------------------------------------------
+
+  app.get('/api/teamspaces', requireUser, (c) => {
+    const caller = currentCaller(c);
+    teamspaces.claimPendingInvites(caller.user);
+    return c.json(teamspaces.listForUser(caller.user, workspaceIdOf(caller)));
+  });
+
+  app.post('/api/teamspaces', requireUser, async (c) => {
+    const caller = currentCaller(c);
+    if (caller.via === 'host' || caller.user.hostId) {
+      throw new ApiError('forbidden', 'Host-managed accounts cannot create Teamspaces.');
+    }
+    requireScope(caller, 'settings:write');
+    const body = await readJsonObject(c.req.raw, BODY_CAP);
+    const created = teamspaces.create(caller.user, body, workspaceIdOf(caller), isInstanceAdmin(caller));
+    return c.json(created, 201);
+  });
+
+  app.patch('/api/teamspaces/:id', requireUser, async (c) => {
+    const { caller, ts } = adminTeamspace(c);
+    const body = await readJsonObject(c.req.raw, BODY_CAP);
+    const updated = teamspaces.update(ts.id, caller.user, body, isInstanceAdmin(caller));
+    context.realtime.revalidate();
+    return c.json(updated);
+  });
+
+  app.delete('/api/teamspaces/:id', requireUser, (c) => {
+    const { caller, ts } = adminTeamspace(c);
+    teamspaces.delete(ts.id, caller.user, isInstanceAdmin(caller));
+    context.realtime.revalidate();
+    return c.body(null, 204);
+  });
+
+  // -------------------------------------------------------------------------
+  // Members
+  // -------------------------------------------------------------------------
+
+  app.get('/api/teamspaces/:id/members', requireUser, (c) => {
+    const { ts } = memberTeamspace(c);
+    return c.json({ teamspaceId: ts.id, members: teamspaces.members(ts.id) });
+  });
+
+  app.post('/api/teamspaces/:id/members', requireUser, async (c) => {
+    const { ts } = adminTeamspace(c);
+    const body = await readJsonObject(c.req.raw, BODY_CAP);
+    const result = teamspaces.addMember(ts.id, body.email, body.role);
+    return c.json({ teamspaceId: ts.id, member: result.member, members: result.members }, 201);
+  });
+
+  app.put('/api/teamspaces/:id/members/:memberId', requireUser, async (c) => {
+    const { ts } = adminTeamspace(c);
+    const body = await readJsonObject(c.req.raw, BODY_CAP);
+    const members = teamspaces.updateMemberRole(ts.id, c.req.param('memberId'), body.role);
+    context.realtime.revalidate();
+    return c.json({ teamspaceId: ts.id, members });
+  });
+
+  app.delete('/api/teamspaces/:id/members/:memberId', requireUser, (c) => {
+    const { caller, ts, role } = memberTeamspace(c);
+    const memberId = c.req.param('memberId');
+    const currentMembers = teamspaces.members(ts.id);
+    const target = currentMembers.find((m) => m.id === memberId);
+    if (!target) throw notFound('member');
+    const isSelf = target.userId === caller.user.id;
+    if (!isSelf && role !== 'admin' && !isInstanceAdmin(caller)) {
+      throw new ApiError('forbidden', `Only an admin of "${ts.name}" can remove members.`);
+    }
+    if (!isSelf) requireScope(caller, 'settings:write');
+    const result = teamspaces.removeMember(ts.id, memberId);
+    context.realtime.revalidate();
+    return c.json({ teamspaceId: ts.id, members: result.members });
+  });
+
+  // -------------------------------------------------------------------------
+  // Subfolders
+  // -------------------------------------------------------------------------
+
+  app.post('/api/teamspaces/:id/folders', requireUser, async (c) => {
+    const { caller, ts } = memberTeamspace(c);
+    requireScope(caller, 'artifacts:write');
+    const body = await readJsonObject(c.req.raw, BODY_CAP);
+    const folder = teamspaces.createFolder(ts.id, caller.user, body);
+    return c.json(folder, 201);
+  });
+
+  app.patch('/api/teamspaces/:id/folders/:folderId', requireUser, async (c) => {
+    const { caller, ts } = memberTeamspace(c);
+    requireScope(caller, 'artifacts:write');
+    const body = await readJsonObject(c.req.raw, BODY_CAP);
+    const folder = teamspaces.updateFolder(ts.id, c.req.param('folderId'), caller.user, body);
+    return c.json(folder);
+  });
+
+  app.delete('/api/teamspaces/:id/folders/:folderId', requireUser, (c) => {
+    const { caller, ts } = memberTeamspace(c);
+    requireScope(caller, 'artifacts:write');
+    teamspaces.deleteFolder(ts.id, c.req.param('folderId'), caller.user);
+    return c.body(null, 204);
+  });
+
+  // -------------------------------------------------------------------------
+  // Moving Artifacts Into / Out of a Teamspace
+  // -------------------------------------------------------------------------
+
+  app.put('/api/artifacts/:id/teamspace', requireUser, async (c) => {
+    const caller = currentCaller(c);
+    requireScope(caller, 'artifacts:write');
+    const body = await readJsonObject(c.req.raw, BODY_CAP);
+    const teamspaceId =
+      body.teamspaceId === null || body.teamspaceId === ''
+        ? null
+        : typeof body.teamspaceId === 'string'
+          ? body.teamspaceId
+          : null;
+    if (body.teamspaceId !== null && body.teamspaceId !== '' && typeof body.teamspaceId !== 'string') {
+      throw new ApiError('validation_failed', 'teamspaceId must be a Teamspace id or null.');
+    }
+    const folderId =
+      body.folderId === undefined || body.folderId === null || body.folderId === ''
+        ? null
+        : typeof body.folderId === 'string'
+          ? body.folderId
+          : null;
+    const moved = teamspaces.moveArtifact(c.req.param('id'), caller.user, { teamspaceId, folderId });
+    context.realtime.revalidate();
+    return c.json(moved);
+  });
+}

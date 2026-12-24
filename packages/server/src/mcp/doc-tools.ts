@@ -422,22 +422,51 @@ const listFolders: McpTool = {
     idempotentHint: true,
     openWorldHint: false,
   },
-  description: 'List your folders, nested, with their ids and how many artifacts each holds. Shared folders are marked.',
+  description:
+    'List your Teamspaces (shared org spaces) and personal folders, nested, with their ids and item counts.',
   inputSchema: inputSchemaFor('list_folders'),
   run(_args, ctx) {
-    const { folders, items } = app(ctx).folders.list(ctx.user.id, callerOfTool(ctx).workspace?.id);
-    if (folders.length === 0) return textResult('You have no folders yet. Make them in the sidebar.');
-    const counts = new Map<string, number>();
-    for (const item of items) counts.set(item.folderId, (counts.get(item.folderId) ?? 0) + 1);
+    const server = app(ctx);
+    const workspaceId = callerOfTool(ctx).workspace?.id;
+    const { folders, items } = server.folders.list(ctx.user.id, workspaceId);
+    const tsListing = server.teamspaces.listForUser(ctx.user, workspaceId);
+    if (folders.length === 0 && tsListing.teamspaces.length === 0) {
+      return textResult('You have no Teamspaces or personal folders yet. Create them in the sidebar.');
+    }
+
     const lines: string[] = [];
-    const walk = (parentId: string | null, depth: number) => {
-      for (const folder of folders.filter((f) => f.parentId === parentId).sort((a, b) => a.position - b.position)) {
-        const tag = folder.shared ? ' [shared]' : '';
-        lines.push(`${'  '.repeat(depth)}${folder.name} — folder_id: ${folder.id} (${counts.get(folder.id) ?? 0} items)${tag}`);
-        walk(folder.id, depth + 1);
+    if (tsListing.teamspaces.length > 0) {
+      lines.push('Teamspaces (shared with team):');
+      for (const ts of tsListing.teamspaces) {
+        const rootCount = tsListing.artifacts.filter((a) => a.teamspaceId === ts.id && a.teamspaceFolderId === null).length;
+        lines.push(`  ${ts.name} — teamspace_id: ${ts.id} (role: ${ts.role}, ${rootCount} root items)`);
+        const tsFolders = tsListing.folders.filter((f) => f.teamspaceId === ts.id);
+        const walkTs = (parentId: string | null, depth: number) => {
+          for (const folder of tsFolders.filter((f) => f.parentId === parentId).sort((a, b) => a.position - b.position)) {
+            const count = tsListing.artifacts.filter((a) => a.teamspaceFolderId === folder.id).length;
+            lines.push(`${'  '.repeat(depth)}${folder.name} — teamspace_id: ${ts.id}, folder_id: ${folder.id} (${count} items)`);
+            walkTs(folder.id, depth + 1);
+          }
+        };
+        walkTs(null, 2);
       }
-    };
-    walk(null, 0);
+    }
+
+    if (folders.length > 0) {
+      if (lines.length > 0) lines.push('');
+      lines.push('My Folders (personal):');
+      const counts = new Map<string, number>();
+      for (const item of items) counts.set(item.folderId, (counts.get(item.folderId) ?? 0) + 1);
+      const walk = (parentId: string | null, depth: number) => {
+        for (const folder of folders.filter((f) => f.parentId === parentId).sort((a, b) => a.position - b.position)) {
+          const tag = folder.shared ? ' [shared]' : '';
+          lines.push(`${'  '.repeat(depth)}${folder.name} — folder_id: ${folder.id} (${counts.get(folder.id) ?? 0} items)${tag}`);
+          walk(folder.id, depth + 1);
+        }
+      };
+      walk(null, 1);
+    }
+
     return textResult(lines.join('\n'));
   },
 };
@@ -452,19 +481,36 @@ const fileArtifact: McpTool = {
     openWorldHint: false,
   },
   description:
-    'Put an artifact you can open into one of your folders, or take it out with folder_id null. ' +
-    'If the folder is shared, filing an artifact you own into it shares it with everyone the folder is shared with.',
+    'Put an artifact you can open into one of your folders or a shared Teamspace (pass teamspace_id from list_folders), ' +
+    'or take it out with null. Placing an artifact into a Teamspace shares it with that Teamspace.',
   inputSchema: inputSchemaFor('file_artifact'),
   run(args, ctx) {
     const artifact = resolveArtifact(ctx, requireArgString(args, 'artifact_id'));
     if (!canAccess(callerOfTool(ctx), ctx.sharing.accessFactsFor(artifact), 'view')) {
       throw new ApiError('not_found', 'No artifact you can open has that id or link.');
     }
+    const server = app(ctx);
+    if ('teamspace_id' in args && args.teamspace_id !== undefined) {
+      const teamspaceId = args.teamspace_id;
+      if (teamspaceId !== null && typeof teamspaceId !== 'string') {
+        throw new ApiError('validation_failed', 'teamspace_id must be a Teamspace id from list_folders, or null.');
+      }
+      const folderId = args.folder_id === undefined ? null : args.folder_id;
+      if (folderId !== null && typeof folderId !== 'string') {
+        throw new ApiError('validation_failed', 'folder_id must be a Teamspace folder id from list_folders, or null.');
+      }
+      const moved = server.teamspaces.moveArtifact(artifact.id, ctx.user, { teamspaceId, folderId });
+      server.realtime.revalidate();
+      return textResult(
+        moved.teamspaceId
+          ? `Moved "${artifact.title}" into Teamspace ${moved.teamspaceId}${moved.teamspaceFolderId ? ` (folder ${moved.teamspaceFolderId})` : ''}.`
+          : `Moved "${artifact.title}" out of its Teamspace.`,
+      );
+    }
     const folderId = args.folder_id;
     if (folderId !== null && typeof folderId !== 'string') {
       throw new ApiError('validation_failed', 'folder_id must be a folder id from list_folders, or null.');
     }
-    const server = app(ctx);
     const before = server.folders.folderOf(ctx.user.id, artifact.id);
     const affectsAccess =
       artifact.ownerId === ctx.user.id &&

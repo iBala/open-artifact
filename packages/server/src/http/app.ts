@@ -76,9 +76,11 @@ import { registerDeckRoutes } from './routes/decks.js';
 import { deckComposerOf } from '../decks/index.js';
 import { WorkspaceService } from '../workspaces/service.js';
 import { WorkspaceWebhooks } from '../workspaces/webhooks.js';
+import { TeamspaceService } from '../teamspaces/service.js';
 import { HostService, isHostIdentityAddress } from '../hosts/service.js';
 import { SigningKeys } from '../hosts/signing-key.js';
 import { registerWorkspaceRoutes } from './routes/workspaces.js';
+import { registerTeamspaceRoutes } from './routes/teamspaces.js';
 import { registerHostRoutes } from './routes/hosts.js';
 import { mountUnderBasePath } from './base-path.js';
 import { hostCors } from './cors.js';
@@ -114,6 +116,7 @@ export interface AppDependencies {
 export interface AppContext {
   /** Workspaces and membership (DASHBOARDS_PRD.md §4). */
   workspaces: WorkspaceService;
+  teamspaces: TeamspaceService;
   /** Workspace webhook endpoints and their delivery log (§7). */
   workspaceWebhooks: WorkspaceWebhooks;
   /** Host apps, client credentials, launch tokens (§4). */
@@ -198,7 +201,8 @@ export function createApp({
           allowInsecureUrls: !config.isProduction,
         });
   const webhookEndpoints: WebhookEndpointSource = workspaceWebhookSource ? workspaceWebhooks : injectedEndpoints;
-  const sharing = new SharingService(database.db, workspaces);
+  const teamspaces = new TeamspaceService(database.db);
+  const sharing = new SharingService(database.db, workspaces, teamspaces);
   const comments = new CommentService(database.db);
   // Notifications can share, because the owner tagging somebody new in a
   // comment grants them access in the same breath.
@@ -260,6 +264,7 @@ export function createApp({
     }),
     auth,
     sharing,
+    teamspaces,
     folders: new FolderService(database.db),
     folderSharing: new FolderSharingService(database.db, sharing),
     readers: new ReaderService(database.db),
@@ -416,6 +421,7 @@ export function createApp({
   registerImportRoutes(app, context);
   registerExportRoutes(app, context);
   registerWorkspaceRoutes(app, context);
+  registerTeamspaceRoutes(app, context);
   registerHostRoutes(app, context);
   registerNotificationRoutes(app, context);
   registerMcpRoutes(app, context);

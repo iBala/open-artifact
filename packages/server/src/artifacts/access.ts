@@ -132,6 +132,16 @@ export interface ArtifactAccessFacts {
     isMember: (userId: string) => boolean;
     role: ShareRole | null;
   };
+  /**
+   * When the artifact lives in a shared Teamspace, membership & role are
+   * checked here. Admins hold full custody ('owner'), members get their role,
+   * and removed creators lose access unless explicitly shared.
+   */
+  teamspace?: {
+    id: string;
+    allowPublic: boolean;
+    roleFor: (userId: string) => 'admin' | ShareRole | null;
+  };
 }
 
 export type AccessReason =
@@ -140,6 +150,8 @@ export type AccessReason =
   | 'shared-with-your-domain'
   /** Shared with every member of the artifact's workspace. */
   | 'shared-with-your-workspace'
+  /** Lives inside a Teamspace the caller belongs to. */
+  | 'shared-with-your-teamspace'
   | 'public'
   /** A public link that requires email verification, and the reader has not. */
   | 'needs-verification'
@@ -169,7 +181,17 @@ function reasonIgnoringExpiry(principal: Principal, artifact: ArtifactAccessFact
   // A deleted account keeps nothing.
   if (principal?.deletedAt) return 'no-access';
 
-  if (principal && principal.id === artifact.ownerId) return 'owner';
+  if (artifact.teamspace) {
+    if (principal) {
+      const verified = principal.emailVerified === 1;
+      const tsRole = verified ? artifact.teamspace.roleFor(principal.id) : null;
+      if (tsRole === 'admin') return 'owner';
+      if (principal.id === artifact.ownerId && tsRole !== null) return 'owner';
+      if (tsRole !== null) return 'shared-with-your-teamspace';
+    }
+  } else if (principal && principal.id === artifact.ownerId) {
+    return 'owner';
+  }
 
   if (principal) {
     // Only a verified address counts. Otherwise somebody could claim an address
@@ -185,7 +207,7 @@ function reasonIgnoringExpiry(principal: Principal, artifact: ArtifactAccessFact
     if (verified && artifact.workspace?.role) return 'shared-with-your-workspace';
   }
 
-  if (artifact.isPublic) {
+  if (artifact.isPublic && (!artifact.teamspace || artifact.teamspace.allowPublic)) {
     if (!artifact.requireVerification) return 'public';
     if (artifact.verifiedReaderEmail && isAllowedReader(artifact.verifiedReaderEmail, artifact)) return 'public';
     // A signed-in account already proved its address.
@@ -219,7 +241,12 @@ export function shareRoleOf(subject: Subject, artifact: ArtifactAccessFacts): Sh
   const byDomain = artifact.sharedDomains.includes(domain)
     ? (artifact.roles?.domains?.[domain] ?? DEFAULT_SHARE_ROLE)
     : null;
-  return strongerRole(strongerRole(byEmail, byDomain), artifact.workspace?.role ?? null);
+  const rawTsRole = artifact.teamspace?.roleFor(principal.id) ?? null;
+  const byTeamspace: ShareRole | null = rawTsRole === 'admin' ? 'editor' : rawTsRole;
+  return strongerRole(
+    strongerRole(strongerRole(byEmail, byDomain), artifact.workspace?.role ?? null),
+    byTeamspace,
+  );
 }
 
 export function canAccess(
@@ -245,7 +272,12 @@ export function canAccess(
     case 'edit': {
       if (reason === 'owner') return true;
       // A passer-by on a public artifact has no share, so no role.
-      if (reason !== 'shared-with-you' && reason !== 'shared-with-your-domain' && reason !== 'shared-with-your-workspace') {
+      if (
+        reason !== 'shared-with-you' &&
+        reason !== 'shared-with-your-domain' &&
+        reason !== 'shared-with-your-workspace' &&
+        reason !== 'shared-with-your-teamspace'
+      ) {
         return false;
       }
       const role = shareRoleOf(principal, artifact);

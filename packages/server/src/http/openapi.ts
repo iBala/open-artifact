@@ -18,6 +18,7 @@ import { DOC_OPS_REQUEST_DOCUMENTED } from '../schema/requests.js';
 import { DASHBOARD_API_OPERATIONS } from '../dashboards/openapi.js';
 import { DECK_API_OPERATIONS } from '../decks/openapi.js';
 import { WORKSPACE_API_OPERATIONS } from '../workspaces/openapi.js';
+import { TEAMSPACE_API_OPERATIONS } from '../teamspaces/openapi.js';
 
 export const OPENAPI_VERSION = '3.1.0';
 
@@ -44,6 +45,7 @@ export const API_OPERATIONS: Record<string, Operation> = {
   ...DECK_API_OPERATIONS,
   // Workspaces, host apps and workspace webhooks (workspaces/openapi.ts).
   ...WORKSPACE_API_OPERATIONS,
+  ...TEAMSPACE_API_OPERATIONS,
 
   'GET /api/docs': {
     summary: 'This document',

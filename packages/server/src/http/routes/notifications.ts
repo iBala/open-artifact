@@ -54,8 +54,13 @@ export function registerNotificationRoutes(app: Hono<AppEnv>, context: AppContex
     const facts = sharing.accessFactsFor(artifact);
     requireAccess(currentCaller(c), facts, 'comment');
 
+    const extraEmails = facts.teamspace
+      ? context.teamspaces.mentionCandidatesFor(facts.teamspace.id).map((u) => u.email.toLowerCase())
+      : [];
+    const candidateEmails = [...new Set([...facts.sharedEmails, ...extraEmails])];
+
     return c.json({
-      candidates: notifications.mentionCandidates(artifact.id, facts.sharedEmails),
+      candidates: notifications.mentionCandidates(artifact.id, candidateEmails),
     });
   });
 

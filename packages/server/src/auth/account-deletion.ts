@@ -26,10 +26,11 @@
  * whole one: some of it would be gone and the person would still be signed in.
  */
 
-import { eq, or, inArray } from 'drizzle-orm';
+import { and, eq, or, inArray, isNotNull, isNull } from 'drizzle-orm';
 import type { Db } from '../db/index.js';
 import {
   users,
+  teamspaceMembers,
   authSessions,
   apiTokens,
   mcpConnections,
@@ -107,14 +108,35 @@ export function deleteAccount(db: Db, userId: string): AccountDeletionSummary {
   const timestamp = nowIso();
 
   return db.transaction((tx) => {
-    // Their own work first. The foreign keys take the rest with it: versions,
+    // Preserve Teamspace artifacts by transferring ownership to a live Teamspace
+    // admin (or usr_unclaimed) before deleting personal artifacts.
+    const teamspaceOwned = tx
+      .select({ id: artifacts.id, teamspaceId: artifacts.teamspaceId })
+      .from(artifacts)
+      .where(and(eq(artifacts.ownerId, userId), isNotNull(artifacts.teamspaceId)))
+      .all();
+    for (const art of teamspaceOwned) {
+      const nextAdmin = tx
+        .select({ userId: teamspaceMembers.userId })
+        .from(teamspaceMembers)
+        .where(and(eq(teamspaceMembers.teamspaceId, art.teamspaceId!), eq(teamspaceMembers.role, 'admin')))
+        .all()
+        .find((m) => m.userId && m.userId !== userId);
+      tx.update(artifacts)
+        .set({ ownerId: nextAdmin?.userId ?? 'usr_unclaimed' })
+        .where(eq(artifacts.id, art.id))
+        .run();
+    }
+    tx.delete(teamspaceMembers).where(eq(teamspaceMembers.userId, userId)).run();
+
+    // Their own personal work first. The foreign keys take the rest with it: versions,
     // shares of both kinds, threads, comments, mentions, access requests, and
     // every notification that pointed at the artifact. Comments other people
     // left on their artifacts go too, because the document they were about is
     // gone and a comment about nothing is not a conversation.
     const artifactsDeleted = tx
       .delete(artifacts)
-      .where(eq(artifacts.ownerId, userId))
+      .where(and(eq(artifacts.ownerId, userId), isNull(artifacts.teamspaceId)))
       .run().changes;
 
     // Anything they could still sign in or act with. Deleted rather than

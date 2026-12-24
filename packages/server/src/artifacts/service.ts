@@ -42,6 +42,9 @@ export interface CreateArtifactInput {
   workspaceId?: string | null;
   /** Optional explicit workspace-wide role; when omitted, inherits the workspace's default share role. */
   workspaceRole?: ShareRole | null;
+  /** Optional Teamspace placement (already authorized by caller). */
+  teamspaceId?: string | null;
+  teamspaceFolderId?: string | null;
   /** Who made it, for its event (actorOf(caller)). Left out: the owner. */
   actor?: EventActor;
 }
@@ -69,6 +72,8 @@ export interface ArtifactSummary {
   version: number;
   createdAt: string;
   updatedAt: string;
+  teamspaceId?: string | null;
+  teamspaceFolderId?: string | null;
 }
 
 export interface ArtifactDetail extends ArtifactSummary {
@@ -229,6 +234,8 @@ export class ArtifactService {
       updatedAt: timestamp,
       workspaceId,
       workspaceRole,
+      teamspaceId: input.teamspaceId ?? null,
+      teamspaceFolderId: input.teamspaceFolderId ?? null,
     };
 
     const event = this.db.transaction((tx) => {
@@ -606,6 +613,8 @@ function toSummary(row: ArtifactRow): ArtifactSummary {
     version: row.currentVersion,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
+    teamspaceId: row.teamspaceId ?? null,
+    teamspaceFolderId: row.teamspaceFolderId ?? null,
   };
 }
 

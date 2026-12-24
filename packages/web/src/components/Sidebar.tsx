@@ -36,6 +36,7 @@ import { useNewDashboard } from './folders/new-dashboard.js';
 import { requestNewDeck } from './folders/new-deck.js';
 import { SearchPalette, openSearch } from './SearchPalette.js';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher.js';
+import { TeamspacesSection } from './TeamspacesSection.js';
 import { usePageTree, nestedIds, summaryOf } from '../doc/page-tree.js';
 
 const COLLAPSE_PREFERENCE = 'oa.sidebar.collapsed';
@@ -168,8 +169,9 @@ function Sidebar({
   const tree = usePageTree(`${path}:${data.mine.length}:${data.shared.length}`);
   const nested = nestedIds(tree);
 
-  // A filed artifact lives in its folder; the lists below hold the rest.
-  const unfiled = (artifact: ArtifactSummary) => folders.folderOf(artifact.id) === null && !nested.has(artifact.id);
+  // A filed artifact lives in its folder or Teamspace; the lists below hold the rest.
+  const unfiled = (artifact: ArtifactSummary) =>
+    folders.folderOf(artifact.id) === null && !artifact.teamspaceId && !nested.has(artifact.id);
   const mine = data.mine.filter(unfiled);
   const shared = data.shared.filter((artifact) => unfiled(artifact) && !inSharedFolder.has(artifact.id));
 
@@ -325,6 +327,15 @@ function Sidebar({
             {starred.map(({ artifact, subtitle }) => row(artifact, { subtitle }))}
           </Section>
         )}
+
+        <TeamspacesSection
+          refreshKey={`${path}:${data.mine.length}:${data.shared.length}`}
+          onChanged={() => {
+            data.refresh?.();
+            window.dispatchEvent(new CustomEvent('oa:artifacts-changed'));
+          }}
+          renderArtifact={(artifact, depth) => row(artifact, { depth })}
+        />
 
         <FoldersSection
           title="My Folders"

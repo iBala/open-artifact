@@ -41,7 +41,7 @@ export function Unfiled({
   if (deleting) lastDeleting.current = deleting;
   const shownDeleting = deleting ?? lastDeleting.current;
 
-  const unfiled = mine.filter((artifact) => folders.folderOf(artifact.id) === null);
+  const unfiled = mine.filter((artifact) => folders.folderOf(artifact.id) === null && !artifact.teamspaceId);
   const trimmed = query.trim().toLowerCase();
   const visible = trimmed
     ? unfiled.filter((artifact) => artifact.title.toLowerCase().includes(trimmed))
