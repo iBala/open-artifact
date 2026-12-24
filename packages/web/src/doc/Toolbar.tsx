@@ -2,11 +2,20 @@
  * The dark toolbar over a selection, and the bar over a table being edited.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/react';
 import { BubbleMenu } from '@tiptap/react/menus';
 import { HIGHLIGHT_COLORS, TEXT_COLORS } from '@open-artifact/doc';
 import { turnBlockInto } from './BlockHandle';
+import { BlockIcon } from './icons';
+import {
+  appendTableColumn,
+  appendTableRow,
+  moveTableColumn,
+  moveTableRow,
+  tableContext,
+  type TableContext,
+} from './table-ops';
 
 export interface SelectionRange {
   from: number;
@@ -247,50 +256,302 @@ export function SelectionToolbar({
 // Table controls
 // ---------------------------------------------------------------------------
 
+interface TableRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  right: number;
+  bottom: number;
+}
+
 export function TableControls({ editor }: { editor: Editor }) {
-  const [box, setBox] = useState<{ left: number; top: number } | null>(null);
+  const [rect, setRect] = useState<TableRect | null>(null);
+  const [ctx, setCtx] = useState<TableContext | null>(null);
+  const [openMenu, setOpenMenu] = useState<'row' | 'col' | null>(null);
+  const barRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const update = () => {
-      if (!editor.isEditable || !editor.isActive('table')) return setBox(null);
+      if (!editor.isEditable || !editor.isActive('table')) {
+        setRect(null);
+        setCtx(null);
+        setOpenMenu(null);
+        return;
+      }
+      const nextCtx = tableContext(editor);
+      if (!nextCtx) {
+        setRect(null);
+        setCtx(null);
+        return;
+      }
       const { node } = editor.view.domAtPos(editor.state.selection.from);
       const element = (node instanceof HTMLElement ? node : node.parentElement)?.closest('table');
-      if (!element) return setBox(null);
-      const rect = element.getBoundingClientRect();
-      setBox({ left: rect.left, top: rect.top - 40 });
+      if (!element) {
+        setRect(null);
+        setCtx(null);
+        return;
+      }
+      const r = element.getBoundingClientRect();
+      setRect({
+        left: r.left,
+        top: r.top,
+        width: r.width,
+        height: r.height,
+        right: r.right,
+        bottom: r.bottom,
+      });
+      setCtx(nextCtx);
     };
     update();
     editor.on('selectionUpdate', update);
     editor.on('update', update);
     window.addEventListener('scroll', update, true);
+    window.addEventListener('resize', update);
     return () => {
       editor.off('selectionUpdate', update);
       editor.off('update', update);
       window.removeEventListener('scroll', update, true);
+      window.removeEventListener('resize', update);
     };
   }, [editor]);
 
-  if (!box) return null;
-  const button = (label: string, glyph: string, run: () => boolean) => (
-    <button type="button" className="oa-tool oa-tool-text" title={label} aria-label={label} onMouseDown={(e) => e.preventDefault()} onClick={run}>
-      {glyph}
-    </button>
-  );
+  useEffect(() => {
+    if (!openMenu) return;
+    const onDown = (event: MouseEvent) => {
+      if (barRef.current && !barRef.current.contains(event.target as Node)) setOpenMenu(null);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpenMenu(null);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [openMenu]);
+
+  if (!rect || !ctx) return null;
+
   const chain = () => editor.chain().focus();
+  const runAndClose = (fn: () => boolean) => () => {
+    setOpenMenu(null);
+    fn();
+  };
+
+  const maxLeft = typeof window !== 'undefined' ? Math.max(12, window.innerWidth - 420) : rect.left;
+  const barLeft = Math.min(Math.max(12, rect.left), maxLeft);
+  const barTop = Math.max(56, rect.top - 42);
+
   return (
-    <div className="oa-toolbar oa-table-bar" style={{ left: box.left, top: Math.max(56, box.top) }} role="toolbar" aria-label="Table">
-      {button('Add a row above', '↑ Row', () => chain().addRowBefore().run())}
-      {button('Add a row below', '↓ Row', () => chain().addRowAfter().run())}
-      {button('Add a column to the left', '← Col', () => chain().addColumnBefore().run())}
-      {button('Add a column to the right', '→ Col', () => chain().addColumnAfter().run())}
-      <span className="oa-toolbar-sep" aria-hidden="true" />
-      {button('Delete this row', '− Row', () => chain().deleteRow().run())}
-      {button('Delete this column', '− Col', () => chain().deleteColumn().run())}
-      <span className="oa-toolbar-sep" aria-hidden="true" />
-      {button('Header row on or off', 'Header row', () => chain().toggleHeaderRow().run())}
-      {button('Header column on or off', 'Header col', () => chain().toggleHeaderColumn().run())}
-      <span className="oa-toolbar-sep" aria-hidden="true" />
-      {button('Delete the table', '🗑', () => chain().deleteTable().run())}
-    </div>
+    <>
+      <div
+        ref={barRef}
+        className="oa-table-bar"
+        style={{ left: barLeft, top: barTop }}
+        role="toolbar"
+        aria-label="Table controls"
+      >
+        <button
+          type="button"
+          className="oa-table-btn"
+          title="Add row below"
+          aria-label="Add row below"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => chain().addRowAfter().run()}
+        >
+          + Row
+        </button>
+        <button
+          type="button"
+          className="oa-table-btn"
+          title="Add column to the right"
+          aria-label="Add column to the right"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => chain().addColumnAfter().run()}
+        >
+          + Col
+        </button>
+
+        <span className="oa-table-sep" aria-hidden="true" />
+
+        <button
+          type="button"
+          className="oa-table-btn is-icon"
+          title="Move row up"
+          aria-label="Move row up"
+          disabled={!ctx.canMoveRowUp}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => moveTableRow(editor, -1)}
+        >
+          ↑
+        </button>
+        <button
+          type="button"
+          className="oa-table-btn is-icon"
+          title="Move row down"
+          aria-label="Move row down"
+          disabled={!ctx.canMoveRowDown}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => moveTableRow(editor, 1)}
+        >
+          ↓
+        </button>
+        <button
+          type="button"
+          className="oa-table-btn is-icon"
+          title="Move column left"
+          aria-label="Move column left"
+          disabled={!ctx.canMoveColLeft}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => moveTableColumn(editor, -1)}
+        >
+          ←
+        </button>
+        <button
+          type="button"
+          className="oa-table-btn is-icon"
+          title="Move column right"
+          aria-label="Move column right"
+          disabled={!ctx.canMoveColRight}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => moveTableColumn(editor, 1)}
+        >
+          →
+        </button>
+
+        <span className="oa-table-sep" aria-hidden="true" />
+
+        <div className="oa-table-menu-wrap">
+          <button
+            type="button"
+            className={`oa-table-btn${openMenu === 'row' ? ' is-open' : ''}`}
+            aria-haspopup="menu"
+            aria-expanded={openMenu === 'row'}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => setOpenMenu((m) => (m === 'row' ? null : 'row'))}
+          >
+            Row <span className="oa-table-caret" aria-hidden="true">▾</span>
+          </button>
+          {openMenu === 'row' && (
+            <div className="oa-table-menu" role="menu">
+              <button type="button" role="menuitem" onMouseDown={(e) => e.preventDefault()} onClick={runAndClose(() => chain().addRowBefore().run())}>
+                Insert row above
+              </button>
+              <button type="button" role="menuitem" onMouseDown={(e) => e.preventDefault()} onClick={runAndClose(() => chain().addRowAfter().run())}>
+                Insert row below
+              </button>
+              <div className="oa-table-menu-sep" />
+              <button type="button" role="menuitem" disabled={!ctx.canMoveRowUp} onMouseDown={(e) => e.preventDefault()} onClick={runAndClose(() => moveTableRow(editor, -1))}>
+                Move row up
+              </button>
+              <button type="button" role="menuitem" disabled={!ctx.canMoveRowDown} onMouseDown={(e) => e.preventDefault()} onClick={runAndClose(() => moveTableRow(editor, 1))}>
+                Move row down
+              </button>
+              <div className="oa-table-menu-sep" />
+              <button type="button" role="menuitem" onMouseDown={(e) => e.preventDefault()} onClick={runAndClose(() => chain().toggleHeaderRow().run())}>
+                <span>Header row</span>
+                {ctx.hasHeaderRow && <span className="oa-table-check">✓</span>}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="is-danger"
+                disabled={!ctx.canDeleteRow}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={runAndClose(() => chain().deleteRow().run())}
+              >
+                Delete row
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="oa-table-menu-wrap">
+          <button
+            type="button"
+            className={`oa-table-btn${openMenu === 'col' ? ' is-open' : ''}`}
+            aria-haspopup="menu"
+            aria-expanded={openMenu === 'col'}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => setOpenMenu((m) => (m === 'col' ? null : 'col'))}
+          >
+            Col <span className="oa-table-caret" aria-hidden="true">▾</span>
+          </button>
+          {openMenu === 'col' && (
+            <div className="oa-table-menu" role="menu">
+              <button type="button" role="menuitem" onMouseDown={(e) => e.preventDefault()} onClick={runAndClose(() => chain().addColumnBefore().run())}>
+                Insert column left
+              </button>
+              <button type="button" role="menuitem" onMouseDown={(e) => e.preventDefault()} onClick={runAndClose(() => chain().addColumnAfter().run())}>
+                Insert column right
+              </button>
+              <div className="oa-table-menu-sep" />
+              <button type="button" role="menuitem" disabled={!ctx.canMoveColLeft} onMouseDown={(e) => e.preventDefault()} onClick={runAndClose(() => moveTableColumn(editor, -1))}>
+                Move column left
+              </button>
+              <button type="button" role="menuitem" disabled={!ctx.canMoveColRight} onMouseDown={(e) => e.preventDefault()} onClick={runAndClose(() => moveTableColumn(editor, 1))}>
+                Move column right
+              </button>
+              <div className="oa-table-menu-sep" />
+              <button type="button" role="menuitem" onMouseDown={(e) => e.preventDefault()} onClick={runAndClose(() => chain().toggleHeaderColumn().run())}>
+                <span>Header column</span>
+                {ctx.hasHeaderCol && <span className="oa-table-check">✓</span>}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="is-danger"
+                disabled={!ctx.canDeleteCol}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={runAndClose(() => chain().deleteColumn().run())}
+              >
+                Delete column
+              </button>
+            </div>
+          )}
+        </div>
+
+        <span className="oa-table-sep" aria-hidden="true" />
+
+        <button
+          type="button"
+          className="oa-table-btn is-icon is-danger"
+          title="Delete table"
+          aria-label="Delete table"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => chain().deleteTable().run()}
+        >
+          <BlockIcon id="trash" />
+        </button>
+      </div>
+
+      {/* Bottom edge: 1-click append row */}
+      <button
+        type="button"
+        className="oa-table-edge-row"
+        style={{ left: rect.left, top: rect.bottom + 4, width: rect.width }}
+        title="Add row"
+        aria-label="Add row to bottom of table"
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => appendTableRow(editor)}
+      >
+        + Add row
+      </button>
+
+      {/* Right edge: 1-click append column */}
+      <button
+        type="button"
+        className="oa-table-edge-col"
+        style={{ left: rect.right + 4, top: rect.top, height: rect.height }}
+        title="Add column"
+        aria-label="Add column to right of table"
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => appendTableColumn(editor)}
+      >
+        +
+      </button>
+    </>
   );
 }

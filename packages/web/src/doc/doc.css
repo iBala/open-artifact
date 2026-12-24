@@ -1145,6 +1145,142 @@
 .oa-table-bar {
   position: fixed;
   z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--doc-border);
+  border-radius: 8px;
+  background: var(--doc-bg);
+  color: var(--doc-text);
+  box-shadow: var(--shadow-pop, 0 8px 24px rgb(15 17 21 / 0.1));
+}
+.oa-table-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--doc-muted);
+  white-space: nowrap;
+  transition: background-color 100ms ease, color 100ms ease;
+}
+.oa-table-btn.is-icon {
+  min-width: 26px;
+  padding: 0 5px;
+}
+.oa-table-btn:hover:not(:disabled),
+.oa-table-btn.is-open {
+  background: var(--doc-hover);
+  color: var(--doc-text);
+}
+.oa-table-btn.is-danger:hover:not(:disabled) {
+  background: var(--color-danger-wash, #fdf0f3);
+  color: var(--doc-danger);
+}
+.oa-table-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.oa-table-caret {
+  font-size: 10px;
+  opacity: 0.7;
+}
+.oa-table-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 3px;
+  background: var(--doc-border);
+}
+.oa-table-menu-wrap {
+  position: relative;
+}
+.oa-table-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 35;
+  min-width: 172px;
+  padding: 4px;
+  border: 1px solid var(--doc-border);
+  border-radius: 8px;
+  background: var(--doc-bg);
+  box-shadow: var(--shadow-pop, 0 8px 24px rgb(15 17 21 / 0.12));
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.oa-table-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 5px;
+  font-size: 12.5px;
+  color: var(--doc-text);
+  text-align: left;
+  white-space: nowrap;
+}
+.oa-table-menu button:hover:not(:disabled) {
+  background: var(--doc-hover);
+}
+.oa-table-menu button.is-danger {
+  color: var(--doc-danger);
+}
+.oa-table-menu button.is-danger:hover:not(:disabled) {
+  background: var(--color-danger-wash, #fdf0f3);
+}
+.oa-table-menu button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.oa-table-menu-sep {
+  height: 1px;
+  margin: 3px 4px;
+  background: var(--oa-border-soft, var(--doc-border));
+}
+.oa-table-check {
+  color: var(--doc-accent);
+  font-weight: 600;
+}
+.oa-table-edge-row,
+.oa-table-edge-col {
+  position: fixed;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed var(--doc-border);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--doc-hover) 65%, transparent);
+  color: var(--doc-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  opacity: 0.55;
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.oa-table-edge-row {
+  height: 22px;
+}
+.oa-table-edge-col {
+  width: 22px;
+  font-size: 14px;
+}
+.oa-table-edge-row:hover,
+.oa-table-edge-col:hover,
+.oa-table-edge-row:focus-visible,
+.oa-table-edge-col:focus-visible {
+  opacity: 1;
+  border-style: solid;
+  border-color: var(--doc-accent);
+  background: var(--doc-accent-soft);
+  color: var(--doc-accent);
 }
 
 /* ---- Blocks ------------------------------------------------------------------------ */
