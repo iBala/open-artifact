@@ -275,6 +275,10 @@ export function registerAuthRoutes(app: Hono<AppEnv>, context: AppContext): void
         createdAt: token.createdAt,
         lastUsedAt: token.lastUsedAt,
         expiresAt: token.expiresAt,
+        deviceId: token.deviceId ?? null,
+        os: token.os ?? null,
+        hostname: token.hostname ?? null,
+        clientName: token.clientName ?? null,
       })),
       // Hosted assistants connected over MCP, kept apart from CLI tokens so the UI
       // can label them by product and revoke the connection rather than a token.
@@ -283,6 +287,12 @@ export function registerAuthRoutes(app: Hono<AppEnv>, context: AppContext): void
         label: connection.label,
         kind: 'mcp' as const,
         createdAt: connection.createdAt,
+        lastSeenAt: connection.lastSeenAt ?? null,
+        expiresAt: connection.expiresAt ?? null,
+        deviceId: connection.deviceId ?? null,
+        os: connection.os ?? null,
+        hostname: connection.hostname ?? null,
+        clientName: connection.clientName ?? null,
       })),
     });
   });
@@ -300,7 +310,13 @@ export function registerAuthRoutes(app: Hono<AppEnv>, context: AppContext): void
       throw new ApiError('validation_failed', 'label is required. Name the assistant you are connecting.');
     }
 
-    const issued = auth.mintMcpToken(user.id, label);
+    const device = {
+      deviceId: typeof body.device_id === 'string' ? body.device_id : (c.req.header('x-oa-device-id') ?? null),
+      os: typeof body.os === 'string' ? body.os : (c.req.header('x-oa-os') ?? null),
+      hostname: typeof body.hostname === 'string' ? body.hostname : (c.req.header('x-oa-hostname') ?? null),
+      clientName: typeof body.client_name === 'string' ? body.client_name : (c.req.header('x-oa-client-name') ?? label),
+    };
+    const issued = auth.mintMcpToken(user.id, label, device);
     return c.json(
       {
         token: issued.token,

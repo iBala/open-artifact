@@ -240,7 +240,12 @@ export function registerOAuthRoutes(app: Hono<AppEnv>, context: AppContext): voi
     // Approved. The connection is created now, labelled with the connector's name,
     // so what this grant publishes is owned by it and a revoke later names the
     // product. The code carries the connection id so a replay can burn it whole.
-    const connection = auth.createMcpConnection(user.id, client.clientName);
+    const connection = auth.createMcpConnection(user.id, client.clientName, {
+      deviceId: c.req.header('x-oa-device-id') ?? null,
+      os: c.req.header('x-oa-os') ?? null,
+      hostname: c.req.header('x-oa-hostname') ?? null,
+      clientName: c.req.header('x-oa-client-name') ?? client.clientName,
+    });
     const code = oauth.issueAuthorizationCode({
       clientId: client.id,
       userId: user.id,

@@ -104,6 +104,32 @@ export const MCP_INPUTS = {
       .optional()
       .describe('Optional Teamspace id from list_folders to place the artifact in a shared Teamspace (or null to move out).'),
   }),
+  create_teamspace_folder: z.object({
+    teamspace_id: z.string().describe('A Teamspace id from list_folders.'),
+    name: z.string().min(1).max(100).describe('Name of the subfolder to create (e.g. "Specs" or "Designs").'),
+    parent_id: z
+      .string()
+      .nullable()
+      .optional()
+      .describe('Optional parent subfolder id inside the same Teamspace, or null for the Teamspace root.'),
+  }),
+  create_teamspace: z.object({
+    name: z.string().min(1).max(100).describe('Name of the new Teamspace (e.g. a project or team name).'),
+    description: z.string().max(500).optional().describe('Optional short description of the Teamspace.'),
+    auto_join_domain: z
+      .string()
+      .nullable()
+      .optional()
+      .describe('Optional verified organization email domain (e.g. "appliedai.club") whose users auto-join.'),
+    default_role: z
+      .enum(['viewer', 'commenter', 'editor'])
+      .optional()
+      .describe('Default role for auto-join domain members. Defaults to "editor".'),
+    allow_public: z
+      .boolean()
+      .optional()
+      .describe('Whether artifacts in this Teamspace may have public links. Defaults to true.'),
+  }),
   share_folder: z.object({
     folder_id: folderId,
     email: z.string().describe('One person, one address. Not a domain.'),

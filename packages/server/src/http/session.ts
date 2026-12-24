@@ -72,7 +72,12 @@ export function attachUser(
           c.set('caller', caller);
         }
       } else {
-        const user = auth.authenticateApiToken(token);
+        const user = auth.authenticateApiToken(token, {
+          deviceId: c.req.header('x-oa-device-id') ?? null,
+          os: c.req.header('x-oa-os') ?? null,
+          hostname: c.req.header('x-oa-hostname') ?? null,
+          clientName: c.req.header('x-oa-client-name') ?? null,
+        });
         if (user) {
           c.set('user', user);
           c.set('caller', tokenCaller(user, workspaceOf(user, c.req.header(WORKSPACE_HEADER))));

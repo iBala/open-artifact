@@ -247,6 +247,9 @@ export class OAuthService {
     if (!connection || connection.revokedAt !== null) {
       throw new OAuthError('invalid_grant', 'That connection has been disconnected. Reconnect to continue.');
     }
+    if (connection.expiresAt !== null && connection.expiresAt <= nowIso()) {
+      throw new OAuthError('invalid_grant', 'Your session has reached its maximum lifetime. Reconnect to continue.');
+    }
 
     // Retire it, atomically. A race here is two holders of one refresh token,
     // which is exactly the reuse this rule exists to punish.

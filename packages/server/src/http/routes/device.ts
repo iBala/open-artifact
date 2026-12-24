@@ -17,8 +17,16 @@ export function registerDeviceRoutes(app: Hono<AppEnv>, context: AppContext): vo
   app.post('/api/auth/device', async (c) => {
     const body = await readOptionalJson(c.req.raw);
     const label = typeof body.label === 'string' ? body.label.slice(0, 80) : null;
+    const str = (a: unknown, b: unknown, h: string | undefined) =>
+      typeof a === 'string' ? a : typeof b === 'string' ? b : (h ?? null);
+    const device = {
+      deviceId: str(body.device_id, body.deviceId, c.req.header('x-oa-device-id')),
+      os: str(body.os, undefined, c.req.header('x-oa-os')),
+      hostname: str(body.hostname, undefined, c.req.header('x-oa-hostname')),
+      clientName: str(body.client_name, body.clientName, c.req.header('x-oa-client-name')),
+    };
 
-    const started = devices.start(label);
+    const started = devices.start(label, device);
     return c.json({
       deviceCode: started.deviceCode,
       userCode: started.userCode,

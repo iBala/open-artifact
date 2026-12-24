@@ -105,6 +105,15 @@ export const mcpConnections = sqliteTable(
     createdAt: text('created_at').notNull(),
     /** Set when the connection is revoked. Its tokens are revoked with it. */
     revokedAt: text('revoked_at'),
+    /** Hard expiry ceiling when OAUTH_TOKEN_MAX_AGE_HOURS is configured; null means no hard cap. */
+    expiresAt: text('expires_at'),
+    /** Most recent authenticated MCP request on this connection. */
+    lastSeenAt: text('last_seen_at'),
+    /** Optional device metadata captured on MCP/OAuth login or request headers. */
+    deviceId: text('device_id'),
+    os: text('os'),
+    hostname: text('hostname'),
+    clientName: text('client_name'),
   },
   (table) => [index('mcp_connections_user_idx').on(table.userId)],
 );
@@ -151,6 +160,11 @@ export const apiTokens = sqliteTable(
     lastUsedAt: text('last_used_at'),
     expiresAt: text('expires_at').notNull(),
     revokedAt: text('revoked_at'),
+    /** Optional device metadata captured on CLI login. */
+    deviceId: text('device_id'),
+    os: text('os'),
+    hostname: text('hostname'),
+    clientName: text('client_name'),
   },
   (table) => [index('api_tokens_user_idx').on(table.userId)],
 );
@@ -535,6 +549,11 @@ export const deviceCodes = sqliteTable(
     userCode: text('user_code').notNull().unique(),
     /** What the CLI called itself, shown on the approval screen. */
     label: text('label'),
+    /** Optional device metadata captured on CLI device-flow start. */
+    deviceId: text('device_id'),
+    os: text('os'),
+    hostname: text('hostname'),
+    clientName: text('client_name'),
     createdAt: text('created_at').notNull(),
     expiresAt: text('expires_at').notNull(),
     /** Set when someone approves it in the browser. */
@@ -1387,6 +1406,11 @@ export const hostAccessTokens = sqliteTable(
     createdAt: text('created_at').notNull(),
     expiresAt: text('expires_at').notNull(),
     revokedAt: text('revoked_at'),
+    /** Optional device metadata captured on CLI login. */
+    deviceId: text('device_id'),
+    os: text('os'),
+    hostname: text('hostname'),
+    clientName: text('client_name'),
   },
   (table) => [
     uniqueIndex('host_access_tokens_hash_idx').on(table.tokenHash),

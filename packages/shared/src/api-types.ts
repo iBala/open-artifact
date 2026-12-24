@@ -236,6 +236,10 @@ export interface ApiTokenEntry {
   createdAt: string;
   lastUsedAt: string | null;
   expiresAt: string;
+  deviceId?: string | null;
+  os?: string | null;
+  hostname?: string | null;
+  clientName?: string | null;
 }
 
 /** A hosted assistant connected over MCP. Its credential is never re-shown. */
@@ -244,6 +248,12 @@ export interface McpConnectionEntry {
   label: string;
   kind: 'mcp';
   createdAt: string;
+  lastSeenAt?: string | null;
+  expiresAt?: string | null;
+  deviceId?: string | null;
+  os?: string | null;
+  hostname?: string | null;
+  clientName?: string | null;
 }
 
 export interface SessionsResponse {

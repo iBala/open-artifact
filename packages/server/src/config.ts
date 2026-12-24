@@ -58,6 +58,10 @@ export interface Config {
    */
   markdownPublishesAsDoc: boolean;
   sessionSecret: string;
+  /** Optional hard max age in hours for browser sessions & CLI device-flow tokens (SESSION_MAX_AGE_HOURS). */
+  sessionMaxAgeHours: number | null;
+  /** Optional hard max age in hours for MCP OAuth connections & tokens (OAUTH_TOKEN_MAX_AGE_HOURS). */
+  oauthTokenMaxAgeHours: number | null;
   logLevel: LogLevel;
   maxArtifactBytes: number;
   signupMode: SignupMode;
@@ -199,6 +203,17 @@ function readInteger(
   if (value < bounds.min || value > bounds.max) {
     problems.add(`${key} must be between ${bounds.min} and ${bounds.max}, got ${value}.`);
     return fallback;
+  }
+  return value;
+}
+
+function readOptionalPositiveHours(env: Env, key: string, problems: Problems): number | null {
+  const raw = read(env, key);
+  if (raw === undefined) return null;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0 || value > 8760) {
+    problems.add(`${key} must be a positive number of hours (up to 8760), got "${raw}".`);
+    return null;
   }
   return value;
 }
@@ -379,6 +394,8 @@ export function loadConfig(env: Env): Config {
       max: 2 * 1024 * 1024 * 1024,
     }),
     sessionSecret: readSessionSecret(env, problems),
+    sessionMaxAgeHours: readOptionalPositiveHours(env, 'SESSION_MAX_AGE_HOURS', problems),
+    oauthTokenMaxAgeHours: readOptionalPositiveHours(env, 'OAUTH_TOKEN_MAX_AGE_HOURS', problems),
     logLevel: readChoice(env, 'LOG_LEVEL', LOG_LEVELS, 'info', problems),
     maxArtifactBytes: readInteger(env, 'MAX_ARTIFACT_BYTES', 5 * 1024 * 1024, problems, {
       min: 1024,

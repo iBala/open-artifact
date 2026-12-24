@@ -26,7 +26,8 @@ import { newId } from '../ids.js';
 import { nowIso } from '../time.js';
 import { ApiError } from '../errors.js';
 import { generateToken, hashToken, generateUserCode, normaliseUserCode } from './tokens.js';
-import type { AuthService, IssuedApiToken } from './service.js';
+import type { AuthService, DeviceDetails, IssuedApiToken } from './service.js';
+import { normaliseDeviceDetails } from './service.js';
 
 /** How long the person has to approve before the code goes stale. */
 export const DEVICE_CODE_MINUTES = 10;
@@ -60,9 +61,10 @@ export class DeviceFlowService {
     this.baseUrl = options.baseUrl;
   }
 
-  start(label?: string | null): StartedDeviceLogin {
+  start(label?: string | null, device?: DeviceDetails | null): StartedDeviceLogin {
     const deviceCode = generateToken();
     const userCode = this.uniqueUserCode();
+    const meta = normaliseDeviceDetails(device);
 
     this.db
       .insert(deviceCodes)
@@ -70,7 +72,11 @@ export class DeviceFlowService {
         id: newId('dev'),
         deviceCodeHash: hashToken(deviceCode),
         userCode,
-        label: label ?? null,
+        label: label ?? meta.clientName ?? null,
+        deviceId: meta.deviceId,
+        os: meta.os,
+        hostname: meta.hostname,
+        clientName: meta.clientName,
         createdAt: nowIso(),
         expiresAt: new Date(Date.now() + DEVICE_CODE_MINUTES * 60 * 1000).toISOString(),
       })
@@ -123,7 +129,12 @@ export class DeviceFlowService {
       .run();
     if (claimed.changes === 0) return { state: 'pending' };
 
-    const token = this.auth.createApiToken(record.approvedByUserId, record.label);
+    const token = this.auth.createApiToken(record.approvedByUserId, record.label, {
+      deviceId: record.deviceId,
+      os: record.os,
+      hostname: record.hostname,
+      clientName: record.clientName,
+    });
     return { state: 'approved', token };
   }
 

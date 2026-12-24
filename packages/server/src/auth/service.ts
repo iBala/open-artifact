@@ -104,6 +104,33 @@ export interface SignInResult {
   redirectTo: string | null;
 }
 
+/** Optional device details captured on CLI device-flow and MCP OAuth logins. */
+export interface DeviceDetails {
+  deviceId?: string | null;
+  os?: string | null;
+  hostname?: string | null;
+  clientName?: string | null;
+}
+
+export function normaliseDeviceDetails(input?: DeviceDetails | null): {
+  deviceId: string | null;
+  os: string | null;
+  hostname: string | null;
+  clientName: string | null;
+} {
+  const clean = (v: unknown, max: number): string | null => {
+    if (typeof v !== 'string') return null;
+    const t = v.trim();
+    return t ? t.slice(0, max) : null;
+  };
+  return {
+    deviceId: clean(input?.deviceId, 128),
+    os: clean(input?.os, 80),
+    hostname: clean(input?.hostname, 128),
+    clientName: clean(input?.clientName, 120),
+  };
+}
+
 /** What a command-line sign-in gets back: a token, not a session. */
 export interface CliSignInResult extends IssuedApiToken {
   email: string;
@@ -128,6 +155,10 @@ export interface AuthServiceOptions {
    * always passes it.
    */
   baseUrl?: string;
+  /** Optional hard TTL in hours for browser sessions & CLI tokens (no sliding). */
+  sessionMaxAgeHours?: number | null;
+  /** Optional hard TTL in hours for MCP OAuth connections & tokens. */
+  oauthTokenMaxAgeHours?: number | null;
   /**
    * Whether this address has been invited by being shared something. Sharing does
    * not exist until Sprint 4, so it defaults to "no". Wiring it up is what makes
@@ -152,6 +183,8 @@ export class AuthService {
   private readonly onEmailVerified: (userId: string, email: string) => void;
   /** The one resource an OAuth token may carry, or null when no baseUrl was given. */
   private readonly mcpResource: string | null;
+  private readonly sessionMaxAgeHours: number | null;
+  private readonly oauthTokenMaxAgeHours: number | null;
 
   constructor({
     db,
@@ -159,6 +192,8 @@ export class AuthService {
     signupMode,
     signupAllowedDomains,
     baseUrl,
+    sessionMaxAgeHours = null,
+    oauthTokenMaxAgeHours = null,
     hasPendingInvite = () => false,
     onEmailVerified = () => {},
   }: AuthServiceOptions) {
@@ -167,6 +202,8 @@ export class AuthService {
     this.signupMode = signupMode;
     this.signupAllowedDomains = signupAllowedDomains;
     this.mcpResource = baseUrl ? `${baseUrl}/mcp` : null;
+    this.sessionMaxAgeHours = sessionMaxAgeHours;
+    this.oauthTokenMaxAgeHours = oauthTokenMaxAgeHours;
     this.hasPendingInvite = hasPendingInvite;
     this.onEmailVerified = onEmailVerified;
   }
@@ -489,7 +526,7 @@ export class AuthService {
   createSession(userId: string, label?: string): IssuedSession {
     const token = generateToken();
     const timestamp = nowIso();
-    const expiresAt = daysFromNow(SESSION_DAYS);
+    const expiresAt = this.sessionMaxAgeHours !== null ? hoursFromNow(this.sessionMaxAgeHours) : daysFromNow(SESSION_DAYS);
 
     this.db
       .insert(authSessions)
@@ -600,10 +637,11 @@ export class AuthService {
   // CLI tokens
   // ---------------------------------------------------------------------------
 
-  createApiToken(userId: string, label?: string | null): IssuedApiToken {
+  createApiToken(userId: string, label?: string | null, device?: DeviceDetails | null): IssuedApiToken {
     const token = generateToken();
     const id = newId('tok');
-    const expiresAt = daysFromNow(API_TOKEN_DAYS);
+    const expiresAt = this.sessionMaxAgeHours !== null ? hoursFromNow(this.sessionMaxAgeHours) : daysFromNow(API_TOKEN_DAYS);
+    const meta = normaliseDeviceDetails(device);
 
     this.db
       .insert(apiTokens)
@@ -611,7 +649,11 @@ export class AuthService {
         id,
         userId,
         tokenHash: hashToken(token),
-        label: label ?? null,
+        label: label ?? meta.clientName ?? null,
+        deviceId: meta.deviceId,
+        os: meta.os,
+        hostname: meta.hostname,
+        clientName: meta.clientName,
         createdAt: nowIso(),
         expiresAt,
       })
@@ -621,10 +663,10 @@ export class AuthService {
   }
 
   /**
-   * Returns the person behind a CLI token, and slides its expiry forward. A token
-   * in daily use never expires; one abandoned for 90 days does.
+   * Returns the person behind a CLI token, and slides its expiry forward unless
+   * SESSION_MAX_AGE_HOURS is set (hard TTL).
    */
-  authenticateApiToken(token: string): UserRow | null {
+  authenticateApiToken(token: string, device?: DeviceDetails | null): UserRow | null {
     const record = this.db
       .select()
       .from(apiTokens)
@@ -642,9 +684,17 @@ export class AuthService {
     const user = this.findUserById(record.userId);
     if (!user || user.deletedAt !== null) return null;
 
+    const meta = device ? normaliseDeviceDetails(device) : null;
     this.db
       .update(apiTokens)
-      .set({ lastUsedAt: nowIso(), expiresAt: daysFromNow(API_TOKEN_DAYS) })
+      .set({
+        lastUsedAt: nowIso(),
+        ...(this.sessionMaxAgeHours === null ? { expiresAt: daysFromNow(API_TOKEN_DAYS) } : {}),
+        ...(meta?.deviceId ? { deviceId: meta.deviceId } : {}),
+        ...(meta?.os ? { os: meta.os } : {}),
+        ...(meta?.hostname ? { hostname: meta.hostname } : {}),
+        ...(meta?.clientName ? { clientName: meta.clientName } : {}),
+      })
       .where(eq(apiTokens.id, record.id))
       .run();
 
@@ -687,13 +737,21 @@ export class AuthService {
    * made before the credential, which is where OAuth will attach; the personal
    * token path below makes both in one step.
    */
-  createMcpConnection(userId: string, label: string): McpConnectionRow {
+  createMcpConnection(userId: string, label: string, device?: DeviceDetails | null): McpConnectionRow {
+    const timestamp = nowIso();
+    const meta = normaliseDeviceDetails(device);
     const connection: McpConnectionRow = {
       id: newId('mcp'),
       userId,
       label,
-      createdAt: nowIso(),
+      createdAt: timestamp,
       revokedAt: null,
+      expiresAt: this.oauthTokenMaxAgeHours !== null ? hoursFromNow(this.oauthTokenMaxAgeHours) : null,
+      lastSeenAt: timestamp,
+      deviceId: meta.deviceId,
+      os: meta.os,
+      hostname: meta.hostname,
+      clientName: meta.clientName ?? label,
     };
     this.db.insert(mcpConnections).values(connection).run();
     return connection;
@@ -704,11 +762,13 @@ export class AuthService {
    * step because a token with no connection could never own an artifact, and the
    * whole model is that connections own what an assistant publishes.
    */
-  mintMcpToken(userId: string, label: string): IssuedMcpToken {
-    const connection = this.createMcpConnection(userId, label);
+  mintMcpToken(userId: string, label: string, device?: DeviceDetails | null): IssuedMcpToken {
+    const connection = this.createMcpConnection(userId, label, device);
     const token = generateToken();
     const id = newId('tok');
-    const expiresAt = daysFromNow(MCP_TOKEN_DAYS);
+    const expiresAt =
+      connection.expiresAt ??
+      (this.oauthTokenMaxAgeHours !== null ? hoursFromNow(this.oauthTokenMaxAgeHours) : daysFromNow(MCP_TOKEN_DAYS));
 
     this.db
       .insert(apiTokens)
@@ -731,8 +791,7 @@ export class AuthService {
    * Mints an OAuth access token against a connection that already exists (created
    * at consent). Kind `mcp`, so it authenticates on `/mcp` through exactly the
    * same path as a personal token and the endpoint code does not change. One hour,
-   * absolute, and bound to the resource the authorize request carried, so it can
-   * never be replayed against another instance.
+   * absolute (and capped to connection.expiresAt when OAUTH_TOKEN_MAX_AGE_HOURS is set).
    */
   issueMcpAccessToken(
     connectionId: string,
@@ -741,7 +800,10 @@ export class AuthService {
   ): IssuedApiToken {
     const token = generateToken();
     const id = newId('tok');
-    const expiresAt = secondsFromNow(OAUTH_ACCESS_TOKEN_SECONDS);
+    const defaultExp = secondsFromNow(OAUTH_ACCESS_TOKEN_SECONDS);
+    const connection = this.findMcpConnection(connectionId);
+    const expiresAt =
+      connection?.expiresAt && connection.expiresAt < defaultExp ? connection.expiresAt : defaultExp;
 
     this.db
       .insert(apiTokens)
@@ -769,7 +831,7 @@ export class AuthService {
    * attacker's own traffic. A revoked connection refuses its tokens even before
    * they are individually revoked.
    */
-  authenticateMcpToken(token: string): McpPrincipal | null {
+  authenticateMcpToken(token: string, device?: DeviceDetails | null): McpPrincipal | null {
     const record = this.db
       .select()
       .from(apiTokens)
@@ -793,15 +855,29 @@ export class AuthService {
       .where(eq(mcpConnections.id, record.connectionId))
       .get();
     if (!connection || connection.revokedAt !== null) return null;
+    if (connection.expiresAt !== null && connection.expiresAt <= nowIso()) return null;
 
     const user = this.findUserById(record.userId);
     if (!user || user.deletedAt !== null) return null;
 
+    const now = nowIso();
+    const meta = device ? normaliseDeviceDetails(device) : null;
     // Only the last-used stamp moves. The expiry is absolute on purpose.
     this.db
       .update(apiTokens)
-      .set({ lastUsedAt: nowIso() })
+      .set({ lastUsedAt: now })
       .where(eq(apiTokens.id, record.id))
+      .run();
+    this.db
+      .update(mcpConnections)
+      .set({
+        lastSeenAt: now,
+        ...(meta?.deviceId ? { deviceId: meta.deviceId } : {}),
+        ...(meta?.os ? { os: meta.os } : {}),
+        ...(meta?.hostname ? { hostname: meta.hostname } : {}),
+        ...(meta?.clientName ? { clientName: meta.clientName } : {}),
+      })
+      .where(eq(mcpConnections.id, connection.id))
       .run();
 
     return { user, connection };
@@ -817,11 +893,13 @@ export class AuthService {
   }
 
   listMcpConnections(userId: string): McpConnectionRow[] {
+    const now = nowIso();
     return this.db
       .select()
       .from(mcpConnections)
       .where(and(eq(mcpConnections.userId, userId), isNull(mcpConnections.revokedAt)))
-      .all();
+      .all()
+      .filter((conn) => conn.expiresAt === null || conn.expiresAt > now);
   }
 
   /**
@@ -891,6 +969,10 @@ function readerPurpose(artifactId: string): string {
 
 function daysFromNow(days: number): string {
   return new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
+}
+
+function hoursFromNow(hours: number): string {
+  return new Date(Date.now() + hours * 60 * 60 * 1000).toISOString();
 }
 
 function secondsFromNow(seconds: number): string {

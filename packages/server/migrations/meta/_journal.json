@@ -218,6 +218,13 @@
       "when": 1798099000000,
       "tag": "0030_teamspaces",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1798104000000,
+      "tag": "0031_auth_hardening_devices",
+      "breakpoints": true
     }
   ]
 }

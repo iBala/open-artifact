@@ -285,7 +285,12 @@ function negotiateBodyVersion(params: Record<string, unknown>): string {
 function authenticate(c: Context<AppEnv>, auth: AppContext['auth']) {
   const header = c.req.header('authorization');
   if (!header || !header.startsWith('Bearer ')) return null;
-  return auth.authenticateMcpToken(header.slice('Bearer '.length).trim());
+  return auth.authenticateMcpToken(header.slice('Bearer '.length).trim(), {
+    deviceId: c.req.header('x-oa-device-id') ?? null,
+    os: c.req.header('x-oa-os') ?? null,
+    hostname: c.req.header('x-oa-hostname') ?? null,
+    clientName: c.req.header('x-oa-client-name') ?? null,
+  });
 }
 
 function originOf(baseUrl: string): string {

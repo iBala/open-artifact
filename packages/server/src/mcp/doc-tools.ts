@@ -529,6 +529,94 @@ const fileArtifact: McpTool = {
   },
 };
 
+const createTeamspaceFolder: McpTool = {
+  name: 'create_teamspace_folder',
+  annotations: {
+    title: 'Create a folder in a Teamspace',
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: false,
+  },
+  description:
+    'Create a subfolder inside a shared Teamspace (you must be an editor or admin of that Teamspace). ' +
+    'Returns { id, teamspace_id, name, parent_id } so you can immediately pass folder_id to file_artifact.',
+  inputSchema: inputSchemaFor('create_teamspace_folder'),
+  run(args, ctx) {
+    const server = app(ctx);
+    const teamspaceId = requireArgString(args, 'teamspace_id');
+    const name = requireArgString(args, 'name');
+    const parentId =
+      args.parent_id === undefined || args.parent_id === null
+        ? null
+        : typeof args.parent_id === 'string'
+          ? args.parent_id
+          : (() => {
+              throw new ApiError('validation_failed', 'parent_id must be a folder id or null.');
+            })();
+    const workspaceId = callerOfTool(ctx).workspace?.id;
+    const ts = server.teamspaces.get(teamspaceId);
+    if (workspaceId && ts.workspaceId !== workspaceId) {
+      throw new ApiError('not_found', 'No such teamspace.');
+    }
+    const created = server.teamspaces.createFolder(teamspaceId, ctx.user, { name, parentId });
+    return textResult(
+      JSON.stringify({
+        id: created.id,
+        teamspace_id: created.teamspaceId,
+        name: created.name,
+        parent_id: created.parentId,
+      }),
+    );
+  },
+};
+
+const createTeamspace: McpTool = {
+  name: 'create_teamspace',
+  annotations: {
+    title: 'Create a shared Teamspace',
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: false,
+  },
+  description:
+    'Create a new shared Teamspace in the sidebar (caller becomes admin). ' +
+    'Optionally enables org email-domain auto-join (auto_join_domain) and default_role.',
+  inputSchema: inputSchemaFor('create_teamspace'),
+  run(args, ctx) {
+    const server = app(ctx);
+    const caller = callerOfTool(ctx);
+    if (caller.via === 'host' || ctx.user.hostId) {
+      throw new ApiError('forbidden', 'Host-managed accounts cannot create Teamspaces.');
+    }
+    const name = requireArgString(args, 'name');
+    const isInstanceAdmin = server.config.adminEmails.includes(ctx.user.email.toLowerCase());
+    const created = server.teamspaces.create(
+      ctx.user,
+      {
+        name,
+        description: args.description,
+        autoJoinDomain: args.auto_join_domain,
+        defaultRole: args.default_role,
+        allowPublic: args.allow_public,
+      },
+      caller.workspace?.id,
+      isInstanceAdmin,
+    );
+    return textResult(
+      JSON.stringify({
+        id: created.id,
+        name: created.name,
+        auto_join_domain: created.autoJoinDomain,
+        default_role: created.defaultRole,
+        allow_public: created.allowPublic,
+        role: created.role,
+      }),
+    );
+  },
+};
+
 const shareFolder: McpTool = {
   name: 'share_folder',
   // Reaches past this instance like share_artifact: emails a person who may
@@ -648,6 +736,8 @@ export const DOC_TOOLS: readonly McpTool[] = [
   createFromTemplate,
   listFolders,
   fileArtifact,
+  createTeamspaceFolder,
+  createTeamspace,
   shareFolder,
 ];
 

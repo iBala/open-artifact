@@ -211,6 +211,8 @@ export function createApp({
   const auth = new AuthService({
     db: database.db,
     sessionSecret: config.sessionSecret,
+    sessionMaxAgeHours: config.sessionMaxAgeHours,
+    oauthTokenMaxAgeHours: config.oauthTokenMaxAgeHours,
     signupMode: config.signupMode,
     signupAllowedDomains: config.signupAllowedDomains,
     // The origin an OAuth access token is bound to, so a token from another

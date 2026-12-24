@@ -141,14 +141,16 @@ export function Sessions() {
           tokens.map((token) => (
             <Row
               key={token.id}
-              title={token.label ?? 'Command line'}
-              badge={null}
+              title={token.clientName ?? token.label ?? 'Command line'}
+              badge={token.os ?? null}
               detail={
-                token.lastUsedAt ? (
-                  <RelativeTime iso={token.lastUsedAt} prefix="last used" />
-                ) : (
-                  'never used'
-                )
+                <DeviceDetailLine
+                  hostname={token.hostname}
+                  deviceId={token.deviceId}
+                  lastSeenAt={token.lastUsedAt}
+                  expiresAt={token.expiresAt}
+                  fallback="never used"
+                />
               }
               busy={working === token.id}
               actionLabel="Revoke"
@@ -168,9 +170,17 @@ export function Sessions() {
           connections.map((connection) => (
             <Row
               key={connection.id}
-              title={connection.label}
-              badge={null}
-              detail={<RelativeTime iso={connection.createdAt} prefix="connected" />}
+              title={connection.clientName ?? connection.label}
+              badge={connection.os ?? null}
+              detail={
+                <DeviceDetailLine
+                  hostname={connection.hostname}
+                  deviceId={connection.deviceId}
+                  lastSeenAt={connection.lastSeenAt ?? connection.createdAt}
+                  expiresAt={connection.expiresAt}
+                  lastSeenPrefix={connection.lastSeenAt ? 'last seen' : 'connected'}
+                />
+              }
               busy={working === connection.id}
               actionLabel="Disconnect"
               onAction={() => void disconnect(connection)}
@@ -492,5 +502,54 @@ function Code({ children }: { children: React.ReactNode }) {
     <code className="rounded-[--radius-xs] border border-line-2 bg-sunken px-1 py-0.5 font-mono text-[11.5px] text-ink-2">
       {children}
     </code>
+  );
+}
+
+function DeviceDetailLine({
+  hostname,
+  deviceId,
+  lastSeenAt,
+  expiresAt,
+  lastSeenPrefix = 'last used',
+  fallback = 'connected',
+}: {
+  hostname?: string | null;
+  deviceId?: string | null;
+  lastSeenAt?: string | null;
+  expiresAt?: string | null;
+  lastSeenPrefix?: string;
+  fallback?: string;
+}) {
+  const parts: React.ReactNode[] = [];
+  if (hostname) parts.push(<span key="host">{hostname}</span>);
+  if (deviceId) {
+    const short = deviceId.length > 14 ? `${deviceId.slice(0, 12)}…` : deviceId;
+    parts.push(
+      <span key="dev" title={deviceId} className="font-mono text-[11px]">
+        {short}
+      </span>,
+    );
+  }
+  if (lastSeenAt) {
+    parts.push(<RelativeTime key="seen" iso={lastSeenAt} prefix={lastSeenPrefix} />);
+  } else {
+    parts.push(<span key="fb">{fallback}</span>);
+  }
+  if (expiresAt) {
+    const msLeft = Date.parse(expiresAt) - Date.now();
+    if (Number.isFinite(msLeft) && msLeft > 0 && msLeft <= 48 * 3600 * 1000) {
+      const hrs = Math.max(1, Math.round(msLeft / 3600_000));
+      parts.push(<span key="exp">re-auth in ~{hrs}h</span>);
+    }
+  }
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+      {parts.map((part, i) => (
+        <span key={i} className="inline-flex items-center gap-1.5">
+          {i > 0 && <span aria-hidden="true">·</span>}
+          {part}
+        </span>
+      ))}
+    </span>
   );
 }
