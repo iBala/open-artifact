@@ -18,6 +18,8 @@ export interface EditorBridge {
   startResize: (event: ReactPointerEvent, widget: Widget, edge: ResizeEdge, grid: HTMLElement) => void;
   /** Ids a pending suggestion would change, to mark them. */
   touched?: ReadonlySet<string>;
+  /** Inline rename of the dashboard title while editing. */
+  rename?: (title: string) => void;
 }
 
 export const EditorBridgeContext = createContext<EditorBridge | null>(null);

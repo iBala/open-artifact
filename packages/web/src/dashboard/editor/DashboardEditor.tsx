@@ -206,8 +206,13 @@ export function DashboardEditor(props: DashboardEditorProps) {
       startMove: (event, widget, grid) => begin(event, widget, 'move', grid),
       startResize: (event, widget, edge, grid) => begin(event, widget, edge, grid),
       touched,
+      rename: (title: string) => {
+        if (submit([{ op: 'rename', title }])) {
+          window.dispatchEvent(new CustomEvent('oa:artifacts-changed'));
+        }
+      },
     }),
-    [selectedId, select, preview, begin, touched],
+    [selectedId, select, preview, begin, touched, submit],
   );
 
   const issues = useMemo(() => validateDashboard(structure, { checkMarkdown: false }), [structure]);

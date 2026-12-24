@@ -329,6 +329,8 @@ function Sidebar({
         <FoldersSection
           title="My Folders"
           onNewDoc={(folderId) => void newDoc.create(folderId)}
+          onNewDashboard={(folderId) => void newDashboard.create(folderId)}
+          onNewDeck={(folderId) => requestNewDeck(folderId)}
           renderArtifact={(artifactId, depth) => {
             const entry = known.get(artifactId);
             return entry ? row(entry.artifact, { subtitle: entry.subtitle, depth }) : null;

@@ -49,12 +49,16 @@ export function FoldersSection({
   title = 'My Folders',
   renderArtifact,
   onNewDoc,
+  onNewDashboard,
+  onNewDeck,
   children,
 }: {
   title?: string;
   /** Draws a filed artifact's row, or nothing if it is not one this person can see. */
   renderArtifact: (artifactId: string, depth: number) => React.ReactNode;
   onNewDoc: (folderId: string) => void;
+  onNewDashboard?: (folderId: string) => void;
+  onNewDeck?: (folderId: string) => void;
   /** Root-level unfiled documents owned by this user, shown inside the root folder. */
   children?: React.ReactNode;
 }) {
@@ -147,6 +151,8 @@ export function FoldersSection({
             onShare={setSharing}
             onNewSubfolder={(parentId) => void newFolder(parentId)}
             onNewDoc={onNewDoc}
+            onNewDashboard={onNewDashboard}
+            onNewDeck={onNewDeck}
             renderArtifact={renderArtifact}
           />
         ))}
@@ -181,6 +187,8 @@ function FolderRow({
   onShare,
   onNewSubfolder,
   onNewDoc,
+  onNewDashboard,
+  onNewDeck,
   renderArtifact,
 }: {
   node: FolderNode;
@@ -192,6 +200,8 @@ function FolderRow({
   onShare: (folder: FolderView) => void;
   onNewSubfolder: (parentId: string) => void;
   onNewDoc: (folderId: string) => void;
+  onNewDashboard?: (folderId: string) => void;
+  onNewDeck?: (folderId: string) => void;
   renderArtifact: (artifactId: string, depth: number) => React.ReactNode;
 }) {
   const folders = useFolders();
@@ -322,6 +332,8 @@ function FolderRow({
           onRename={() => setRenaming(folder.id)}
           onNewSubfolder={() => onNewSubfolder(folder.id)}
           onNewDoc={() => onNewDoc(folder.id)}
+          onNewDashboard={onNewDashboard ? () => onNewDashboard(folder.id) : undefined}
+          onNewDeck={onNewDeck ? () => onNewDeck(folder.id) : undefined}
           onDelete={() => onDelete(folder)}
           onShare={() => onShare(folder)}
         />
@@ -341,6 +353,8 @@ function FolderRow({
               onShare={onShare}
               onNewSubfolder={onNewSubfolder}
               onNewDoc={onNewDoc}
+              onNewDashboard={onNewDashboard}
+              onNewDeck={onNewDeck}
               renderArtifact={renderArtifact}
             />
           ))}
@@ -402,6 +416,8 @@ function FolderMenu({
   onRename,
   onNewSubfolder,
   onNewDoc,
+  onNewDashboard,
+  onNewDeck,
   onDelete,
   onShare,
 }: {
@@ -412,6 +428,8 @@ function FolderMenu({
   onRename: () => void;
   onNewSubfolder: () => void;
   onNewDoc: () => void;
+  onNewDashboard?: () => void;
+  onNewDeck?: () => void;
   onDelete: () => void;
   onShare: () => void;
 }) {
@@ -435,7 +453,9 @@ function FolderMenu({
           <MenuItem icon="share" onSelect={run(onShare)}>{folder.shared ? 'Sharing…' : 'Share…'}</MenuItem>
           <MenuItem icon="palette" onSelect={() => setView('look')}>Change icon and colour</MenuItem>
           <MenuSeparator />
-          <MenuItem icon="plus" onSelect={run(onNewDoc)}>New doc in folder</MenuItem>
+          <MenuItem icon="doc" onSelect={run(onNewDoc)}>New doc in folder</MenuItem>
+          {onNewDashboard && <MenuItem icon="dashboard" onSelect={run(onNewDashboard)}>New dashboard in folder</MenuItem>}
+          {onNewDeck && <MenuItem icon="deck" onSelect={run(onNewDeck)}>New deck in folder</MenuItem>}
           <MenuItem icon="subfolder" onSelect={run(onNewSubfolder)}>New subfolder</MenuItem>
           <MenuSeparator />
           <MenuItem icon="trash" tone="danger" onSelect={run(onDelete)}>Delete folder</MenuItem>

@@ -42,6 +42,31 @@
   line-height: 1.18;
   margin: 0;
 }
+.oa-dash-head-text {
+  flex: 1;
+  min-width: 0;
+}
+.oa-dash-title-input {
+  display: block;
+  width: 100%;
+  max-width: 36ch;
+  padding: 2px 6px;
+  margin: -2px -6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  outline: none;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.oa-dash-title-input:hover {
+  background: color-mix(in srgb, var(--oa-text) 4%, transparent);
+}
+.oa-dash-title-input:focus {
+  background: var(--oa-surface);
+  border-color: var(--oa-accent);
+}
 .oa-dash-desc {
   margin: 4px 0 0;
   color: var(--oa-muted);

@@ -13,8 +13,11 @@ import { Link } from '../router.jsx';
 import { Badge, Button, Dialog, EmptyState, RelativeTime } from '../components/primitives.js';
 import { useFolders } from '../components/folders/FoldersProvider.js';
 import { MoveToPopover } from '../components/folders/MoveTo.js';
+import { MenuItem, MenuSeparator, Popover } from '../components/folders/Menu.js';
 import { Glyph } from '../components/folders/icons.js';
-import { useNewDoc } from '../components/folders/new-doc.js';
+import { requestNewDoc, useNewDoc } from '../components/folders/new-doc.js';
+import { useNewDashboard } from '../components/folders/new-dashboard.js';
+import { requestNewDeck } from '../components/folders/new-deck.js';
 
 export function Unfiled({
   mine,
@@ -27,6 +30,9 @@ export function Unfiled({
 }) {
   const folders = useFolders();
   const newDoc = useNewDoc(onRefresh);
+  const newDashboard = useNewDashboard(onRefresh);
+  const [newMenuOpen, setNewMenuOpen] = useState(false);
+  const newMenuButton = useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState('');
   const [deleting, setDeleting] = useState<ArtifactSummary | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -71,14 +77,63 @@ export function Unfiled({
         </span>
         <span className="flex-1" />
         <button
+          ref={newMenuButton}
           type="button"
-          onClick={() => void newDoc.create()}
-          disabled={newDoc.busy}
+          onClick={() => setNewMenuOpen((was) => !was)}
+          disabled={newDoc.busy || newDashboard.busy}
+          aria-haspopup="menu"
+          aria-expanded={newMenuOpen}
           className="inline-flex h-8 items-center gap-1.5 rounded-[--radius-sm] bg-accent px-3 text-[13px] font-medium text-on-accent transition-colors hover:bg-accent-2 disabled:opacity-60"
         >
           <Glyph name="plus" size={13} />
-          New doc
+          {newDoc.busy ? 'Making a doc…' : newDashboard.busy ? 'Making a dashboard…' : 'New'}
         </button>
+        <Popover
+          anchor={newMenuButton.current}
+          open={newMenuOpen}
+          onClose={() => setNewMenuOpen(false)}
+          label="Create new"
+          side="below"
+          width={200}
+        >
+          <MenuItem
+            icon="doc"
+            onSelect={() => {
+              setNewMenuOpen(false);
+              void newDoc.create();
+            }}
+          >
+            New doc
+          </MenuItem>
+          <MenuItem
+            icon="dashboard"
+            onSelect={() => {
+              setNewMenuOpen(false);
+              void newDashboard.create();
+            }}
+          >
+            New dashboard
+          </MenuItem>
+          <MenuItem
+            icon="deck"
+            onSelect={() => {
+              setNewMenuOpen(false);
+              requestNewDeck();
+            }}
+          >
+            New deck
+          </MenuItem>
+          <MenuSeparator />
+          <MenuItem
+            icon="import"
+            onSelect={() => {
+              setNewMenuOpen(false);
+              requestNewDoc({ folderId: null, onCreated: onRefresh, mode: 'import' });
+            }}
+          >
+            Import…
+          </MenuItem>
+        </Popover>
       </header>
 
       <div className="mx-auto w-full max-w-[760px] px-6 pb-12 pt-8">

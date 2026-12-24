@@ -237,7 +237,11 @@ export function DashboardView(props: DashboardViewProps) {
       {showHeader && (
         <header className="oa-dash-head">
           <div className="oa-dash-head-text">
-            <h1 className="oa-dash-title">{structure.title}</h1>
+            {editor?.rename ? (
+              <EditableDashboardTitle title={structure.title} onRename={editor.rename} />
+            ) : (
+              <h1 className="oa-dash-title">{structure.title}</h1>
+            )}
             {structure.meta.description && <p className="oa-dash-desc">{structure.meta.description}</p>}
           </div>
           <div className="oa-dash-head-side">
@@ -262,5 +266,47 @@ export function DashboardView(props: DashboardViewProps) {
         ),
       )}
     </div>
+  );
+}
+
+function EditableDashboardTitle({ title, onRename }: { title: string; onRename: (title: string) => void }) {
+  const [draft, setDraft] = useState(title);
+
+  useEffect(() => {
+    setDraft(title);
+  }, [title]);
+
+  const commit = () => {
+    const trimmed = draft.trim();
+    if (!trimmed) {
+      setDraft(title);
+      return;
+    }
+    if (trimmed !== title) {
+      onRename(trimmed);
+    }
+  };
+
+  return (
+    <input
+      type="text"
+      className="oa-dash-title oa-dash-title-input"
+      aria-label="Dashboard title"
+      placeholder="Untitled dashboard"
+      value={draft}
+      maxLength={200}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          e.currentTarget.blur();
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          setDraft(title);
+          e.currentTarget.blur();
+        }
+      }}
+    />
   );
 }
