@@ -1035,6 +1035,11 @@ export const API_OPERATIONS: Record<string, Operation> = {
     auth: 'required',
     responses: { '200': 'How many were marked', '401': 'Not signed in' },
   },
+  'POST /api/notifications/read-batch': {
+    summary: 'Mark a batch of notifications as read',
+    auth: 'required',
+    responses: { '200': 'How many were marked', '400': 'Invalid ids list', '401': 'Not signed in' },
+  },
   'GET /api/artifacts/:id/mention-candidates': {
     summary: 'Who may be named in a comment here',
     description:

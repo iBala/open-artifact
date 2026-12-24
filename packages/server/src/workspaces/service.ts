@@ -19,6 +19,7 @@
  */
 
 import { and, asc, eq, inArray } from 'drizzle-orm';
+import { isShareRole, type ShareRole } from '@open-artifact/shared';
 import type { Db } from '../db/index.js';
 import {
   users,
@@ -45,6 +46,10 @@ export interface WorkspaceView {
   name: string;
   isDefault: boolean;
   allowPublic: boolean;
+  /** Default workspace-wide role applied to newly created artifacts, or null for private. */
+  defaultShareRole: ShareRole | null;
+  /** Lowercase email domains whose direct accounts automatically belong to this workspace. */
+  autoJoinDomains: string[];
   /** The caller's role in it. */
   role: WorkspaceRole;
 }
@@ -58,7 +63,7 @@ export interface MemberView {
   hostId: string | null;
 }
 
-type Person = Pick<UserRow, 'id' | 'hostId' | 'deletedAt'>;
+type Person = Pick<UserRow, 'id' | 'hostId' | 'deletedAt'> & { email?: string | null };
 
 export class WorkspaceService {
   constructor(
@@ -78,6 +83,8 @@ export class WorkspaceService {
       isDefault: 1,
       openMembership: 1,
       allowPublic: 1,
+      defaultShareRole: null,
+      autoJoinDomains: null,
       createdAt: timestamp,
       updatedAt: timestamp,
     };
@@ -99,8 +106,17 @@ export class WorkspaceService {
     return this.db.select().from(workspaces).orderBy(asc(workspaces.createdAt)).all();
   }
 
-  create(input: { name: string; allowPublic?: boolean; createdBy?: string | null }): WorkspaceRow {
+  create(input: {
+    name: string;
+    allowPublic?: boolean;
+    defaultShareRole?: unknown;
+    autoJoinDomains?: unknown;
+    createdBy?: string | null;
+  }): WorkspaceRow {
     const name = requireName(input.name);
+    const defaultShareRole =
+      input.defaultShareRole === undefined ? null : parseDefaultShareRole(input.defaultShareRole);
+    const domains = input.autoJoinDomains === undefined ? [] : parseAutoJoinDomainsInput(input.autoJoinDomains);
     const timestamp = nowIso();
     const row: WorkspaceRow = {
       id: newId('wsp'),
@@ -108,6 +124,8 @@ export class WorkspaceService {
       isDefault: 0,
       openMembership: 0,
       allowPublic: input.allowPublic === false ? 0 : 1,
+      defaultShareRole,
+      autoJoinDomains: domains.length > 0 ? JSON.stringify(domains) : null,
       createdAt: timestamp,
       updatedAt: timestamp,
     };
@@ -116,7 +134,10 @@ export class WorkspaceService {
     return row;
   }
 
-  update(id: string, changes: { name?: unknown; allowPublic?: unknown }): WorkspaceRow {
+  update(
+    id: string,
+    changes: { name?: unknown; allowPublic?: unknown; defaultShareRole?: unknown; autoJoinDomains?: unknown },
+  ): WorkspaceRow {
     const row = this.get(id);
     const set: Partial<WorkspaceRow> = { updatedAt: nowIso() };
     if (changes.name !== undefined) set.name = requireName(changes.name);
@@ -124,8 +145,29 @@ export class WorkspaceService {
       if (typeof changes.allowPublic !== 'boolean') throw new ApiError('validation_failed', 'allowPublic must be true or false.');
       set.allowPublic = changes.allowPublic ? 1 : 0;
     }
+    if (changes.defaultShareRole !== undefined) {
+      set.defaultShareRole = parseDefaultShareRole(changes.defaultShareRole);
+    }
+    if (changes.autoJoinDomains !== undefined) {
+      const domains = parseAutoJoinDomainsInput(changes.autoJoinDomains);
+      set.autoJoinDomains = domains.length > 0 ? JSON.stringify(domains) : null;
+    }
     this.db.update(workspaces).set(set).where(eq(workspaces.id, row.id)).run();
     return this.get(id);
+  }
+
+  /** The default workspace-wide share role stamped onto newly created artifacts, or null for private. */
+  defaultShareRoleFor(workspaceId: string): ShareRole | null {
+    const row = this.find(workspaceId);
+    if (!row?.defaultShareRole) return null;
+    return isShareRole(row.defaultShareRole) ? row.defaultShareRole : null;
+  }
+
+  /** Whether a direct user's email matches one of this workspace's auto-join domains. */
+  matchesAutoJoinDomain(workspace: Pick<WorkspaceRow, 'autoJoinDomains'>, email: string | null | undefined): boolean {
+    const domain = emailDomainOf(email);
+    if (!domain) return false;
+    return storedDomainsOf(workspace.autoJoinDomains).includes(domain);
   }
 
   // ---------------------------------------------------------------------------
@@ -143,7 +185,10 @@ export class WorkspaceService {
     if (row) return isWorkspaceRole(row.role) ? row.role : 'member';
     if (person.hostId) return null;
     const workspace = this.find(workspaceId);
-    return workspace?.openMembership === 1 ? 'member' : null;
+    if (!workspace) return null;
+    if (workspace.openMembership === 1) return 'member';
+    if (this.matchesAutoJoinDomain(workspace, person.email)) return 'member';
+    return null;
   }
 
   isMember(workspaceId: string, person: Person | null | undefined): boolean {
@@ -153,7 +198,7 @@ export class WorkspaceService {
   /** Member check by user id, for the access facts. */
   isMemberById(workspaceId: string, userId: string): boolean {
     const person = this.db
-      .select({ id: users.id, hostId: users.hostId, deletedAt: users.deletedAt })
+      .select({ id: users.id, email: users.email, hostId: users.hostId, deletedAt: users.deletedAt })
       .from(users)
       .where(eq(users.id, userId))
       .get();
@@ -202,10 +247,13 @@ export class WorkspaceService {
       if (user.deletedAt) continue;
       byId.set(user.id, viewOf(user, isWorkspaceRole(role) ? role : 'member'));
     }
-    if (workspace.openMembership === 1) {
+    const autoDomains = storedDomainsOf(workspace.autoJoinDomains);
+    if (workspace.openMembership === 1 || autoDomains.length > 0) {
       for (const user of this.db.select().from(users).all()) {
         if (user.deletedAt || user.hostId || byId.has(user.id)) continue;
-        byId.set(user.id, viewOf(user, 'member'));
+        if (workspace.openMembership === 1 || this.matchesAutoJoinDomain(workspace, user.email)) {
+          byId.set(user.id, viewOf(user, 'member'));
+        }
       }
     }
     return [...byId.values()].sort((a, b) => a.email.localeCompare(b.email));
@@ -225,8 +273,11 @@ export class WorkspaceService {
       found.set(workspace.id, toView(workspace, isWorkspaceRole(role) ? role : 'member'));
     }
     if (!person.hostId) {
-      for (const workspace of this.db.select().from(workspaces).where(eq(workspaces.openMembership, 1)).all()) {
-        if (!found.has(workspace.id)) found.set(workspace.id, toView(workspace, 'member'));
+      for (const workspace of this.all()) {
+        if (found.has(workspace.id)) continue;
+        if (workspace.openMembership === 1 || this.matchesAutoJoinDomain(workspace, person.email)) {
+          found.set(workspace.id, toView(workspace, 'member'));
+        }
       }
     }
     // Instance admins see their admin role everywhere they are a member.
@@ -280,8 +331,58 @@ function toView(workspace: WorkspaceRow, role: WorkspaceRole): WorkspaceView {
     name: workspace.name,
     isDefault: workspace.isDefault === 1,
     allowPublic: workspace.allowPublic === 1,
+    defaultShareRole: workspace.defaultShareRole && isShareRole(workspace.defaultShareRole) ? workspace.defaultShareRole : null,
+    autoJoinDomains: storedDomainsOf(workspace.autoJoinDomains),
     role,
   };
+}
+
+function parseDefaultShareRole(value: unknown): ShareRole | null {
+  if (value === null || value === '') return null;
+  if (isShareRole(value)) return value;
+  throw new ApiError('validation_failed', 'defaultShareRole must be "viewer", "commenter", "editor", or null.');
+}
+
+const DOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
+
+function parseAutoJoinDomainsInput(value: unknown): string[] {
+  if (value === null) return [];
+  if (!Array.isArray(value)) {
+    throw new ApiError('validation_failed', 'autoJoinDomains must be a list of domain names.');
+  }
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (typeof item !== 'string') {
+      throw new ApiError('validation_failed', 'Each domain must be a string.');
+    }
+    const cleaned = item.trim().toLowerCase().replace(/^@+/, '');
+    if (!cleaned) continue;
+    if (cleaned.length > 253 || !DOMAIN_RE.test(cleaned)) {
+      throw new ApiError('validation_failed', `"${item}" is not a valid email domain (e.g. company.com).`);
+    }
+    seen.add(cleaned);
+  }
+  if (seen.size > 20) {
+    throw new ApiError('validation_failed', 'A workspace can have at most 20 auto-join domains.');
+  }
+  return [...seen].sort();
+}
+
+function storedDomainsOf(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((d): d is string => typeof d === 'string' && d.length > 0) : [];
+  } catch {
+    return [];
+  }
+}
+
+function emailDomainOf(email: string | null | undefined): string | null {
+  if (!email) return null;
+  const at = email.lastIndexOf('@');
+  if (at <= 0 || at === email.length - 1) return null;
+  return email.slice(at + 1).trim().toLowerCase();
 }
 
 function viewOf(user: UserRow, role: WorkspaceRole): MemberView {

@@ -372,7 +372,24 @@ export interface WorkspaceView {
   name: string;
   isDefault: boolean;
   allowPublic: boolean;
+  defaultShareRole: ShareRole | null;
+  autoJoinDomains: string[];
   role: 'member' | 'admin';
+}
+
+export interface WorkspaceMemberView {
+  userId: string;
+  email: string;
+  name: string | null;
+  role: 'member' | 'admin';
+  hostId: string | null;
+}
+
+export interface WorkspaceInput {
+  name?: string;
+  allowPublic?: boolean;
+  defaultShareRole?: ShareRole | null;
+  autoJoinDomains?: string[];
 }
 
 export interface WorkspaceListing {
@@ -835,6 +852,26 @@ export const endpoints = {
 
   // --- Workspaces ---
   workspaces: () => api<WorkspaceListing>('/api/workspaces'),
+  createWorkspace: (input: WorkspaceInput & { name: string }) =>
+    api<WorkspaceView>('/api/workspaces', post(input)),
+  updateWorkspace: (workspaceId: string, input: WorkspaceInput) =>
+    api<WorkspaceView>(`/api/workspaces/${workspaceId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    }),
+  workspaceMembers: (workspaceId: string) =>
+    api<{ workspaceId: string; members: WorkspaceMemberView[] }>(`/api/workspaces/${workspaceId}/members`),
+  addWorkspaceMember: (workspaceId: string, email: string, role: 'member' | 'admin' = 'member') =>
+    api<{ workspaceId: string; members: WorkspaceMemberView[] }>(`/api/workspaces/${workspaceId}/members`, post({ email, role })),
+  updateWorkspaceMemberRole: (workspaceId: string, userId: string, role: 'member' | 'admin') =>
+    api<{ workspaceId: string; members: WorkspaceMemberView[] }>(`/api/workspaces/${workspaceId}/members/${userId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ role }),
+    }),
+  removeWorkspaceMember: (workspaceId: string, userId: string) =>
+    api<{ workspaceId: string; members: WorkspaceMemberView[] }>(`/api/workspaces/${workspaceId}/members/${userId}`, {
+      method: 'DELETE',
+    }),
   switchWorkspace: (workspaceId: string) =>
     api<{ current: string; workspaces: WorkspaceView[] }>('/api/workspaces/current', {
       method: 'PUT',

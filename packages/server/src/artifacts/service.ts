@@ -13,7 +13,7 @@
  */
 
 import { eq, and, desc, inArray } from 'drizzle-orm';
-import type { ArtifactType } from '@open-artifact/shared';
+import type { ArtifactType, ShareRole } from '@open-artifact/shared';
 import { isArtifactType } from '@open-artifact/shared';
 import type { Db } from '../db/index.js';
 import { artifacts, artifactVersions, artifactStars, assets, type ArtifactRow } from '../db/schema.js';
@@ -40,6 +40,8 @@ export interface CreateArtifactInput {
    * workspaceFor), so callers that predate workspaces keep working.
    */
   workspaceId?: string | null;
+  /** Optional explicit workspace-wide role; when omitted, inherits the workspace's default share role. */
+  workspaceRole?: ShareRole | null;
   /** Who made it, for its event (actorOf(caller)). Left out: the owner. */
   actor?: EventActor;
 }
@@ -106,6 +108,12 @@ export class ArtifactService {
    * owner's default. Set by the app; without it, the instance default.
    */
   workspaceFor: ((ownerId: string) => string | null) | null = null;
+
+  /**
+   * Default workspace-wide share role stamped onto newly created artifacts in
+   * a workspace (e.g. 'viewer', 'commenter', 'editor'), or null for private.
+   */
+  defaultWorkspaceRoleFor: ((workspaceId: string) => ShareRole | null) | null = null;
 
   private readonly db: Db;
   private readonly markdownPublishesAsDoc: boolean;
@@ -200,6 +208,9 @@ export class ArtifactService {
     this.requireRoom(input.ownerId, Buffer.byteLength(content, 'utf8'));
 
     const timestamp = nowIso();
+    const workspaceId = input.workspaceId ?? this.workspaceFor?.(input.ownerId) ?? 'wsp_default';
+    const workspaceRole =
+      input.workspaceRole !== undefined ? input.workspaceRole : (this.defaultWorkspaceRoleFor?.(workspaceId) ?? null);
     const row = {
       id: newId('art'),
       slug: newSlug(),
@@ -216,7 +227,8 @@ export class ArtifactService {
       expiresAt: null,
       createdAt: timestamp,
       updatedAt: timestamp,
-      workspaceId: input.workspaceId ?? this.workspaceFor?.(input.ownerId) ?? 'wsp_default',
+      workspaceId,
+      workspaceRole,
     };
 
     const event = this.db.transaction((tx) => {

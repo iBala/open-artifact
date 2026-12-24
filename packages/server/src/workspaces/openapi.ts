@@ -18,9 +18,16 @@ export const WORKSPACE_API_OPERATIONS: Record<string, Operation> = {
   'GET /api/workspaces': {
     summary: 'Your workspaces, and the one this credential works in',
     description:
-      'Returns { current, canSwitch, workspaces: [{ id, name, isDefault, allowPublic, role }] }. A host session or token sees only the workspace it is pinned to.',
+      'Returns { current, canSwitch, workspaces: [{ id, name, isDefault, allowPublic, defaultShareRole, autoJoinDomains, role }] }. A host session or token sees only the workspace it is pinned to.',
     auth: 'required',
     responses: { '200': 'Your workspaces', '401': 'Not signed in' },
+  },
+  'POST /api/workspaces': {
+    summary: 'Create a new organization workspace',
+    description:
+      'Body: { name, allowPublic?, defaultShareRole?, autoJoinDomains? }. Direct (non-host) accounts only; the caller becomes the workspace admin.',
+    auth: 'required',
+    responses: { '201': 'Created', '400': 'Invalid input', '401': 'Not signed in', '403': 'Host account or missing scope' },
   },
   'PUT /api/workspaces/current': {
     summary: 'Switch the workspace this browser works in',
@@ -30,8 +37,8 @@ export const WORKSPACE_API_OPERATIONS: Record<string, Operation> = {
     responses: { '200': 'Switched', '401': 'Not signed in', '403': 'Not a browser session', '404': 'Not a workspace of yours' },
   },
   'PATCH /api/workspaces/:id': {
-    summary: 'Rename a workspace, or allow or forbid public links in it',
-    description: `Body: { name?, allowPublic? }. ${WORKSPACE_ADMIN}`,
+    summary: 'Update a workspace’s name, public link policy, default sharing, or auto-join domains',
+    description: `Body: { name?, allowPublic?, defaultShareRole?, autoJoinDomains? }. ${WORKSPACE_ADMIN}`,
     auth: 'required',
     responses: { '200': 'Changed', '401': 'Not signed in', '403': 'Not an admin of it', '404': 'Not a workspace of yours' },
   },

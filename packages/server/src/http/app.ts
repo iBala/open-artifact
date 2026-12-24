@@ -297,6 +297,7 @@ export function createApp({
     const owner = context.auth.findUserById(ownerId);
     return owner ? (workspaces.resolve(owner)?.id ?? null) : null;
   };
+  context.artifacts.defaultWorkspaceRoleFor = (workspaceId) => workspaces.defaultShareRoleFor(workspaceId);
 
   context.realtime = createRealtime({
     isLocked: (artifactId) => context.pages.isLocked(artifactId),

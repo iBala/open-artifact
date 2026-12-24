@@ -81,6 +81,35 @@ export function registerWorkspaceRoutes(app: Hono<AppEnv>, context: AppContext):
     });
   });
 
+  app.post('/api/workspaces', requireUser, async (c) => {
+    const caller = currentCaller(c);
+    if (caller.via === 'host' || caller.user.hostId) {
+      throw new ApiError('forbidden', 'Host-managed accounts cannot create workspaces.');
+    }
+    requireScope(caller, 'settings:write');
+    const body = await readJsonObject(c.req.raw, BODY_CAP);
+    const created = workspaces.create({
+      name: String(body.name ?? ''),
+      allowPublic: body.allowPublic !== false,
+      defaultShareRole: body.defaultShareRole,
+      autoJoinDomains: body.autoJoinDomains,
+      createdBy: caller.user.id,
+    });
+    const view = workspaces.workspacesOf(caller.user).find((w) => w.id === created.id);
+    return c.json(
+      view ?? {
+        id: created.id,
+        name: created.name,
+        isDefault: false,
+        allowPublic: created.allowPublic === 1,
+        defaultShareRole: workspaces.defaultShareRoleFor(created.id),
+        autoJoinDomains: [],
+        role: 'admin',
+      },
+      201,
+    );
+  });
+
   app.put('/api/workspaces/current', requireUser, async (c) => {
     const caller = currentCaller(c);
     const cookie = readSessionCookie(c);
@@ -95,10 +124,26 @@ export function registerWorkspaceRoutes(app: Hono<AppEnv>, context: AppContext):
   });
 
   app.patch('/api/workspaces/:id', requireUser, async (c) => {
-    const { workspace } = adminWorkspace(c);
+    const { workspace, caller } = adminWorkspace(c);
     const body = await readJsonObject(c.req.raw, BODY_CAP);
-    const updated = workspaces.update(workspace.id, { name: body.name, allowPublic: body.allowPublic });
-    return c.json({ id: updated.id, name: updated.name, isDefault: updated.isDefault === 1, allowPublic: updated.allowPublic === 1 });
+    const updated = workspaces.update(workspace.id, {
+      name: body.name,
+      allowPublic: body.allowPublic,
+      defaultShareRole: body.defaultShareRole,
+      autoJoinDomains: body.autoJoinDomains,
+    });
+    const view = workspaces.workspacesOf(caller.user).find((w) => w.id === updated.id);
+    return c.json(
+      view ?? {
+        id: updated.id,
+        name: updated.name,
+        isDefault: updated.isDefault === 1,
+        allowPublic: updated.allowPublic === 1,
+        defaultShareRole: workspaces.defaultShareRoleFor(updated.id),
+        autoJoinDomains: [],
+        role: 'admin',
+      },
+    );
   });
 
   app.get('/api/workspaces/:id/members', requireUser, (c) => {
@@ -137,6 +182,9 @@ export function registerWorkspaceRoutes(app: Hono<AppEnv>, context: AppContext):
     if (workspace.openMembership === 1 && user && !user.hostId) {
       throw new ApiError('validation_failed', 'Everybody who signs in directly belongs to this workspace; nobody can be removed from it.');
     }
+    if (user && !user.hostId && workspaces.matchesAutoJoinDomain(workspace, user.email)) {
+      throw new ApiError('validation_failed', 'This member belongs via an auto-join email domain. Remove the domain in workspace settings first.');
+    }
     if (!workspaces.removeMember(workspace.id, userId)) throw notFound('member');
     // They lose everything in it at once, including open live connections.
     context.realtime.revalidate();
@@ -163,9 +211,21 @@ export function registerWorkspaceRoutes(app: Hono<AppEnv>, context: AppContext):
     const created = workspaces.create({
       name: String(body.name ?? ''),
       allowPublic: body.allowPublic !== false,
+      defaultShareRole: body.defaultShareRole,
+      autoJoinDomains: body.autoJoinDomains,
       createdBy: caller.user.id,
     });
-    return c.json({ id: created.id, name: created.name, isDefault: false, allowPublic: created.allowPublic === 1 }, 201);
+    return c.json(
+      {
+        id: created.id,
+        name: created.name,
+        isDefault: false,
+        allowPublic: created.allowPublic === 1,
+        defaultShareRole: workspaces.defaultShareRoleFor(created.id),
+        autoJoinDomains: created.autoJoinDomains ? JSON.parse(created.autoJoinDomains) : [],
+      },
+      201,
+    );
   });
 
   // -------------------------------------------------------------------------

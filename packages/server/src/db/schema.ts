@@ -1271,6 +1271,10 @@ export const workspaces = sqliteTable('workspaces', {
   openMembership: integer('open_membership').notNull().default(0),
   /** 0: nothing in this workspace can be made public. */
   allowPublic: integer('allow_public').notNull().default(1),
+  /** Default workspace-wide role stamped onto newly created artifacts ('viewer' | 'commenter' | 'editor' | null). */
+  defaultShareRole: text('default_share_role'),
+  /** JSON array of lowercase email domains whose direct users automatically belong to this workspace. */
+  autoJoinDomains: text('auto_join_domains'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 });

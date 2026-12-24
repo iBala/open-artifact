@@ -344,3 +344,62 @@ describe('realtime rooms', () => {
     await until(() => frame.closes() > 0);
   });
 });
+
+describe('org workspace defaults & domain auto-join', () => {
+  it('lets any direct user create an org workspace with default sharing and auto-join domains', async () => {
+    const createdRes = await alice.as(
+      '/api/workspaces',
+      jsonBody({
+        name: 'Applied AI Org',
+        defaultShareRole: 'editor',
+        autoJoinDomains: ['@example.com'],
+        allowPublic: false,
+      }),
+    );
+    expect(createdRes.status).toBe(201);
+    const org = (await createdRes.json()) as {
+      id: string;
+      name: string;
+      allowPublic: boolean;
+      defaultShareRole: string | null;
+      autoJoinDomains: string[];
+      role: string;
+    };
+    expect(org.name).toBe('Applied AI Org');
+    expect(org.allowPublic).toBe(false);
+    expect(org.defaultShareRole).toBe('editor');
+    expect(org.autoJoinDomains).toEqual(['example.com']);
+    expect(org.role).toBe('admin');
+
+    // Bob (bob@example.com) automatically belongs via autoJoinDomains without manual invite.
+    const bobWorkspaces = (await (await bob.as('/api/workspaces')).json()) as {
+      workspaces: { id: string; role: string }[];
+    };
+    expect(bobWorkspaces.workspaces.some((w) => w.id === org.id && w.role === 'member')).toBe(true);
+
+    // A doc created by Alice in this org automatically inherits defaultShareRole ('editor').
+    await switchTo(alice, org.id);
+    const doc = (await (await alice.as('/api/artifacts', jsonBody({ type: 'doc', content: '# Org Handbook' }))).json()) as {
+      id: string;
+      slug: string;
+    };
+    const bobRead = await bob.as(`/api/artifacts/${doc.id}`);
+    expect(bobRead.status).toBe(200);
+
+    // Updating defaults to private + removing domain revokes auto-join access cleanly.
+    const patched = await alice.as(`/api/workspaces/${org.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ defaultShareRole: null, autoJoinDomains: [] }),
+    });
+    expect(patched.status).toBe(200);
+    const updated = (await patched.json()) as { defaultShareRole: string | null; autoJoinDomains: string[] };
+    expect(updated.defaultShareRole).toBeNull();
+    expect(updated.autoJoinDomains).toEqual([]);
+
+    const bobAfter = (await (await bob.as('/api/workspaces')).json()) as {
+      workspaces: { id: string }[];
+    };
+    expect(bobAfter.workspaces.some((w) => w.id === org.id)).toBe(false);
+  });
+});

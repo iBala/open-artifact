@@ -24,6 +24,7 @@ import { AiSettings } from '../components/AiSettings.js';
 import { AppearanceSettings } from '../components/AppearanceSettings.js';
 import { HostSettings } from '../components/HostSettings.js';
 import { WebhookSettings } from '../components/WebhookSettings.js';
+import { WorkspaceSettings } from '../components/WorkspaceSettings.js';
 import { useAiStatus } from '../doc/collab/useAiStatus.js';
 import {
   Button,
@@ -111,6 +112,8 @@ export function Sessions() {
       )}
 
       <AppearanceSettings />
+
+      <WorkspaceSettings />
 
       <Group title="Browsers">
         {loading && <LoadingRows />}
