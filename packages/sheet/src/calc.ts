@@ -1,19 +1,60 @@
 /**
  * Headless Excel formula evaluation powered by @univerjs/engine-formula (Apache-2.0).
- * Runs identically in Node.js (server MCP/export/Dashboard sync) and Browser Web Workers.
+ * Runs identically in Node.js (server MCP/export/Dashboard sync) and Browser.
+ *
+ * Univer packages are dynamically imported on demand ONLY when a workbook actually
+ * contains formulas, keeping the initial SheetPage browser chunk ~40 KB instead of 3.5 MB.
  */
 
-import { CellValueType, ICommandService, LocaleType, Univer, UniverInstanceType } from '@univerjs/core';
-import {
+import type { CellValueType, ICommandService, LocaleType, Univer, UniverInstanceType } from '@univerjs/core';
+import type {
   SetFormulaCalculationNotificationMutation,
   SetFormulaCalculationStartMutation,
   UniverFormulaEnginePlugin,
 } from '@univerjs/engine-formula';
-import { UniverSheetsPlugin } from '@univerjs/sheets';
-import { UniverSheetsFormulaPlugin } from '@univerjs/sheets-formula';
+import type { UniverSheetsPlugin } from '@univerjs/sheets';
+import type { UniverSheetsFormulaPlugin } from '@univerjs/sheets-formula';
 import type { SheetWorkbook } from './schema.js';
 import { parseCellKey } from './a1.js';
 import { formatCellValue } from './format.js';
+
+interface UniverRuntime {
+  CellValueType: typeof CellValueType;
+  ICommandService: typeof ICommandService;
+  LocaleType: typeof LocaleType;
+  Univer: typeof Univer;
+  UniverInstanceType: typeof UniverInstanceType;
+  SetFormulaCalculationNotificationMutation: typeof SetFormulaCalculationNotificationMutation;
+  SetFormulaCalculationStartMutation: typeof SetFormulaCalculationStartMutation;
+  UniverFormulaEnginePlugin: typeof UniverFormulaEnginePlugin;
+  UniverSheetsPlugin: typeof UniverSheetsPlugin;
+  UniverSheetsFormulaPlugin: typeof UniverSheetsFormulaPlugin;
+}
+
+let univerRuntimePromise: Promise<UniverRuntime> | null = null;
+
+function loadUniver(): Promise<UniverRuntime> {
+  if (!univerRuntimePromise) {
+    univerRuntimePromise = Promise.all([
+      import('@univerjs/core'),
+      import('@univerjs/engine-formula'),
+      import('@univerjs/sheets'),
+      import('@univerjs/sheets-formula'),
+    ]).then(([core, engine, sheets, sheetsFormula]) => ({
+      CellValueType: core.CellValueType,
+      ICommandService: core.ICommandService,
+      LocaleType: core.LocaleType,
+      Univer: core.Univer,
+      UniverInstanceType: core.UniverInstanceType,
+      SetFormulaCalculationNotificationMutation: engine.SetFormulaCalculationNotificationMutation,
+      SetFormulaCalculationStartMutation: engine.SetFormulaCalculationStartMutation,
+      UniverFormulaEnginePlugin: engine.UniverFormulaEnginePlugin,
+      UniverSheetsPlugin: sheets.UniverSheetsPlugin,
+      UniverSheetsFormulaPlugin: sheetsFormula.UniverSheetsFormulaPlugin,
+    }));
+  }
+  return univerRuntimePromise;
+}
 
 export interface EvaluatedCell {
   value: string | number | boolean | null;
@@ -33,9 +74,10 @@ const ERROR_PREFIX = '#';
 function normalizeEvaluatedValue(
   rawVal: unknown,
   cellType: number | undefined,
+  booleanType: number,
 ): { value: string | number | boolean | null; error?: string } {
   if (rawVal === null || rawVal === undefined) return { value: null };
-  if (cellType === CellValueType.BOOLEAN) {
+  if (cellType === booleanType) {
     return { value: Boolean(rawVal) };
   }
   if (typeof rawVal === 'string') {
@@ -78,10 +120,23 @@ export async function evaluateWorkbook(
     }
   }
 
-  // Fast path: no formulas in the workbook — zero Univer spin-up cost!
+  // Fast path: no formulas in the workbook — zero Univer download or spin-up cost!
   if (!hasFormulas) {
     return { sheets: outSheets, errorCount: 0, timedOut: false };
   }
+
+  const {
+    CellValueType,
+    ICommandService,
+    LocaleType,
+    Univer,
+    UniverInstanceType,
+    SetFormulaCalculationNotificationMutation,
+    SetFormulaCalculationStartMutation,
+    UniverFormulaEnginePlugin,
+    UniverSheetsPlugin,
+    UniverSheetsFormulaPlugin,
+  } = await loadUniver();
 
   const univer = new Univer({ locale: LocaleType.EN_US });
   univer.registerPlugin(UniverFormulaEnginePlugin);
@@ -161,7 +216,7 @@ export async function evaluateWorkbook(
         const rawCell = uSheet.getCellRaw(coord.row, coord.col);
         const norm = timedOut && !rawCell
           ? { value: '#CALC_TIMEOUT', error: '#CALC_TIMEOUT' }
-          : normalizeEvaluatedValue(rawCell?.v, rawCell?.t);
+          : normalizeEvaluatedValue(rawCell?.v, rawCell?.t, CellValueType.BOOLEAN);
         if (norm.error) errorCount += 1;
         const style = rec.styleId ? wb.styles[rec.styleId] : undefined;
         outSheets[sh.id]![k] = {

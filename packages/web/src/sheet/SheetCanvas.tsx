@@ -125,12 +125,36 @@ export function SheetCanvas(props: SheetCanvasProps) {
     return () => ro.disconnect();
   }, []);
 
-  // Focus floating editor input when editing starts
+  // Focus grid on initial mount so arrow keys & typing work right away
   useEffect(() => {
-    if (editing && inputRef.current) {
-      inputRef.current.focus();
+    wrapRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  // Focus floating editor input when editing starts, and return focus to the
+  // grid wrapper when editing ends (Enter / Tab / Escape) so keyboard nav keeps working.
+  const wasEditingRef = useRef(false);
+  const skipBlurCommitRef = useRef(false);
+  const isEditing = editing !== null;
+  useEffect(() => {
+    if (isEditing) {
+      wasEditingRef.current = true;
+      skipBlurCommitRef.current = false;
+      const ae = document.activeElement;
+      const editingInFormulaBar = ae instanceof HTMLElement && ae.classList.contains('oa-sheet-finput');
+      const input = inputRef.current;
+      if (input && !editingInFormulaBar) {
+        input.focus();
+        const len = input.value.length;
+        input.setSelectionRange(len, len);
+      }
+    } else if (wasEditingRef.current) {
+      wasEditingRef.current = false;
+      const ae = document.activeElement;
+      if (!ae || ae === document.body || wrapRef.current?.contains(ae)) {
+        wrapRef.current?.focus({ preventScroll: true });
+      }
     }
-  }, [editing?.row, editing?.col]);
+  }, [editing?.row, editing?.col, isEditing]);
 
   // Ensure active cell stays visible when navigating
   useEffect(() => {
@@ -475,7 +499,11 @@ export function SheetCanvas(props: SheetCanvasProps) {
 
   // Mouse handlers (select, fill handle, column resize)
   const onMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (editing) onCommitEdit();
+    if (editing) {
+      skipBlurCommitRef.current = true;
+      onCommitEdit();
+    }
+    wrapRef.current?.focus({ preventScroll: true });
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
@@ -700,16 +728,28 @@ export function SheetCanvas(props: SheetCanvasProps) {
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
               e.preventDefault();
+              e.stopPropagation();
+              skipBlurCommitRef.current = true;
               onCommitEdit({ dRow: e.shiftKey ? -1 : 1, dCol: 0 });
             } else if (e.key === 'Tab') {
               e.preventDefault();
+              e.stopPropagation();
+              skipBlurCommitRef.current = true;
               onCommitEdit({ dRow: 0, dCol: e.shiftKey ? -1 : 1 });
             } else if (e.key === 'Escape') {
               e.preventDefault();
+              e.stopPropagation();
+              skipBlurCommitRef.current = true;
               onCancelEdit();
             }
           }}
-          onBlur={() => onCommitEdit()}
+          onBlur={() => {
+            if (skipBlurCommitRef.current) {
+              skipBlurCommitRef.current = false;
+              return;
+            }
+            onCommitEdit();
+          }}
         />
       )}
     </div>

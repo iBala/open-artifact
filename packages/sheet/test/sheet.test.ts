@@ -97,5 +97,5 @@ describe('@open-artifact/sheet', () => {
     const inserted = planSheetOps(wb, [{ op: 'insert_rows', sheet: 'sh_orders', at: 0, count: 1 }]);
     expect(inserted.ok).toBe(true);
     expect(inserted.workbook.sheets[1]!.cells['4:3']!.raw).toBe('=SUMIFS(D3:D4,A3:A4,"India")');
-  });
+  }, 15_000);
 });

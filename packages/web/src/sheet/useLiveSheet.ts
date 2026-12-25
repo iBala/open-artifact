@@ -53,9 +53,14 @@ export function useLiveSheet({
   const [cursors, setCursors] = useState<RemoteCursor[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const calcSeq = useRef(0);
+  const skipNextCalc = useRef(false);
 
   // Recalculate formulas asynchronously whenever the workbook changes.
   useEffect(() => {
+    if (skipNextCalc.current) {
+      skipNextCalc.current = false;
+      return;
+    }
     const seq = ++calcSeq.current;
     setCalculating(true);
     void evaluateWorkbook(workbook, { timeoutMs: 2_000 })
@@ -70,13 +75,15 @@ export function useLiveSheet({
       });
   }, [workbook]);
 
-  // Initial REST load (ensures instant render + read-only fallback for viewers)
+  // Initial REST load (ensures instant render with server-evaluated values, no client Univer needed until edit)
   useEffect(() => {
     void sheetApi
       .read(artifactId)
       .then((res) => {
+        skipNextCalc.current = true;
         setWorkbook(res.workbook);
         setEvaluated(res.evaluated);
+        setCalculating(false);
       })
       .catch(() => undefined);
   }, [artifactId]);

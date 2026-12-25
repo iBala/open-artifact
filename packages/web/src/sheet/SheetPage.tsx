@@ -403,9 +403,11 @@ export function SheetWorkspace(props: SheetWorkspaceProps) {
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
               e.preventDefault();
+              e.currentTarget.blur();
               commitEdit({ dRow: 1, dCol: 0 });
             } else if (e.key === 'Escape') {
               e.preventDefault();
+              e.currentTarget.blur();
               setEditing(null);
             }
           }}
