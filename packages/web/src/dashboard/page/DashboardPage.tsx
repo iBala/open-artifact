@@ -234,10 +234,19 @@ function StatusBar({
       {live && <Presence live={live} selfId={selfId} />}
       {refresh.available && (
         <>
-          {refresh.scheduleLabel && (
-            <span className="oa-dpage-muted" title="Automatic refresh schedule">
-              {refresh.scheduleLabel}
-            </span>
+          {canEdit && refresh.hasConnectionSource ? (
+            <RefreshSettingsMenu
+              artifactId={artifactId}
+              structure={structure}
+              scheduleLabel={refresh.scheduleLabel ?? 'Auto: off'}
+              onNotice={onNotice}
+            />
+          ) : (
+            refresh.scheduleLabel && (
+              <span className="oa-dpage-muted" title="Automatic refresh schedule">
+                {refresh.scheduleLabel}
+              </span>
+            )
           )}
           <button
             type="button"
@@ -260,6 +269,7 @@ function StatusBar({
 
 interface Refresh {
   available: boolean;
+  hasConnectionSource: boolean;
   busy: boolean;
   scheduleLabel: string | null;
   run: () => void;
@@ -311,8 +321,192 @@ function useRefresh(
       onNotice(problems.length ? problems.join(' ') : null);
     })();
   }, [busy, sourced, artifactId, filterValues, reload, onNotice]);
+  const hasConnectionSource = useMemo(
+    () => sourced.some((d) => d.source && 'connection_id' in d.source),
+    [sourced],
+  );
   const viewerAllowed = Boolean(structure?.settings.refresh_policy.viewer_refresh);
-  return { available: sourced.length > 0 && (canEdit || viewerAllowed), busy, scheduleLabel, run };
+  return { available: sourced.length > 0 && (canEdit || viewerAllowed), hasConnectionSource, busy, scheduleLabel, run };
+}
+
+type ScheduleChoice = 'off' | 'interval_15' | 'interval_30' | 'hourly' | 'daily';
+
+function RefreshSettingsMenu({
+  artifactId,
+  structure,
+  scheduleLabel,
+  onNotice,
+}: {
+  artifactId: string;
+  structure: DashboardStructure | null;
+  scheduleLabel: string;
+  onNotice: (message: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+
+  const connectionDatasets = useMemo(
+    () => (structure?.datasets ?? []).filter((d) => d.source && 'connection_id' in d.source),
+    [structure],
+  );
+
+  const initialSchedule = useMemo<{ choice: ScheduleChoice; hourUtc: number }>(() => {
+    for (const d of connectionDatasets) {
+      const src = d.source;
+      if (src && 'schedule' in src && src.schedule) {
+        if (src.schedule.cadence === 'daily') return { choice: 'daily', hourUtc: src.schedule.hour_utc ?? 0 };
+        if (src.schedule.cadence === 'hourly') return { choice: 'hourly', hourUtc: 0 };
+        const mins = src.schedule.interval_minutes ?? 30;
+        return { choice: mins <= 15 ? 'interval_15' : 'interval_30', hourUtc: 0 };
+      }
+    }
+    return { choice: 'off', hourUtc: 1 };
+  }, [connectionDatasets]);
+
+  const [choice, setChoice] = useState<ScheduleChoice>(initialSchedule.choice);
+  const [hourUtc, setHourUtc] = useState<number>(initialSchedule.hourUtc);
+  const [viewerRefresh, setViewerRefresh] = useState<boolean>(
+    Boolean(structure?.settings.refresh_policy.viewer_refresh),
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    setChoice(initialSchedule.choice);
+    setHourUtc(initialSchedule.hourUtc);
+    setViewerRefresh(Boolean(structure?.settings.refresh_policy.viewer_refresh));
+  }, [open, initialSchedule, structure]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (event: MouseEvent) => {
+      if (!box.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && setOpen(false);
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const save = async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      const nextSchedule =
+        choice === 'off'
+          ? undefined
+          : choice === 'hourly'
+            ? { cadence: 'hourly' as const }
+            : choice === 'interval_15'
+              ? { cadence: 'interval' as const, interval_minutes: 15 }
+              : choice === 'interval_30'
+                ? { cadence: 'interval' as const, interval_minutes: 30 }
+                : { cadence: 'daily' as const, hour_utc: hourUtc };
+
+      const ops: unknown[] = connectionDatasets.map((d) => {
+        const src = d.source as {
+          connection_id: string;
+          resource: string;
+          params?: Record<string, string | number | boolean | null>;
+          rows_path?: string;
+        };
+        return {
+          op: 'set_data_source',
+          dataset: d.id,
+          source: {
+            connection_id: src.connection_id,
+            resource: src.resource,
+            ...(src.params ? { params: src.params } : {}),
+            ...(src.rows_path ? { rows_path: src.rows_path } : {}),
+            ...(nextSchedule ? { schedule: nextSchedule } : {}),
+          },
+        };
+      });
+
+      ops.push({
+        op: 'set_settings',
+        refresh_policy: {
+          mode: 'pull',
+          viewer_refresh: viewerRefresh,
+        },
+      });
+
+      await dashboardApi.ops(artifactId, { mode: 'direct', ops });
+      setOpen(false);
+      onNotice('Auto-refresh settings saved');
+    } catch (err) {
+      onNotice(err instanceof ApiError ? err.message : 'Could not save refresh settings.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="oa-dpage-more" ref={box}>
+      <button
+        type="button"
+        className="oa-dpage-link oa-dpage-schedule-btn"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        title="Configure automatic refresh schedule"
+      >
+        <span>{scheduleLabel}</span>
+        <span aria-hidden="true" className="oa-dpage-caret">▾</span>
+      </button>
+      {open && (
+        <div className="oa-dpage-refresh-pop" role="dialog" aria-label="Auto-refresh settings">
+          <div className="oa-dpage-refresh-title">Auto-refresh settings</div>
+          <label className="oa-dpage-refresh-field">
+            <span>Schedule</span>
+            <select value={choice} onChange={(e) => setChoice(e.target.value as ScheduleChoice)}>
+              <option value="off">Off (manual only)</option>
+              <option value="interval_15">Every 15 minutes</option>
+              <option value="interval_30">Every 30 minutes</option>
+              <option value="hourly">Hourly</option>
+              <option value="daily">Daily</option>
+            </select>
+          </label>
+          {choice === 'daily' && (
+            <label className="oa-dpage-refresh-field">
+              <span>Time (UTC)</span>
+              <select value={hourUtc} onChange={(e) => setHourUtc(Number(e.target.value))}>
+                {Array.from({ length: 24 }, (_, h) => (
+                  <option key={h} value={h}>
+                    {String(h).padStart(2, '0')}:00 UTC
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label className="oa-dpage-refresh-check">
+            <input
+              type="checkbox"
+              checked={viewerRefresh}
+              onChange={(e) => setViewerRefresh(e.target.checked)}
+            />
+            <span>Allow viewers to click Refresh</span>
+          </label>
+          <div className="oa-dpage-refresh-actions">
+            <button type="button" className="oa-dpage-link" onClick={() => setOpen(false)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="oa-dpage-refresh-save"
+              disabled={saving}
+              onClick={() => void save()}
+            >
+              {saving ? 'Saving…' : 'Save'}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 /** Everybody with the dashboard open, by name and colour. */
@@ -425,16 +619,33 @@ function MoreMenu({
           <a role="menuitem" href={withBase(dashboardApi.exportJsonUrl(artifactId))} download={`${slug}.json`} onClick={() => setOpen(false)}>
             Export as JSON
           </a>
-          {exportAllowed &&
-            datasets.map((d) => (
-              <a key={d.id} role="menuitem" href={withBase(dashboardApi.datasetCsvUrl(artifactId, d.id))} download onClick={() => setOpen(false)}>
-                Download {d.name} (CSV)
-              </a>
-            ))}
+          {exportAllowed && datasets.length > 0 && (
+            <>
+              <div className="oa-dpage-menu-sep" role="separator" />
+              <div className="oa-dpage-menu-heading">Download CSV</div>
+              {datasets.map((d) => (
+                <a
+                  key={d.id}
+                  role="menuitem"
+                  className="oa-dpage-menu-download"
+                  href={withBase(dashboardApi.datasetCsvUrl(artifactId, d.id))}
+                  download
+                  title={`Download ${d.name} (CSV)`}
+                  onClick={() => setOpen(false)}
+                >
+                  <span className="oa-dpage-menu-label">{d.name}</span>
+                  <span className="oa-dpage-menu-badge">CSV</span>
+                </a>
+              ))}
+            </>
+          )}
           {exportAllowed && (
-            <button type="button" role="menuitem" disabled={busy} onClick={() => void duplicate()}>
-              {busy ? 'Making a copy…' : 'Duplicate'}
-            </button>
+            <>
+              <div className="oa-dpage-menu-sep" role="separator" />
+              <button type="button" role="menuitem" disabled={busy} onClick={() => void duplicate()}>
+                {busy ? 'Making a copy…' : 'Duplicate'}
+              </button>
+            </>
           )}
         </div>
       )}
