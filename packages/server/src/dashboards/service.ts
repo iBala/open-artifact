@@ -72,7 +72,12 @@ export type ViewerRowsResolver = (request: ViewerRowsRequest) => Promise<{ rows:
  * Checks a dataset source as an op sets it (§5): the host, its catalogue and
  * the params. Returns each problem; empty when the source can be pulled.
  */
-export type SourceValidator = (workspaceId: string | null, source: DataSource, label: string) => string[];
+export type SourceValidator = (
+  workspaceId: string | null,
+  source: DataSource,
+  label: string,
+  teamspaceId?: string | null,
+) => string[];
 
 /** Why a dataset's rows were not part of a computation. */
 type DataNote = 'per_viewer' | 'expired' | 'refresh_failed';
@@ -217,7 +222,7 @@ export class DashboardService {
   }
 
   /** Problems with the sources a batch sets: put_dataset's source and set_data_source. */
-  private sourceErrors(workspaceId: string | null, ops: unknown[]): OpsError[] {
+  private sourceErrors(workspaceId: string | null, teamspaceId: string | null, ops: unknown[]): OpsError[] {
     const validate = this.validateSource;
     if (!validate) return [];
     const errors: OpsError[] = [];
@@ -225,10 +230,12 @@ export class DashboardService {
       if (typeof raw !== 'object' || raw === null) return;
       const op = raw as { op?: unknown; dataset?: unknown; source?: unknown };
       if ((op.op !== 'put_dataset' && op.op !== 'set_data_source') || typeof op.source !== 'object' || op.source === null) return;
-      const source = op.source as DataSource;
-      if (typeof source.host_id !== 'string' || typeof source.dataset !== 'string') return; // The op's own check says what is missing.
+      const source = op.source as Record<string, unknown>;
+      const isHost = typeof source.host_id === 'string' && typeof source.dataset === 'string';
+      const isConn = typeof source.connection_id === 'string' && typeof source.resource === 'string';
+      if (!isHost && !isConn) return; // The op's own check says what is missing.
       const label = typeof op.dataset === 'string' ? op.dataset : `op ${index}`;
-      for (const message of validate(workspaceId, source, label)) {
+      for (const message of validate(workspaceId, source as DataSource, label, teamspaceId)) {
         errors.push({ index, rule: 'invalid_source', message, ...(typeof op.dataset === 'string' ? { target: op.dataset } : {}) });
       }
     });
@@ -248,8 +255,13 @@ export class DashboardService {
     const current = yDocToStructure(state);
     const baseRevision = structureRevision(current);
 
-    // A source is checked against the host's catalogue when the op sets it (§5).
-    const sourceErrors = this.sourceErrors(this.context.artifacts.workspaceOf(artifactId), ops);
+    // A source is checked against the host's catalogue or workspace connection when the op sets it (§5).
+    const artifactRow = this.context.artifacts.get(artifactId);
+    const sourceErrors = this.sourceErrors(
+      this.context.artifacts.workspaceOf(artifactId),
+      artifactRow.teamspaceId ?? null,
+      ops,
+    );
     if (sourceErrors.length) {
       return {
         outcome: { ok: false, applied: 0, errors: sourceErrors, revision: baseRevision, created: [], suggestionIds: [], summary: 'Nothing was changed.' },
@@ -355,7 +367,11 @@ export class DashboardService {
       : null;
     if (result && !result.ok) throw opsRefused(result.errors.map(toOpsError));
     const workspaceId = caller.workspace?.id ?? null;
-    const sourceErrors = this.sourceErrors(workspaceId ?? this.context.artifacts.workspaceFor?.(user.id) ?? 'wsp_default', ops);
+    const sourceErrors = this.sourceErrors(
+      workspaceId ?? this.context.artifacts.workspaceFor?.(user.id) ?? 'wsp_default',
+      null,
+      ops,
+    );
     if (sourceErrors.length) throw opsRefused(sourceErrors);
     const structure = result?.structure ?? emptyDashboard(input.title);
 

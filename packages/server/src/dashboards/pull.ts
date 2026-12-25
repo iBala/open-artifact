@@ -31,20 +31,28 @@ import {
   Column,
   canonicalJson,
   didYouMean,
+  inferSchema,
+  isConnectionDataSource,
+  isHostDataSource,
   prepareDataset,
+  type ConnectionDataSource,
   type DataSource,
   type DatasetRef,
   type FilterValues,
+  type HostDataSource,
   type Row,
 } from '@open-artifact/dashboard';
 import type { AppContext } from '../http/app.js';
 import type { Caller } from '../auth/caller.js';
-import type { HostAppRow } from '../db/schema.js';
+import type { DataConnectionRow, HostAppRow } from '../db/schema.js';
 import { ApiError } from '../errors.js';
 import { newId } from '../ids.js';
 import { trustedCaller } from '../auth/caller.js';
+import { canAccess } from '../artifacts/access.js';
 import { checkParams, readCatalogue } from '../hosts/data-catalogue.js';
-import { DataCallError, postToHost } from '../hosts/data-call.js';
+import { DataCallError, getFromEndpoint, postToHost } from '../hosts/data-call.js';
+import { buildConnectionUrl } from '../connections/service.js';
+import { fetchInternalMetrics } from '../connections/internal-metrics.js';
 import type { RateLimit } from '../http/rate-limit.js';
 import type { DashboardService } from './service.js';
 
@@ -252,7 +260,43 @@ export class PullService {
    * What is wrong with a source for a dashboard in this workspace; empty when
    * it can be pulled. Each problem names the field and what to do.
    */
-  sourceProblems(workspaceId: string | null, source: DataSource, label: string): string[] {
+  sourceProblems(
+    workspaceId: string | null,
+    source: DataSource,
+    label: string,
+    teamspaceId: string | null = null,
+  ): string[] {
+    const workspace = workspaceId ?? 'wsp_default';
+    if (isConnectionDataSource(source)) {
+      const conn = this.context.connections.findRow(source.connection_id);
+      if (!conn) {
+        return [`${label}: source.connection_id "${source.connection_id}" is not a registered data connection`];
+      }
+      if (conn.status !== 'active') {
+        return [`${label}: data connection "${conn.name}" is disabled`];
+      }
+      if (conn.workspaceId !== workspace) {
+        return [`${label}: data connection "${conn.name}" belongs to another workspace`];
+      }
+      if (conn.teamspaceId && conn.teamspaceId !== teamspaceId) {
+        return [`${label}: data connection "${conn.name}" is scoped to a different teamspace`];
+      }
+      if (conn.kind === 'http') {
+        if (!conn.baseUrl) return [`${label}: HTTP connection "${conn.name}" has no baseUrl`];
+        try {
+          buildConnectionUrl(conn.baseUrl, source.resource, source.params);
+        } catch (err) {
+          return [`${label}: ${err instanceof Error ? err.message : 'invalid resource path'}`];
+        }
+      } else if (conn.kind === 'internal_metrics') {
+        const key = source.resource.trim().replace(/^\/+/, '').toLowerCase();
+        if (!['monthly', 'weekly', 'users', 'countries'].includes(key)) {
+          return [`${label}: unknown internal_metrics resource "${source.resource}" (use monthly, weekly, users, or countries)`];
+        }
+      }
+      return [];
+    }
+
     const host = this.context.hosts.find(source.host_id);
     if (!host) {
       const known = this.context.hosts.list().map((entry) => entry.hostId);
@@ -260,7 +304,6 @@ export class PullService {
     }
     if (host.disabledAt) return [`${label}: the host app "${host.id}" is disabled`];
     if (!host.dataEndpoint) return [`${label}: the host app "${host.id}" has no data endpoint registered; an admin sets dataEndpoint on the host`];
-    const workspace = workspaceId ?? 'wsp_default';
     const allowed = parseList(host.allowedWorkspaces);
     if (!allowed.includes(workspace)) {
       return [`${label}: the host app "${host.id}" may not serve data to this dashboard's workspace (${workspace}); an admin adds it to the host's allowedWorkspaces`];
@@ -276,9 +319,12 @@ export class PullService {
     return checkParams(entry, source.params, `${label}: source`);
   }
 
-  private requireSource(workspaceId: string, ref: DatasetRef): { host: HostAppRow; source: DataSource } {
+  private requireSource(workspaceId: string, ref: DatasetRef): { host: HostAppRow; source: HostDataSource } {
     const source = ref.source;
     if (!source) throw refreshFailed('no_source', `${ref.id} has no source to pull from. Set one with set_data_source.`);
+    if (!isHostDataSource(source)) {
+      throw refreshFailed('no_source', `${ref.id} uses a data connection, not a host app.`);
+    }
     const host = this.context.hosts.find(source.host_id);
     if (!host) throw refreshFailed('unknown_host', `${ref.id}'s source names the host "${source.host_id}", which is not registered.`);
     if (host.disabledAt) throw refreshFailed('host_disabled', `the host app "${host.id}" is disabled.`);
@@ -341,7 +387,7 @@ export class PullService {
 
   private async callHost(input: {
     host: HostAppRow;
-    source: DataSource;
+    source: HostDataSource;
     viewer: Viewer;
     artifactId: string;
     ref: DatasetRef;
@@ -499,13 +545,23 @@ export class PullService {
    * because a viewer may not edit, but the version and data.refreshed name the
    * viewer who pressed Refresh, with reason 'pull_refresh'.
    */
-  async pull(caller: Caller, reference: string, datasetId: string, filters?: FilterValues) {
+  async pull(
+    caller: Caller,
+    reference: string,
+    datasetId: string,
+    filters?: FilterValues,
+    trigger: 'manual' | 'scheduled' = 'manual',
+  ) {
     if (!caller.user) throw new ApiError('unauthenticated', 'You need to be signed in to do this.');
     const { artifact } = this.dashboards.resolve(caller, reference);
     const { structure } = await this.dashboards.live(artifact.id);
     const ref = structure.datasets.find((dataset) => dataset.id === datasetId);
     if (!ref) {
       throw new ApiError('not_found', `No dataset ${datasetId} on this dashboard${didYouMean(datasetId, structure.datasets.map((d) => d.id))}.`);
+    }
+
+    if (ref.source && isConnectionDataSource(ref.source)) {
+      return this.pullFromConnection(caller, artifact, structure, ref, ref.source, trigger);
     }
 
     if (ref.access === 'per_viewer') {
@@ -563,6 +619,181 @@ export class PullService {
       headline_summary: await this.dashboards.headline(artifact.id, caller),
     };
   }
+
+  private async pullFromConnection(
+    caller: Caller,
+    artifact: { id: string; ownerId: string; teamspaceId?: string | null },
+    structure: { settings: { refresh_policy: { viewer_refresh: boolean } } },
+    ref: DatasetRef,
+    source: ConnectionDataSource,
+    trigger: 'manual' | 'scheduled',
+  ) {
+    if (trigger === 'manual') {
+      const full = this.context.artifacts.get(artifact.id);
+      const canEdit = canAccess(caller, this.context.sharing.accessFactsFor(full), 'edit');
+      if (!canEdit && !structure.settings.refresh_policy.viewer_refresh) {
+        throw new ApiError('forbidden', 'Only editors can refresh this dashboard.');
+      }
+      this.limit(caller, artifact.id);
+    }
+
+    const workspaceId = this.context.artifacts.workspaceOf(artifact.id) ?? 'wsp_default';
+    const conn = this.context.connections.findRow(source.connection_id);
+    if (!conn) throw refreshFailed('unknown_host', `Data connection "${source.connection_id}" was not found.`);
+    if (conn.status !== 'active') throw refreshFailed('host_disabled', `Data connection "${conn.name}" is disabled.`);
+    if (conn.workspaceId !== workspaceId) {
+      throw refreshFailed('workspace_not_allowed', `Data connection "${conn.name}" belongs to another workspace.`);
+    }
+    const artifactRow = this.context.artifacts.get(artifact.id);
+    if (conn.teamspaceId && conn.teamspaceId !== artifactRow.teamspaceId) {
+      throw refreshFailed('workspace_not_allowed', `Data connection "${conn.name}" is scoped to a different teamspace.`);
+    }
+
+    const runId = this.context.connections.startRun({
+      artifactId: artifact.id,
+      datasetId: ref.id,
+      connectionId: conn.id,
+      trigger,
+    });
+
+    try {
+      const fetched = await this.fetchConnectionDataset(conn, source, trigger === 'scheduled' ? 30_000 : this.options.timeoutMs);
+
+      if (fetched === null) {
+        // E.g. optional countries file not configured: keep existing dataset rows intact.
+        this.context.connections.finishRun(runId, {
+          status: 'ok',
+          rowCount: ref.row_count,
+          version: ref.version,
+        });
+        return {
+          id: artifact.id,
+          dataset: ref.id,
+          access: 'shared' as const,
+          version: ref.version,
+          as_of: ref.as_of,
+          row_count: ref.row_count,
+          stored: false,
+          skipped: true,
+        };
+      }
+
+      const owner = this.context.auth.findUserById(artifact.ownerId) ?? null;
+      const writer = owner ? trustedCaller(owner) : caller;
+      const batch = await this.context.kernel.applyBatch(
+        artifact.id,
+        writer,
+        [{ op: 'put_dataset', dataset: ref.id, schema: fetched.schema, rows: fetched.rows, as_of: fetched.asOf }],
+        { mode: 'direct', ...(writer !== caller ? { triggeredBy: { caller, reason: trigger === 'scheduled' ? 'scheduled_refresh' : 'pull_refresh' } } : {}) },
+      );
+      const written = ((batch.extra?.datasets as Array<{ id: string; version: number; row_count: number; as_of: string }> | undefined) ?? []).find(
+        (entry) => entry.id === ref.id,
+      );
+      this.context.connections.finishRun(runId, {
+        status: 'ok',
+        rowCount: fetched.rows.length,
+        version: written?.version ?? null,
+      });
+      const extra = (batch.extra ?? {}) as { broken_widgets?: unknown[]; summary?: string[] };
+      return {
+        id: artifact.id,
+        dataset: ref.id,
+        access: 'shared' as const,
+        version: written?.version ?? null,
+        as_of: fetched.asOf,
+        row_count: fetched.rows.length,
+        revision: batch.revision,
+        stored: true,
+        broken_widgets: extra.broken_widgets ?? [],
+        summary: extra.summary ?? [batch.summary],
+        headline_summary: await this.dashboards.headline(artifact.id, caller),
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Refresh failed.';
+      this.context.connections.finishRun(runId, { status: 'error', errorMessage: msg });
+      throw err;
+    }
+  }
+
+  private async fetchConnectionDataset(
+    conn: DataConnectionRow,
+    source: ConnectionDataSource,
+    timeoutMs: number,
+  ): Promise<{ schema: Column[]; rows: Row[]; asOf: string } | null> {
+    if (conn.kind === 'internal_metrics') {
+      const res = fetchInternalMetrics(this.context.database.db, source.resource);
+      if (res === null) return null;
+      const prepared = prepareDataset({ schema: res.schema ?? inferSchema(res.rows), rows: res.rows });
+      if (!prepared.ok || !prepared.dataset) throw refreshFailed('invalid_rows', prepared.errors.join('; '));
+      return { schema: prepared.dataset.schema, rows: prepared.dataset.rows, asOf: res.asOf };
+    }
+
+    if (!conn.baseUrl) throw refreshFailed('no_data_endpoint', `Connection "${conn.name}" has no baseUrl.`);
+    const url = buildConnectionUrl(conn.baseUrl, source.resource, source.params);
+    let response;
+    try {
+      this.calls += 1;
+      response = await getFromEndpoint({
+        url,
+        headers: this.context.connections.authHeadersFor(conn),
+        timeoutMs,
+        maxBytes: 10 * 1024 * 1024,
+        allowInsecure: this.options.allowInsecure,
+        allowPrivate: this.options.allowPrivate,
+      });
+    } catch (err) {
+      if (err instanceof DataCallError) throw refreshFailed(err.reason, err.message);
+      throw refreshFailed('network', err instanceof Error ? err.message : 'Network error.');
+    }
+
+    if (response.status < 200 || response.status >= 300) {
+      const detail = hostMessage(response.body);
+      throw refreshFailed('host_error', `${conn.name} answered HTTP ${response.status}${detail ? `: ${detail}` : ''}.`);
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(response.body.toString('utf8'));
+    } catch {
+      throw refreshFailed('bad_response', `${conn.name} did not return valid JSON.`);
+    }
+
+    let rawRows: unknown;
+    let rawSchema: Column[] | undefined;
+    let asOf = new Date().toISOString();
+
+    if (source.rows_path) {
+      rawRows = extractPath(parsed, source.rows_path);
+    } else if (Array.isArray(parsed)) {
+      rawRows = parsed;
+    } else if (parsed && typeof parsed === 'object') {
+      const obj = parsed as { rows?: unknown; schema?: unknown; as_of?: unknown };
+      rawRows = obj.rows;
+      if (Array.isArray(obj.schema)) {
+        const checked = z.array(Column).safeParse(obj.schema);
+        if (checked.success) rawSchema = checked.data;
+      }
+      if (typeof obj.as_of === 'string' && obj.as_of.trim()) asOf = obj.as_of.trim();
+    }
+
+    if (!Array.isArray(rawRows)) {
+      throw refreshFailed('bad_response', `${conn.name} response did not contain a rows array.`);
+    }
+    const rows = rawRows.filter((r): r is Row => Boolean(r) && typeof r === 'object' && !Array.isArray(r));
+    const schema = rawSchema ?? inferSchema(rows);
+    const prepared = prepareDataset({ schema, rows });
+    if (!prepared.ok || !prepared.dataset) throw refreshFailed('invalid_rows', prepared.errors.join('; '));
+    return { schema: prepared.dataset.schema, rows: prepared.dataset.rows, asOf };
+  }
+}
+
+function extractPath(obj: unknown, path: string): unknown {
+  let cur: unknown = obj;
+  for (const seg of path.split('.').filter(Boolean)) {
+    if (!cur || typeof cur !== 'object' || Array.isArray(cur)) return undefined;
+    cur = (cur as Record<string, unknown>)[seg];
+  }
+  return cur;
 }
 
 function rowsOf(entry: CacheEntry, extra: { cached: boolean; stale?: boolean; refresh_error?: { code: string; message: string } }): ViewerRows {

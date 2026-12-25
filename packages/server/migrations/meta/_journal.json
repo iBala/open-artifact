@@ -225,6 +225,13 @@
       "when": 1798104000000,
       "tag": "0031_auth_hardening_devices",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1798170000000,
+      "tag": "0032_data_connections",
+      "breakpoints": true
     }
   ]
 }

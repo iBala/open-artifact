@@ -70,7 +70,7 @@ export default function DashboardPage(props: LiveEditorProps) {
   const loader = useMemo(() => createRowsLoader(artifact.id), [artifact.id]);
   // Per-viewer rows are asked for with the current filters (the host may narrow them).
   const { data, status, reload } = useDatasetLoader(structure?.datasets ?? NO_DATASETS, loader, { filters: filters.values });
-  const refresh = useRefresh(artifact.id, structure, filters.values, reload, setNotice);
+  const refresh = useRefresh(artifact.id, structure, filters.values, reload, setNotice, canEdit);
   // Rows shown with a caveat: per-viewer rows the host could not refresh.
   const notes = Object.values(status).flatMap((s) => (s.state === 'ready' && s.note ? [s.note] : []));
   const serverMarkdown = useServerMarkdown(artifact.id, structure);
@@ -233,9 +233,22 @@ function StatusBar({
       {live && live.status === 'connecting' && !live.synced && <span className="oa-dpage-muted">Connecting…</span>}
       {live && <Presence live={live} selfId={selfId} />}
       {refresh.available && (
-        <button type="button" className="oa-dpage-link" disabled={refresh.busy} onClick={refresh.run} title="Load new rows from the app this data comes from">
-          {refresh.busy ? 'Refreshing…' : 'Refresh'}
-        </button>
+        <>
+          {refresh.scheduleLabel && (
+            <span className="oa-dpage-muted" title="Automatic refresh schedule">
+              {refresh.scheduleLabel}
+            </span>
+          )}
+          <button
+            type="button"
+            className="oa-dpage-link"
+            disabled={refresh.busy}
+            onClick={refresh.run}
+            title="Load fresh data now"
+          >
+            {refresh.busy ? 'Refreshing…' : 'Refresh'}
+          </button>
+        </>
       )}
       <button type="button" className="oa-dpage-link" onClick={onHistory}>
         History
@@ -248,15 +261,15 @@ function StatusBar({
 interface Refresh {
   available: boolean;
   busy: boolean;
+  scheduleLabel: string | null;
   run: () => void;
 }
 
 /**
- * The Refresh button: every dataset with a source asks its host app for new
- * rows. A shared one gets a new version, which arrives over the live doc and
- * loads like any other; a per-viewer one is fetched again for this person.
- * On failure the data shown stays, and the server's message (it starts
- * "Couldn't refresh: …") is shown.
+ * The Refresh button: every dataset with a source asks its host app or data
+ * connection for new rows. A shared one gets a new version; a per-viewer one is
+ * fetched again for this person. On failure the data shown stays, and the
+ * server's message (it starts "Couldn't refresh: …") is shown.
  */
 function useRefresh(
   artifactId: string,
@@ -264,10 +277,22 @@ function useRefresh(
   filterValues: FilterValues,
   reload: (datasetId: string) => void,
   onNotice: (message: string | null) => void,
+  canEdit: boolean,
 ): Refresh {
   const [busy, setBusy] = useState(false);
   const datasets = structure?.datasets;
   const sourced = useMemo(() => (datasets ?? []).filter((d) => d.source), [datasets]);
+  const scheduleLabel = useMemo(() => {
+    for (const d of sourced) {
+      const src = d.source;
+      if (src && 'schedule' in src && src.schedule) {
+        if (src.schedule.cadence === 'daily') return 'Auto: daily';
+        if (src.schedule.cadence === 'hourly') return 'Auto: hourly';
+        return `Auto: every ${src.schedule.interval_minutes ?? 60}m`;
+      }
+    }
+    return null;
+  }, [sourced]);
   const run = useCallback(() => {
     if (busy) return;
     setBusy(true);
@@ -277,7 +302,7 @@ function useRefresh(
         try {
           // Per-viewer rows are pulled for the filters on screen; a shared dataset is the same for everybody.
           await dashboardApi.pull(artifactId, dataset.id, dataset.access === 'per_viewer' ? filterValues : undefined);
-          if (dataset.access === 'per_viewer') reload(dataset.id);
+          reload(dataset.id);
         } catch (error) {
           problems.push(error instanceof ApiError ? error.message : `Couldn't refresh ${dataset.name}.`);
         }
@@ -286,7 +311,8 @@ function useRefresh(
       onNotice(problems.length ? problems.join(' ') : null);
     })();
   }, [busy, sourced, artifactId, filterValues, reload, onNotice]);
-  return { available: sourced.length > 0, busy, run };
+  const viewerAllowed = Boolean(structure?.settings.refresh_policy.viewer_refresh);
+  return { available: sourced.length > 0 && (canEdit || viewerAllowed), busy, scheduleLabel, run };
 }
 
 /** Everybody with the dashboard open, by name and colour. */

@@ -1584,3 +1584,67 @@ export const teamspaceFolders = sqliteTable(
 );
 
 export type TeamspaceFolderRow = typeof teamspaceFolders.$inferSelect;
+
+/**
+ * Workspace-scoped external Data Connections (HTTP APIs, internal metrics, etc.).
+ * Dashboards reference a connection by id + relative resource path, never raw URLs or secrets.
+ */
+export const dataConnections = sqliteTable(
+  'data_connections',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    teamspaceId: text('teamspace_id').references(() => teamspaces.id, { onDelete: 'set null' }),
+    /** 'http' | 'internal_metrics'. */
+    kind: text('kind').notNull(),
+    name: text('name').notNull(),
+    baseUrl: text('base_url'),
+    /** 'none' | 'bearer' | 'header'. */
+    authType: text('auth_type').notNull().default('none'),
+    authHeader: text('auth_header'),
+    /** Versioned AES-256-GCM encrypted secret (never returned by list/get APIs). */
+    secretEnc: text('secret_enc'),
+    configJson: text('config_json').notNull().default('{}'),
+    /** 'active' | 'disabled'. */
+    status: text('status').notNull().default('active'),
+    createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    index('data_connections_workspace_idx').on(table.workspaceId, table.status),
+    index('data_connections_teamspace_idx').on(table.teamspaceId),
+  ],
+);
+
+export type DataConnectionRow = typeof dataConnections.$inferSelect;
+
+/** Durable history & in-flight lease records for dashboard dataset syncs. */
+export const datasetSyncRuns = sqliteTable(
+  'dataset_sync_runs',
+  {
+    id: text('id').primaryKey(),
+    artifactId: text('artifact_id')
+      .notNull()
+      .references(() => artifacts.id, { onDelete: 'cascade' }),
+    datasetId: text('dataset_id').notNull(),
+    connectionId: text('connection_id').references(() => dataConnections.id, { onDelete: 'set null' }),
+    /** 'manual' | 'scheduled'. */
+    trigger: text('trigger').notNull(),
+    /** 'running' | 'ok' | 'error'. */
+    status: text('status').notNull(),
+    rowCount: integer('row_count'),
+    version: integer('version'),
+    errorMessage: text('error_message'),
+    startedAt: text('started_at').notNull(),
+    finishedAt: text('finished_at'),
+  },
+  (table) => [
+    index('dataset_sync_runs_lookup_idx').on(table.artifactId, table.datasetId, table.startedAt),
+    index('dataset_sync_runs_status_idx').on(table.status, table.startedAt),
+  ],
+);
+
+export type DatasetSyncRunRow = typeof datasetSyncRuns.$inferSelect;

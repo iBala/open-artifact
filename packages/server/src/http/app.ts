@@ -77,10 +77,13 @@ import { deckComposerOf } from '../decks/index.js';
 import { WorkspaceService } from '../workspaces/service.js';
 import { WorkspaceWebhooks } from '../workspaces/webhooks.js';
 import { TeamspaceService } from '../teamspaces/service.js';
+import { ConnectionService } from '../connections/service.js';
+import { DashboardScheduler } from '../dashboards/scheduler.js';
 import { HostService, isHostIdentityAddress } from '../hosts/service.js';
 import { SigningKeys } from '../hosts/signing-key.js';
 import { registerWorkspaceRoutes } from './routes/workspaces.js';
 import { registerTeamspaceRoutes } from './routes/teamspaces.js';
+import { registerConnectionRoutes } from './routes/connections.js';
 import { registerHostRoutes } from './routes/hosts.js';
 import { mountUnderBasePath } from './base-path.js';
 import { hostCors } from './cors.js';
@@ -117,6 +120,10 @@ export interface AppContext {
   /** Workspaces and membership (DASHBOARDS_PRD.md §4). */
   workspaces: WorkspaceService;
   teamspaces: TeamspaceService;
+  /** External Data Connections & dashboard sync run history. */
+  connections: ConnectionService;
+  /** Background scheduler for scheduled dashboard datasets. Started by index.ts, not tests. */
+  dashboardScheduler: DashboardScheduler;
   /** Workspace webhook endpoints and their delivery log (§7). */
   workspaceWebhooks: WorkspaceWebhooks;
   /** Host apps, client credentials, launch tokens (§4). */
@@ -270,6 +277,13 @@ export function createApp({
     auth,
     sharing,
     teamspaces,
+    connections: new ConnectionService(
+      database.db,
+      process.env.DATA_CONNECTION_KEY ?? config.sessionSecret,
+      !config.isProduction,
+      config.hosts.allowPrivateDataEndpoints,
+    ),
+    dashboardScheduler: undefined as unknown as DashboardScheduler,
     folders: new FolderService(database.db),
     folderSharing: new FolderSharingService(database.db, sharing),
     readers: new ReaderService(database.db),
@@ -301,6 +315,7 @@ export function createApp({
   };
 
   context.pages = new PageService(database.db, context.artifacts, sharing, context.assets);
+  context.dashboardScheduler = new DashboardScheduler(context);
   context.artifacts.events = events;
   // A new artifact with no workspace named lands in its owner's default.
   context.artifacts.workspaceFor = (ownerId) => {
@@ -427,6 +442,7 @@ export function createApp({
   registerExportRoutes(app, context);
   registerWorkspaceRoutes(app, context);
   registerTeamspaceRoutes(app, context);
+  registerConnectionRoutes(app, context);
   registerHostRoutes(app, context);
   registerNotificationRoutes(app, context);
   registerMcpRoutes(app, context);

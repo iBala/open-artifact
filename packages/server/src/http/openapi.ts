@@ -19,6 +19,7 @@ import { DASHBOARD_API_OPERATIONS } from '../dashboards/openapi.js';
 import { DECK_API_OPERATIONS } from '../decks/openapi.js';
 import { WORKSPACE_API_OPERATIONS } from '../workspaces/openapi.js';
 import { TEAMSPACE_API_OPERATIONS } from '../teamspaces/openapi.js';
+import { CONNECTION_API_OPERATIONS } from '../connections/openapi.js';
 
 export const OPENAPI_VERSION = '3.1.0';
 
@@ -41,6 +42,8 @@ interface Operation {
 export const API_OPERATIONS: Record<string, Operation> = {
   // Dashboards: the REST twins of the dashboard MCP tools (dashboards/openapi.ts).
   ...DASHBOARD_API_OPERATIONS,
+  // Data Connections & sync run history (connections/openapi.ts).
+  ...CONNECTION_API_OPERATIONS,
   // Decks: the REST twins of the deck MCP tools (decks/openapi.ts).
   ...DECK_API_OPERATIONS,
   // Workspaces, host apps and workspace webhooks (workspaces/openapi.ts).

@@ -45,9 +45,13 @@ export function start(): { stop: () => Promise<void>; port: number } {
 
   // Uploaded files no doc uses any more: once at start, then hourly. The
   // timer never keeps the process alive on its own.
-  const { assets, webhooks } = contextOf(app);
+  const { assets, webhooks, dashboardScheduler } = contextOf(app);
   // Sends webhook deliveries from the outbox, retrying with backoff.
   webhooks.start();
+  // Refreshes dashboard datasets that declare a connection schedule (hourly/daily/interval).
+  if (process.env.DASHBOARD_SCHEDULER_ENABLED !== 'false') {
+    dashboardScheduler.start();
+  }
   const sweep = (): void => {
     assets.sweepOrphans().then(
       (removed) => { if (removed > 0) logger.info('unused uploads removed', { removed }); },
@@ -60,6 +64,7 @@ export function start(): { stop: () => Promise<void>; port: number } {
 
   const stop = async (): Promise<void> => {
     clearInterval(sweeper);
+    dashboardScheduler.stop();
     await webhooks.stop();
     // Live edits still waiting to be written go to disk before anything closes.
     await realtime.close();

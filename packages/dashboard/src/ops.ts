@@ -48,6 +48,8 @@ import {
   SectionId,
   ThemeOverride,
   WidgetId,
+  describeDataSource,
+  isHostDataSource,
   type Dataset,
   type Row,
 } from './schema.js';
@@ -781,9 +783,14 @@ class BatchRun {
         if (op.source === null) {
           if (ref.access === 'per_viewer') throw this.fail('missing_source', `${ref.id} is per_viewer and must keep a source; set_dataset_access to "shared" first`, ref.id);
           delete ref.source;
-        } else ref.source = op.source;
+        } else {
+          if (ref.access === 'per_viewer' && !isHostDataSource(op.source)) {
+            throw this.fail('invalid_source', `${ref.id} is per_viewer and requires a host app source (host_id + dataset)`, ref.id);
+          }
+          ref.source = op.source;
+        }
         this.touchData(ref.id);
-        this.say(op.source ? `Set the source of ${ref.id} to ${op.source.host_id}/${op.source.dataset}` : `Removed the source of ${ref.id}`);
+        this.say(op.source ? `Set the source of ${ref.id} to ${describeDataSource(op.source)}` : `Removed the source of ${ref.id}`);
         break;
       }
       case 'set_dataset_access':
@@ -1465,8 +1472,8 @@ class BatchRun {
   private setAccess(op: OpOf<'set_dataset_access'>): void {
     const ref = this.dataset(op.dataset);
     if (ref.access === op.access) throw this.fail('empty_op', `${ref.id} is already ${op.access}`, ref.id);
-    if (op.access === 'per_viewer' && !ref.source) {
-      throw this.fail('missing_source', `${ref.id}: set a source first (set_data_source, earlier in the batch); a per_viewer dataset is fetched for each viewer from it`, ref.id);
+    if (op.access === 'per_viewer' && (!ref.source || !isHostDataSource(ref.source))) {
+      throw this.fail('missing_source', `${ref.id}: set a host app source first (set_data_source, earlier in the batch); a per_viewer dataset is fetched for each viewer from it`, ref.id);
     }
     const work = this.work(ref, false);
     this.bump(work);
@@ -1477,7 +1484,7 @@ class BatchRun {
     this.touchData(ref.id);
     this.say(
       op.access === 'per_viewer'
-        ? `Made ${ref.id} per_viewer: stored rows are dropped from every retained version; each viewer's rows are fetched from ${ref.source!.host_id}`
+        ? `Made ${ref.id} per_viewer: stored rows are dropped from every retained version; each viewer's rows are fetched from ${describeDataSource(ref.source!)}`
         : `Made ${ref.id} shared: push rows with put_dataset (or refresh) to fill it`,
     );
   }

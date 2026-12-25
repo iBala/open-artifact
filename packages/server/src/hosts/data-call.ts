@@ -31,7 +31,8 @@ export class DataCallError extends Error {
 
 export interface DataCallOptions {
   url: string;
-  body: string;
+  method?: 'GET' | 'POST';
+  body?: string;
   headers: Record<string, string>;
   timeoutMs: number;
   maxBytes: number;
@@ -109,6 +110,14 @@ function guardedLookup(allowPrivate: boolean): LookupFunction {
 }
 
 export function postToHost(options: DataCallOptions): Promise<DataCallResponse> {
+  return callEndpoint({ ...options, method: options.method ?? 'POST' });
+}
+
+export function getFromEndpoint(options: Omit<DataCallOptions, 'method' | 'body'>): Promise<DataCallResponse> {
+  return callEndpoint({ ...options, method: 'GET' });
+}
+
+export function callEndpoint(options: DataCallOptions): Promise<DataCallResponse> {
   let url: URL;
   try {
     url = new URL(options.url);
@@ -125,6 +134,9 @@ export function postToHost(options: DataCallOptions): Promise<DataCallResponse> 
     return Promise.reject(new DataCallError('blocked_address', `${hostname} is a private or reserved address.`));
   }
 
+  const method = options.method ?? 'POST';
+  const body = options.body;
+
   return new Promise<DataCallResponse>((resolve, reject) => {
     let settled = false;
     const finish = (error: Error | null, value?: DataCallResponse) => {
@@ -138,11 +150,15 @@ export function postToHost(options: DataCallOptions): Promise<DataCallResponse> 
     const request = send(
       url,
       {
-        method: 'POST',
+        method,
         headers: {
           ...options.headers,
-          'Content-Type': 'application/json',
-          'Content-Length': String(Buffer.byteLength(options.body)),
+          ...(body !== undefined
+            ? {
+                'Content-Type': 'application/json',
+                'Content-Length': String(Buffer.byteLength(body)),
+              }
+            : {}),
           Accept: 'application/json',
         },
         lookup: guardedLookup(options.allowPrivate),
@@ -185,6 +201,7 @@ export function postToHost(options: DataCallOptions): Promise<DataCallResponse> 
     request.on('error', (error) => {
       finish(error instanceof DataCallError ? error : new DataCallError('network', `Could not reach the data endpoint (${(error as NodeJS.ErrnoException).code ?? error.message}).`));
     });
-    request.end(options.body);
+    if (body !== undefined) request.end(body);
+    else request.end();
   });
 }

@@ -108,16 +108,52 @@ export type DatasetAccess = z.infer<typeof DatasetAccess>;
 export const SourceParam = z.union([z.string().max(1000), z.number(), z.boolean(), z.null()]);
 
 /**
- * Where a pull refresh fetches a dataset. The host's URL comes from the host's
- * registration, never from here, so a dashboard cannot aim Open Artifact at an
- * arbitrary address.
+ * Where a pull refresh fetches a dataset. The URL always comes from a registered
+ * host app or workspace Data Connection, never from the dashboard itself, so a
+ * dashboard cannot aim Open Artifact at an arbitrary address.
  */
-export const DataSource = z.strictObject({
+export const HostDataSource = z.strictObject({
   host_id: z.string().min(1).max(128),
   dataset: z.string().min(1).max(200),
   params: z.record(z.string(), SourceParam).optional(),
 });
+export type HostDataSource = z.infer<typeof HostDataSource>;
+
+export const DatasetSchedule = z.strictObject({
+  cadence: z.enum(['hourly', 'daily', 'interval']),
+  /** For 'interval': minutes between runs (min 15, max 10080 / 7 days). */
+  interval_minutes: z.number().int().min(15).max(10_080).optional(),
+  /** For 'daily': UTC hour 0–23 (default 0). */
+  hour_utc: z.number().int().min(0).max(23).optional(),
+});
+export type DatasetSchedule = z.infer<typeof DatasetSchedule>;
+
+export const ConnectionDataSource = z.strictObject({
+  connection_id: z.string().min(1).max(128),
+  /** Relative resource path or built-in metric key (never a full URL). */
+  resource: z.string().min(1).max(500),
+  params: z.record(z.string(), SourceParam).optional(),
+  /** Optional dot-path inside a JSON response where the row array lives. */
+  rows_path: z.string().min(1).max(120).optional(),
+  /** Optional automatic refresh schedule. */
+  schedule: DatasetSchedule.optional(),
+});
+export type ConnectionDataSource = z.infer<typeof ConnectionDataSource>;
+
+export const DataSource = z.union([HostDataSource, ConnectionDataSource]);
 export type DataSource = z.infer<typeof DataSource>;
+
+export function isHostDataSource(source: DataSource): source is HostDataSource {
+  return 'host_id' in source;
+}
+
+export function isConnectionDataSource(source: DataSource): source is ConnectionDataSource {
+  return 'connection_id' in source;
+}
+
+export function describeDataSource(source: DataSource): string {
+  return isHostDataSource(source) ? `${source.host_id}/${source.dataset}` : `${source.connection_id}/${source.resource}`;
+}
 
 export type Row = Record<string, unknown>;
 

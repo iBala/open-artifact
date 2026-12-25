@@ -38,7 +38,8 @@ export function setUpDashboards(context: AppContext): DashboardService {
     const rows = await pull.viewerRows({ artifactId, ref: dataset, caller, ...(filters ? { filters } : {}) });
     return { rows: rows.rows, as_of: rows.as_of };
   };
-  service.validateSource = (workspaceId, source, label) => pull.sourceProblems(workspaceId, source, label);
+  service.validateSource = (workspaceId, source, label, teamspaceId) =>
+    pull.sourceProblems(workspaceId, source, label, teamspaceId ?? null);
 
   // A dashboard marked sensitive is sensitive to webhooks, and is never public.
   const db = context.database.db;
