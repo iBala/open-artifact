@@ -38,6 +38,8 @@ export interface SheetCanvasProps {
   onSelect: (active: { row: number; col: number }, selection: CellRange) => void;
   onStartEdit: (row: number, col: number, initialDraft?: string) => void;
   onChangeDraft: (draft: string) => void;
+  /** Optional hook to intercept editor keys (e.g. formula autocomplete). Return true if handled. */
+  onEditorKeyDown?: (e: React.KeyboardEvent) => boolean;
   onCommitEdit: (move?: { dRow: number; dCol: number }) => void;
   onCancelEdit: () => void;
   onOps: (ops: SheetOp[]) => void;
@@ -69,6 +71,7 @@ export function SheetCanvas(props: SheetCanvasProps) {
     onSelect,
     onStartEdit,
     onChangeDraft,
+    onEditorKeyDown,
     onCommitEdit,
     onCancelEdit,
     onOps,
@@ -726,6 +729,7 @@ export function SheetCanvas(props: SheetCanvasProps) {
           value={editing.draft}
           onChange={(e) => onChangeDraft(e.target.value)}
           onKeyDown={(e) => {
+            if (onEditorKeyDown?.(e)) return;
             if (e.key === 'Enter') {
               e.preventDefault();
               e.stopPropagation();

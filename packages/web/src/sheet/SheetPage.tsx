@@ -4,7 +4,7 @@
  * Selection Summary (Sum/Avg/Count), and Live Yjs collaboration.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   cellKey,
   coordToA1,
@@ -21,22 +21,66 @@ import { SheetCanvas } from './SheetCanvas.js';
 import './sheet.css';
 
 const FORMULA_HINTS: { name: string; sig: string }[] = [
-  { name: 'XLOOKUP', sig: 'XLOOKUP(lookup, lookup_array, return_array, [if_not_found])' },
-  { name: 'VLOOKUP', sig: 'VLOOKUP(lookup, range, col_index, [exact_match])' },
-  { name: 'INDEX', sig: 'INDEX(array, row_num, [col_num])' },
-  { name: 'MATCH', sig: 'MATCH(lookup, lookup_array, [match_type])' },
-  { name: 'SUM', sig: 'SUM(number1, [number2], ...)' },
-  { name: 'SUMIFS', sig: 'SUMIFS(sum_range, criteria_range1, criteria1, ...)' },
-  { name: 'COUNTIFS', sig: 'COUNTIFS(criteria_range1, criteria1, ...)' },
+  { name: 'ABS', sig: 'ABS(number)' },
+  { name: 'AND', sig: 'AND(logical1, [logical2], ...)' },
+  { name: 'AVERAGE', sig: 'AVERAGE(number1, [number2], ...)' },
   { name: 'AVERAGEIF', sig: 'AVERAGEIF(range, criteria, [average_range])' },
+  { name: 'AVERAGEIFS', sig: 'AVERAGEIFS(average_range, criteria_range1, criteria1, ...)' },
+  { name: 'CONCAT', sig: 'CONCAT(text1, [text2], ...)' },
+  { name: 'COUNT', sig: 'COUNT(value1, [value2], ...)' },
+  { name: 'COUNTA', sig: 'COUNTA(value1, [value2], ...)' },
+  { name: 'COUNTBLANK', sig: 'COUNTBLANK(range)' },
+  { name: 'COUNTIF', sig: 'COUNTIF(range, criteria)' },
+  { name: 'COUNTIFS', sig: 'COUNTIFS(criteria_range1, criteria1, ...)' },
+  { name: 'DATE', sig: 'DATE(year, month, day)' },
+  { name: 'DATEDIF', sig: 'DATEDIF(start_date, end_date, unit)' },
+  { name: 'DAY', sig: 'DAY(serial_number)' },
+  { name: 'EOMONTH', sig: 'EOMONTH(start_date, months)' },
+  { name: 'FILTER', sig: 'FILTER(array, include, [if_empty])' },
+  { name: 'FIND', sig: 'FIND(find_text, within_text, [start_num])' },
+  { name: 'FV', sig: 'FV(rate, nper, pmt, [pv], [type])' },
+  { name: 'HLOOKUP', sig: 'HLOOKUP(lookup, range, row_index, [exact_match])' },
   { name: 'IF', sig: 'IF(logical_test, value_if_true, value_if_false)' },
   { name: 'IFERROR', sig: 'IFERROR(value, value_if_error)' },
-  { name: 'FILTER', sig: 'FILTER(array, include, [if_empty])' },
-  { name: 'UNIQUE', sig: 'UNIQUE(array)' },
-  { name: 'SORT', sig: 'SORT(array, [sort_index], [sort_order])' },
-  { name: 'EOMONTH', sig: 'EOMONTH(start_date, months)' },
-  { name: 'PMT', sig: 'PMT(rate, nper, pv)' },
+  { name: 'IFS', sig: 'IFS(condition1, value1, [condition2, value2], ...)' },
+  { name: 'INDEX', sig: 'INDEX(array, row_num, [col_num])' },
+  { name: 'IRR', sig: 'IRR(values, [guess])' },
+  { name: 'LEFT', sig: 'LEFT(text, [num_chars])' },
+  { name: 'LEN', sig: 'LEN(text)' },
+  { name: 'LET', sig: 'LET(name1, value1, calculation)' },
+  { name: 'LOWER', sig: 'LOWER(text)' },
+  { name: 'MATCH', sig: 'MATCH(lookup, lookup_array, [match_type])' },
+  { name: 'MAX', sig: 'MAX(number1, [number2], ...)' },
+  { name: 'MEDIAN', sig: 'MEDIAN(number1, [number2], ...)' },
+  { name: 'MID', sig: 'MID(text, start_num, num_chars)' },
+  { name: 'MIN', sig: 'MIN(number1, [number2], ...)' },
+  { name: 'MONTH', sig: 'MONTH(serial_number)' },
+  { name: 'NETWORKDAYS', sig: 'NETWORKDAYS(start_date, end_date, [holidays])' },
+  { name: 'NOT', sig: 'NOT(logical)' },
+  { name: 'NOW', sig: 'NOW()' },
   { name: 'NPV', sig: 'NPV(rate, value1, ...)' },
+  { name: 'OR', sig: 'OR(logical1, [logical2], ...)' },
+  { name: 'PMT', sig: 'PMT(rate, nper, pv, [fv], [type])' },
+  { name: 'PV', sig: 'PV(rate, nper, pmt, [fv], [type])' },
+  { name: 'REGEXMATCH', sig: 'REGEXMATCH(text, regular_expression)' },
+  { name: 'RIGHT', sig: 'RIGHT(text, [num_chars])' },
+  { name: 'ROUND', sig: 'ROUND(number, num_digits)' },
+  { name: 'ROUNDDOWN', sig: 'ROUNDDOWN(number, num_digits)' },
+  { name: 'ROUNDUP', sig: 'ROUNDUP(number, num_digits)' },
+  { name: 'SORT', sig: 'SORT(array, [sort_index], [sort_order])' },
+  { name: 'SUBSTITUTE', sig: 'SUBSTITUTE(text, old_text, new_text, [instance])' },
+  { name: 'SUM', sig: 'SUM(number1, [number2], ...)' },
+  { name: 'SUMIF', sig: 'SUMIF(range, criteria, [sum_range])' },
+  { name: 'SUMIFS', sig: 'SUMIFS(sum_range, criteria_range1, criteria1, ...)' },
+  { name: 'SUMPRODUCT', sig: 'SUMPRODUCT(array1, [array2], ...)' },
+  { name: 'TEXTJOIN', sig: 'TEXTJOIN(delimiter, ignore_empty, text1, ...)' },
+  { name: 'TODAY', sig: 'TODAY()' },
+  { name: 'TRIM', sig: 'TRIM(text)' },
+  { name: 'UNIQUE', sig: 'UNIQUE(array)' },
+  { name: 'UPPER', sig: 'UPPER(text)' },
+  { name: 'VLOOKUP', sig: 'VLOOKUP(lookup, range, col_index, [exact_match])' },
+  { name: 'XLOOKUP', sig: 'XLOOKUP(lookup, lookup_array, return_array, [if_not_found])' },
+  { name: 'YEAR', sig: 'YEAR(serial_number)' },
 ];
 
 function parseRaw(input: string): string | number | boolean | null {
@@ -116,13 +160,74 @@ export function SheetWorkspace(props: SheetWorkspaceProps) {
   const activeRawStr = activeRec?.raw !== undefined ? String(activeRec.raw) : '';
   const formulaBarValue = editing ? editing.draft : activeRawStr;
 
+  const [acIndex, setAcIndex] = useState(0);
+  const [acDismissed, setAcDismissed] = useState(false);
+  const acItemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
   const autocompleteMatches = useMemo(() => {
-    if (!editing || !editing.draft.startsWith('=')) return [];
+    if (acDismissed || !editing || !editing.draft.startsWith('=')) return [];
     const m = /([A-Z]+)$/i.exec(editing.draft);
     if (!m || m[1]!.length < 1) return [];
     const q = m[1]!.toUpperCase();
-    return FORMULA_HINTS.filter((h) => h.name.startsWith(q)).slice(0, 6);
-  }, [editing]);
+    return FORMULA_HINTS.filter((h) => h.name.startsWith(q)).slice(0, 12);
+  }, [editing, acDismissed]);
+
+  const safeAcIndex = autocompleteMatches.length > 0 ? Math.min(acIndex, autocompleteMatches.length - 1) : 0;
+
+  // Reset suggestion selection & dismissed state whenever draft changes
+  useEffect(() => {
+    setAcIndex(0);
+    setAcDismissed(false);
+  }, [editing?.draft, editing?.row, editing?.col]);
+
+  // Keep the keyboard-selected suggestion scrolled into view
+  useEffect(() => {
+    if (autocompleteMatches.length === 0) return;
+    acItemRefs.current[safeAcIndex]?.scrollIntoView({ block: 'nearest' });
+  }, [safeAcIndex, autocompleteMatches.length]);
+
+  const acceptAutocomplete = useCallback((hint: { name: string; sig: string }) => {
+    setEditing((cur) => {
+      if (!cur) return cur;
+      const next = cur.draft.replace(/[A-Z]+$/i, `${hint.name}(`);
+      return { ...cur, draft: next };
+    });
+    setAcIndex(0);
+  }, []);
+
+  const handleAutocompleteKeyDown = useCallback(
+    (e: React.KeyboardEvent): boolean => {
+      if (autocompleteMatches.length === 0) return false;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        e.stopPropagation();
+        setAcIndex((i) => (i + 1) % autocompleteMatches.length);
+        return true;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        e.stopPropagation();
+        setAcIndex((i) => (i - 1 + autocompleteMatches.length) % autocompleteMatches.length);
+        return true;
+      }
+      if (e.key === 'Tab' || e.key === 'Enter') {
+        const chosen = autocompleteMatches[safeAcIndex];
+        if (!chosen) return false;
+        e.preventDefault();
+        e.stopPropagation();
+        acceptAutocomplete(chosen);
+        return true;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setAcDismissed(true);
+        return true;
+      }
+      return false;
+    },
+    [autocompleteMatches, safeAcIndex, acceptAutocomplete],
+  );
 
   const handleSelect = useCallback(
     (nextActive: { row: number; col: number }, nextSel: CellRange) => {
@@ -401,6 +506,7 @@ export function SheetWorkspace(props: SheetWorkspaceProps) {
             else setEditing({ ...editing, draft: e.target.value });
           }}
           onKeyDown={(e) => {
+            if (handleAutocompleteKeyDown(e)) return;
             if (e.key === 'Enter') {
               e.preventDefault();
               e.currentTarget.blur();
@@ -414,22 +520,34 @@ export function SheetWorkspace(props: SheetWorkspaceProps) {
         />
         {autocompleteMatches.length > 0 && (
           <div className="oa-sheet-ac" role="listbox" aria-label="Formula suggestions">
-            {autocompleteMatches.map((hint) => (
-              <button
-                key={hint.name}
-                type="button"
-                className="oa-sheet-ac-item"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  if (!editing) return;
-                  const next = editing.draft.replace(/[A-Z]+$/i, `${hint.name}(`);
-                  setEditing({ ...editing, draft: next });
-                }}
-              >
-                <span className="oa-sheet-ac-name">{hint.name}</span>
-                <span className="oa-sheet-ac-sig">{hint.sig}</span>
-              </button>
-            ))}
+            <div className="oa-sheet-ac-list">
+              {autocompleteMatches.map((hint, idx) => (
+                <button
+                  key={hint.name}
+                  ref={(el) => {
+                    acItemRefs.current[idx] = el;
+                  }}
+                  type="button"
+                  role="option"
+                  aria-selected={idx === safeAcIndex}
+                  data-selected={idx === safeAcIndex}
+                  className="oa-sheet-ac-item"
+                  onMouseEnter={() => setAcIndex(idx)}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    acceptAutocomplete(hint);
+                  }}
+                >
+                  <span className="oa-sheet-ac-name">{hint.name}</span>
+                  <span className="oa-sheet-ac-sig">{hint.sig}</span>
+                </button>
+              ))}
+            </div>
+            <div className="oa-sheet-ac-foot">
+              <span>↑↓ navigate</span>
+              <span>Tab / Enter insert</span>
+              <span>Esc close</span>
+            </div>
           </div>
         )}
       </div>
@@ -447,6 +565,7 @@ export function SheetWorkspace(props: SheetWorkspaceProps) {
         onSelect={handleSelect}
         onStartEdit={startEdit}
         onChangeDraft={(draft) => setEditing((cur) => (cur ? { ...cur, draft } : null))}
+        onEditorKeyDown={handleAutocompleteKeyDown}
         onCommitEdit={commitEdit}
         onCancelEdit={() => setEditing(null)}
         onOps={applyOps}
