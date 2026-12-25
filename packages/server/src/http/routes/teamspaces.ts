@@ -197,6 +197,54 @@ export function registerTeamspaceRoutes(app: Hono<AppEnv>, context: AppContext):
     return c.body(null, 204);
   });
 
+  app.post('/api/teamspaces/:id/folders/:folderId/move', requireUser, async (c) => {
+    const { caller, ts } = memberTeamspace(c);
+    requireScope(caller, 'artifacts:write');
+    const body = await readJsonObject(c.req.raw, BODY_CAP);
+    const targetTeamspaceId =
+      body.targetTeamspaceId === null || body.targetTeamspaceId === ''
+        ? null
+        : typeof body.targetTeamspaceId === 'string'
+          ? body.targetTeamspaceId
+          : undefined;
+    if (targetTeamspaceId === undefined) {
+      throw new ApiError('validation_failed', 'targetTeamspaceId must be a Teamspace id or null.');
+    }
+    const targetParentId =
+      body.targetParentId === undefined || body.targetParentId === null || body.targetParentId === ''
+        ? null
+        : typeof body.targetParentId === 'string'
+          ? body.targetParentId
+          : null;
+    const moved = teamspaces.moveTeamspaceFolder(ts.id, c.req.param('folderId'), caller.user, {
+      targetTeamspaceId,
+      targetParentId,
+    });
+    context.realtime.revalidate();
+    return c.json(moved);
+  });
+
+  app.post('/api/folders/:id/move-to-teamspace', requireUser, async (c) => {
+    const caller = currentCaller(c);
+    requireScope(caller, 'artifacts:write');
+    const body = await readJsonObject(c.req.raw, BODY_CAP);
+    if (typeof body.teamspaceId !== 'string' || !body.teamspaceId.trim()) {
+      throw new ApiError('validation_failed', 'teamspaceId is required.');
+    }
+    const parentFolderId =
+      body.parentFolderId === undefined || body.parentFolderId === null || body.parentFolderId === ''
+        ? null
+        : typeof body.parentFolderId === 'string'
+          ? body.parentFolderId
+          : null;
+    const moved = teamspaces.movePersonalFolderToTeamspace(c.req.param('id'), caller.user, {
+      teamspaceId: body.teamspaceId.trim(),
+      parentFolderId,
+    });
+    context.realtime.revalidate();
+    return c.json(moved);
+  });
+
   // -------------------------------------------------------------------------
   // Moving Artifacts Into / Out of a Teamspace
   // -------------------------------------------------------------------------

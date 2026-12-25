@@ -34,6 +34,8 @@ export interface FoldersApi {
   renameFolder: (folderId: string, name: string) => void;
   restyleFolder: (folderId: string, look: { icon?: FolderIcon | null; color?: FolderColor | null }) => void;
   moveFolder: (folderId: string, parentId: string | null) => void;
+  reorderFolder: (folderId: string, parentId: string | null, targetId: string, placement: 'before' | 'after') => void;
+  moveTeamspaceFolderToPersonal: (sourceTeamspaceId: string, folderId: string, targetParentId: string | null) => void;
   deleteFolder: (folderId: string) => void;
   fileArtifact: (artifactId: string, folderId: string | null) => void;
   /** Fetches the folders again, after something the optimistic path does not cover (sharing). */
@@ -69,6 +71,12 @@ export function FoldersProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(reload, [reload]);
+
+  useEffect(() => {
+    const onExternal = () => reload();
+    window.addEventListener('oa:folders-changed', onExternal);
+    return () => window.removeEventListener('oa:folders-changed', onExternal);
+  }, [reload]);
 
   /** Shows the change now, sends it, and on refusal says why and resyncs. */
   const optimistic = useCallback(
@@ -129,6 +137,60 @@ export function FoldersProvider({ children }: { children: React.ReactNode }) {
         optimistic(withChanges(current.current, folderId, { parentId, position }), () =>
           endpoints.updateFolder(folderId, { parentId, position }),
         );
+      },
+
+      reorderFolder(folderId, parentId, targetId, placement) {
+        if (folderId === targetId) return;
+        const moving = current.current.folders.find((f) => f.id === folderId);
+        if (!moving) return;
+        const siblings = current.current.folders
+          .filter((f) => f.parentId === parentId && f.id !== folderId)
+          .sort((a, b) => a.position - b.position || a.name.localeCompare(b.name));
+        const targetIdx = siblings.findIndex((f) => f.id === targetId);
+        if (targetIdx === -1) return;
+        const insertIdx = placement === 'before' ? targetIdx : targetIdx + 1;
+        siblings.splice(insertIdx, 0, { ...moving, parentId });
+
+        const updates: { id: string; parentId?: string | null; position: number }[] = [];
+        const posById = new Map<string, number>();
+        siblings.forEach((f, idx) => {
+          posById.set(f.id, idx);
+          if (f.id === folderId) {
+            updates.push({ id: f.id, parentId, position: idx });
+          } else if (f.position !== idx) {
+            updates.push({ id: f.id, position: idx });
+          }
+        });
+
+        const nextListing: FolderListing = {
+          ...current.current,
+          folders: current.current.folders.map((f) => {
+            if (f.id === folderId) return { ...f, parentId, position: posById.get(f.id) ?? f.position };
+            const pos = posById.get(f.id);
+            return pos !== undefined ? { ...f, position: pos } : f;
+          }),
+        };
+
+        optimistic(nextListing, async () => {
+          for (const u of updates) {
+            await endpoints.updateFolder(u.id, {
+              ...(u.parentId !== undefined ? { parentId: u.parentId } : {}),
+              position: u.position,
+            });
+          }
+        });
+      },
+
+      moveTeamspaceFolderToPersonal(sourceTeamspaceId, folderId, targetParentId) {
+        endpoints
+          .moveTeamspaceFolder(sourceTeamspaceId, folderId, null, targetParentId)
+          .then(() => {
+            reload();
+            window.dispatchEvent(new Event('oa:artifacts-changed'));
+          })
+          .catch((failure: unknown) => {
+            setError(failure instanceof ApiError ? failure.message : 'Could not move folder out of Teamspace.');
+          });
       },
 
       deleteFolder(folderId) {

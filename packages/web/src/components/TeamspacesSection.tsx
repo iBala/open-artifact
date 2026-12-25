@@ -21,7 +21,20 @@ import {
 } from '../api.js';
 import { useAccount } from '../App.jsx';
 import { useRouter } from '../router.jsx';
-import { ARTIFACT_DRAG, isArtifactDrag } from './folders/FolderTree.js';
+import {
+  ARTIFACT_DRAG,
+  FOLDER_DRAG,
+  clearFolderDrag,
+  computeDropZone,
+  getActiveFolderDrag,
+  isArtifactDrag,
+  isFolderDrag,
+  isTeamspaceFolderDrag,
+  readTeamspaceFolderDrag,
+  startTeamspaceFolderDrag,
+  type DropZone,
+} from './folders/FolderTree.js';
+import { MAX_FOLDER_DEPTH } from './folders/tree.js';
 import { FolderGlyph } from './folders/icons.js';
 import { Popover, MenuItem, MenuSeparator } from './folders/Menu.js';
 import { Badge, Button, Dialog, TextInput } from './primitives.js';
@@ -233,25 +246,169 @@ export function TeamspacesSection({
     }
   };
 
-  const handleDropArtifact = async (
-    event: DragEvent,
-    teamspace: TeamspaceView,
-    folderId: string | null,
+  const canNestTsFolder = (
+    allInTs: TeamspaceFolderView[],
+    movingId: string,
+    targetParentId: string | null,
+  ): boolean => {
+    if (targetParentId === null) return true;
+    if (targetParentId === movingId) return false;
+    // Cycle check: targetParentId cannot be a descendant of movingId
+    const queue = [movingId];
+    const descendants = new Set<string>();
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      for (const f of allInTs) {
+        if (f.parentId === cur && !descendants.has(f.id)) {
+          descendants.add(f.id);
+          queue.push(f.id);
+        }
+      }
+    }
+    if (descendants.has(targetParentId)) return false;
+    // Depth check
+    let parentDepth = 0;
+    let cursor: string | null = targetParentId;
+    const seen = new Set<string>();
+    while (cursor && !seen.has(cursor)) {
+      seen.add(cursor);
+      parentDepth += 1;
+      cursor = allInTs.find((f) => f.id === cursor)?.parentId ?? null;
+    }
+    const heightOf = (id: string): number => {
+      const kids = allInTs.filter((f) => f.parentId === id);
+      return 1 + Math.max(0, ...kids.map((k) => heightOf(k.id)));
+    };
+    return parentDepth + heightOf(movingId) <= MAX_FOLDER_DEPTH;
+  };
+
+  const reorderTsFolder = async (
+    ts: TeamspaceView,
+    movingId: string,
+    parentId: string | null,
+    targetId: string,
+    placement: 'before' | 'after',
   ) => {
-    if (!isArtifactDrag(event)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const artifactId = event.dataTransfer.getData(ARTIFACT_DRAG);
-    if (!artifactId) return;
+    const allInTs = foldersByTs.get(ts.id) ?? [];
+    const moving = allInTs.find((f) => f.id === movingId);
+    if (!moving) return;
+    const siblings = allInTs
+      .filter((f) => f.parentId === parentId && f.id !== movingId)
+      .sort((a, b) => a.position - b.position || a.name.localeCompare(b.name));
+    const targetIdx = siblings.findIndex((f) => f.id === targetId);
+    if (targetIdx === -1) return;
+    const insertIdx = placement === 'before' ? targetIdx : targetIdx + 1;
+    siblings.splice(insertIdx, 0, { ...moving, parentId });
+
     try {
-      await endpoints.moveArtifactToTeamspace(artifactId, teamspace.id, folderId);
-      ensureOpen(teamspace.id);
-      if (folderId) ensureOpen(folderId);
+      for (let i = 0; i < siblings.length; i += 1) {
+        const f = siblings[i]!;
+        if (f.id === movingId) {
+          await endpoints.updateTeamspaceFolder(ts.id, f.id, { parentId, position: i });
+        } else if (f.position !== i) {
+          await endpoints.updateTeamspaceFolder(ts.id, f.id, { position: i });
+        }
+      }
       load();
       onChanged();
-      showToast(`Moved to ${teamspace.name} — shared with team`);
     } catch (err) {
-      showToast(err instanceof ApiError ? err.message : 'Could not move artifact into Teamspace.');
+      showToast(err instanceof ApiError ? err.message : 'Could not reorder folder.');
+    }
+  };
+
+  const handleDropOnTeamspace = async (
+    event: DragEvent,
+    teamspace: TeamspaceView,
+    targetFolder: TeamspaceFolderView | null,
+    zone: DropZone,
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+
+    // 1. Artifact dropped
+    if (isArtifactDrag(event)) {
+      const artifactId = event.dataTransfer.getData(ARTIFACT_DRAG);
+      if (!artifactId) return;
+      try {
+        await endpoints.moveArtifactToTeamspace(artifactId, teamspace.id, targetFolder?.id ?? null);
+        ensureOpen(teamspace.id);
+        if (targetFolder) ensureOpen(targetFolder.id);
+        load();
+        onChanged();
+        showToast(`Moved to ${teamspace.name} — shared with team`);
+      } catch (err) {
+        showToast(err instanceof ApiError ? err.message : 'Could not move artifact into Teamspace.');
+      }
+      return;
+    }
+
+    // 2. Personal folder dropped into Teamspace
+    if (isFolderDrag(event)) {
+      const personalFolderId = event.dataTransfer.getData(FOLDER_DRAG);
+      if (!personalFolderId) return;
+      try {
+        const targetParentId = targetFolder?.id ?? null;
+        await endpoints.movePersonalFolderToTeamspace(personalFolderId, teamspace.id, targetParentId);
+        ensureOpen(teamspace.id);
+        if (targetFolder) ensureOpen(targetFolder.id);
+        load();
+        onChanged();
+        window.dispatchEvent(new Event('oa:folders-changed'));
+        showToast(`Moved folder to ${teamspace.name} — shared with team`);
+      } catch (err) {
+        showToast(err instanceof ApiError ? err.message : 'Could not move folder into Teamspace.');
+      }
+      return;
+    }
+
+    // 3. Teamspace subfolder dropped
+    const tsFolder = readTeamspaceFolderDrag(event);
+    if (!tsFolder) return;
+
+    // Same Teamspace: reorder or reparent
+    if (tsFolder.teamspaceId === teamspace.id) {
+      if (targetFolder && tsFolder.folderId === targetFolder.id) return;
+      const allInTs = foldersByTs.get(teamspace.id) ?? [];
+      if (targetFolder && (zone === 'before' || zone === 'after')) {
+        if (!canNestTsFolder(allInTs, tsFolder.folderId, targetFolder.parentId)) return;
+        await reorderTsFolder(teamspace, tsFolder.folderId, targetFolder.parentId, targetFolder.id, zone);
+        return;
+      }
+      const nextParentId = targetFolder?.id ?? null;
+      if (!canNestTsFolder(allInTs, tsFolder.folderId, nextParentId)) return;
+      try {
+        const nextPos = allInTs
+          .filter((f) => f.parentId === nextParentId)
+          .reduce((max, f) => Math.max(max, f.position + 1), 0);
+        await endpoints.updateTeamspaceFolder(teamspace.id, tsFolder.folderId, {
+          parentId: nextParentId,
+          position: nextPos,
+        });
+        ensureOpen(teamspace.id);
+        if (targetFolder) ensureOpen(targetFolder.id);
+        load();
+        onChanged();
+      } catch (err) {
+        showToast(err instanceof ApiError ? err.message : 'Could not move folder.');
+      }
+      return;
+    }
+
+    // Cross-Teamspace move
+    try {
+      await endpoints.moveTeamspaceFolder(
+        tsFolder.teamspaceId,
+        tsFolder.folderId,
+        teamspace.id,
+        targetFolder?.id ?? null,
+      );
+      ensureOpen(teamspace.id);
+      if (targetFolder) ensureOpen(targetFolder.id);
+      load();
+      onChanged();
+      showToast(`Moved folder to ${teamspace.name}`);
+    } catch (err) {
+      showToast(err instanceof ApiError ? err.message : 'Could not move folder to Teamspace.');
     }
   };
 
@@ -272,7 +429,10 @@ export function TeamspacesSection({
 
   const renderSubfolders = (ts: TeamspaceView, parentId: string | null, depth: number): ReactNode => {
     const all = foldersByTs.get(ts.id) ?? [];
-    const children = all.filter((f) => f.parentId === parentId);
+    const children = all
+      .filter((f) => f.parentId === parentId)
+      .slice()
+      .sort((a, b) => a.position - b.position || a.name.localeCompare(b.name));
     const canEdit = ts.role === 'admin' || ts.role === 'editor';
     return children.map((folder) => {
       const isOpen = openIds.has(folder.id);
@@ -282,7 +442,26 @@ export function TeamspacesSection({
           <TeamspaceDropRow
             depth={depth}
             canDrop={canEdit}
-            onDrop={(e) => void handleDropArtifact(e, ts, folder.id)}
+            draggable={canEdit}
+            onDragStart={(e) => startTeamspaceFolderDrag(e, ts.id, folder.id, folder.name)}
+            onDragEnd={clearFolderDrag}
+            resolveZone={(e) => {
+              if (!canEdit) return null;
+              if (isArtifactDrag(e) || isFolderDrag(e)) return 'inside';
+              if (isTeamspaceFolderDrag(e)) {
+                const dragged = getActiveFolderDrag();
+                if (!dragged || dragged.kind !== 'teamspace') return 'inside';
+                if (dragged.teamspaceId !== ts.id) return 'inside';
+                if (dragged.folderId === folder.id) return null;
+                const canPlaceSibling = canNestTsFolder(all, dragged.folderId, folder.parentId);
+                const canPlaceInside = canNestTsFolder(all, dragged.folderId, folder.id);
+                if (!canPlaceSibling && !canPlaceInside) return null;
+                if (!canPlaceSibling) return 'inside';
+                return computeDropZone(e, canPlaceInside);
+              }
+              return null;
+            }}
+            onDrop={(e, zone) => void handleDropOnTeamspace(e, ts, folder, zone)}
           >
             <button
               type="button"
@@ -387,7 +566,12 @@ export function TeamspacesSection({
                 <TeamspaceDropRow
                   depth={0}
                   canDrop={canEdit}
-                  onDrop={(e) => void handleDropArtifact(e, ts, null)}
+                  resolveZone={(e) => {
+                    if (!canEdit) return null;
+                    if (isArtifactDrag(e) || isFolderDrag(e) || isTeamspaceFolderDrag(e)) return 'inside';
+                    return null;
+                  }}
+                  onDrop={(e, zone) => void handleDropOnTeamspace(e, ts, null, zone)}
                 >
                   <button
                     type="button"
@@ -515,32 +699,56 @@ export function TeamspacesSection({
 function TeamspaceDropRow({
   depth,
   canDrop,
+  draggable = false,
+  onDragStart,
+  onDragEnd,
+  resolveZone,
   onDrop,
   children,
 }: {
   depth: number;
   canDrop: boolean;
-  onDrop: (e: DragEvent) => void;
+  draggable?: boolean;
+  onDragStart?: (e: DragEvent) => void;
+  onDragEnd?: () => void;
+  resolveZone: (e: DragEvent) => DropZone | null;
+  onDrop: (e: DragEvent, zone: DropZone) => void;
   children: ReactNode;
 }) {
-  const [over, setOver] = useState(false);
+  const [zone, setZone] = useState<DropZone | null>(null);
   return (
     <div
+      draggable={draggable}
+      onDragStart={onDragStart}
+      onDragEnd={() => {
+        setZone(null);
+        onDragEnd?.();
+      }}
       style={{ paddingLeft: `${8 + depth * 14}px` }}
       onDragOver={(e) => {
-        if (!canDrop || !isArtifactDrag(e)) return;
+        if (!canDrop) return;
+        const nextZone = resolveZone(e);
+        if (!nextZone) return;
         e.preventDefault();
+        e.stopPropagation();
         e.dataTransfer.dropEffect = 'move';
-        setOver(true);
+        setZone(nextZone);
       }}
-      onDragLeave={() => setOver(false)}
+      onDragLeave={() => setZone(null)}
       onDrop={(e) => {
-        setOver(false);
-        if (canDrop) onDrop(e);
+        const nextZone = resolveZone(e);
+        setZone(null);
+        if (canDrop && nextZone) onDrop(e, nextZone);
       }}
       className={[
-        'group flex items-center gap-1 rounded-[--radius-sm] py-[5px] pr-1.5 transition-colors',
-        over ? 'bg-accent/10 ring-1 ring-accent' : 'hover:bg-sidebar-hover',
+        'group relative flex items-center gap-1 rounded-[--radius-sm] py-[5px] pr-1.5 transition-colors',
+        zone === 'inside' ? 'bg-accent/10 ring-1 ring-accent' : 'hover:bg-sidebar-hover',
+        zone === 'before'
+          ? 'before:pointer-events-none before:absolute before:inset-x-2 before:top-0 before:h-[2px] before:rounded-full before:bg-accent'
+          : '',
+        zone === 'after'
+          ? 'after:pointer-events-none after:absolute after:inset-x-2 after:bottom-0 after:h-[2px] after:rounded-full after:bg-accent'
+          : '',
       ].join(' ')}
     >
       {children}

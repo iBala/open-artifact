@@ -18,11 +18,13 @@ import { isShareRole, type ShareRole } from '@open-artifact/shared';
 import type { Db } from '../db/index.js';
 import {
   artifacts,
+  folders,
   folderItems,
   teamspaceFolders,
   teamspaceMembers,
   teamspaces,
   users,
+  type FolderRow,
   type TeamspaceFolderRow,
   type TeamspaceMemberRow,
   type TeamspaceRow,
@@ -682,6 +684,333 @@ export class TeamspaceService {
         .run();
       tx.delete(teamspaceFolders).where(inArray(teamspaceFolders.id, toDelete)).run();
     });
+  }
+
+  /**
+   * Move a personal folder (and its subfolders + caller-owned artifacts) into a
+   * Teamspace (optionally inside a Teamspace subfolder).
+   */
+  movePersonalFolderToTeamspace(
+    personalFolderId: string,
+    actor: Person,
+    target: { teamspaceId: string; parentFolderId?: string | null },
+  ): { folder: TeamspaceFolderView; movedArtifacts: number } {
+    const dest = this.get(target.teamspaceId);
+    if (!this.canEdit(this.roleOf(dest.id, actor))) {
+      throw new ApiError('forbidden', 'Only Teamspace editors and admins can move folders here.');
+    }
+
+    const root = this.db
+      .select()
+      .from(folders)
+      .where(and(eq(folders.id, personalFolderId), eq(folders.userId, actor.id)))
+      .get();
+    if (!root) throw notFound('folder');
+    if (root.workspaceId !== dest.workspaceId) {
+      throw new ApiError('validation_failed', 'Cannot move a folder into a Teamspace in a different workspace.');
+    }
+
+    const parentFolderId = target.parentFolderId ?? null;
+    if (parentFolderId) this.requireFolder(dest.id, parentFolderId);
+    const destDepth = parentFolderId ? this.folderDepth(dest.id, parentFolderId) + 1 : 0;
+
+    // Collect the entire personal folder subtree in BFS order (parents before children).
+    const allPersonal = this.db
+      .select()
+      .from(folders)
+      .where(and(eq(folders.userId, actor.id), eq(folders.workspaceId, root.workspaceId)))
+      .all();
+    const subtree: { row: FolderRow; relDepth: number }[] = [{ row: root, relDepth: 1 }];
+    const visited = new Set<string>([root.id]);
+    let maxRelDepth = 1;
+    for (let i = 0; i < subtree.length; i += 1) {
+      const current = subtree[i]!;
+      for (const candidate of allPersonal) {
+        if (candidate.parentId === current.row.id && !visited.has(candidate.id)) {
+          visited.add(candidate.id);
+          const relDepth = current.relDepth + 1;
+          if (relDepth > maxRelDepth) maxRelDepth = relDepth;
+          subtree.push({ row: candidate, relDepth });
+        }
+      }
+    }
+
+    if (destDepth + maxRelDepth > MAX_FOLDER_DEPTH) {
+      throw new ApiError('validation_failed', `Folders can nest at most ${MAX_FOLDER_DEPTH} levels deep.`);
+    }
+
+    const siblings = this.db
+      .select({ position: teamspaceFolders.position })
+      .from(teamspaceFolders)
+      .where(
+        and(
+          eq(teamspaceFolders.teamspaceId, dest.id),
+          parentFolderId === null ? isNull(teamspaceFolders.parentId) : eq(teamspaceFolders.parentId, parentFolderId),
+        ),
+      )
+      .all();
+    const rootPosition = siblings.reduce((max, s) => Math.max(max, s.position), -1) + 1;
+    const timestamp = nowIso();
+    const idMap = new Map<string, string>();
+    let movedArtifacts = 0;
+
+    this.db.transaction((tx) => {
+      for (const { row } of subtree) {
+        const nextId = newId('tsf');
+        idMap.set(row.id, nextId);
+        const mappedParent = row.id === root.id ? parentFolderId : (idMap.get(row.parentId ?? '') ?? null);
+        tx.insert(teamspaceFolders)
+          .values({
+            id: nextId,
+            teamspaceId: dest.id,
+            parentId: mappedParent,
+            name: row.name,
+            icon: row.icon,
+            color: row.color,
+            position: row.id === root.id ? rootPosition : row.position,
+            createdBy: actor.id,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          })
+          .run();
+      }
+
+      const subtreeIds = [...visited];
+      const items = tx
+        .select()
+        .from(folderItems)
+        .where(and(eq(folderItems.userId, actor.id), inArray(folderItems.folderId, subtreeIds)))
+        .all();
+
+      for (const item of items) {
+        const art = tx.select().from(artifacts).where(eq(artifacts.id, item.artifactId)).get();
+        if (!art || art.ownerId !== actor.id || art.workspaceId !== dest.workspaceId) continue;
+        const nextFolderId = idMap.get(item.folderId) ?? null;
+        tx.update(artifacts)
+          .set({
+            teamspaceId: dest.id,
+            teamspaceFolderId: nextFolderId,
+            ...(dest.allowPublic === 0 ? { isPublic: 0 } : {}),
+          })
+          .where(eq(artifacts.id, art.id))
+          .run();
+        tx.delete(folderItems)
+          .where(and(eq(folderItems.userId, actor.id), eq(folderItems.artifactId, art.id)))
+          .run();
+        movedArtifacts += 1;
+      }
+
+      // Remove the moved personal folder subtree if no unowned filed items remain inside it.
+      const remaining = tx
+        .select({ artifactId: folderItems.artifactId })
+        .from(folderItems)
+        .where(and(eq(folderItems.userId, actor.id), inArray(folderItems.folderId, subtreeIds)))
+        .all();
+      if (remaining.length === 0) {
+        tx.delete(folders).where(and(eq(folders.userId, actor.id), inArray(folders.id, subtreeIds))).run();
+      }
+    });
+
+    const newRootId = idMap.get(root.id)!;
+    return { folder: toFolderView(this.requireFolder(dest.id, newRootId)), movedArtifacts };
+  }
+
+  /**
+   * Move a Teamspace subfolder to another Teamspace (or out to personal My Folders).
+   */
+  moveTeamspaceFolder(
+    sourceTeamspaceId: string,
+    folderId: string,
+    actor: Person,
+    target: { targetTeamspaceId: string | null; targetParentId?: string | null },
+  ): { teamspaceId: string | null; folderId: string; movedArtifacts: number } {
+    const source = this.get(sourceTeamspaceId);
+    if (!this.canEdit(this.roleOf(source.id, actor))) {
+      throw new ApiError('forbidden', 'Only Teamspace editors and admins can move folders.');
+    }
+    const existing = this.requireFolder(source.id, folderId);
+    const targetParentId = target.targetParentId ?? null;
+
+    // Same teamspace: delegate to updateFolder.
+    if (target.targetTeamspaceId === source.id) {
+      const updated = this.updateFolder(source.id, folderId, actor, { parentId: targetParentId });
+      return { teamspaceId: source.id, folderId: updated.id, movedArtifacts: 0 };
+    }
+
+    // Collect source subtree in BFS order.
+    const allSource = this.db
+      .select()
+      .from(teamspaceFolders)
+      .where(eq(teamspaceFolders.teamspaceId, source.id))
+      .all();
+    const subtree: { row: TeamspaceFolderRow; relDepth: number }[] = [{ row: existing, relDepth: 1 }];
+    const visited = new Set<string>([existing.id]);
+    let maxRelDepth = 1;
+    for (let i = 0; i < subtree.length; i += 1) {
+      const current = subtree[i]!;
+      for (const candidate of allSource) {
+        if (candidate.parentId === current.row.id && !visited.has(candidate.id)) {
+          visited.add(candidate.id);
+          const relDepth = current.relDepth + 1;
+          if (relDepth > maxRelDepth) maxRelDepth = relDepth;
+          subtree.push({ row: candidate, relDepth });
+        }
+      }
+    }
+    const subtreeIds = [...visited];
+    const timestamp = nowIso();
+
+    // Branch A: move to another Teamspace
+    if (target.targetTeamspaceId !== null) {
+      const dest = this.get(target.targetTeamspaceId);
+      if (dest.workspaceId !== source.workspaceId) {
+        throw new ApiError('validation_failed', 'Cannot move a folder across different workspaces.');
+      }
+      if (!this.canEdit(this.roleOf(dest.id, actor))) {
+        throw new ApiError('forbidden', 'Only Teamspace editors and admins can place folders in the destination Teamspace.');
+      }
+      if (targetParentId) this.requireFolder(dest.id, targetParentId);
+      const destDepth = targetParentId ? this.folderDepth(dest.id, targetParentId) + 1 : 0;
+      if (destDepth + maxRelDepth > MAX_FOLDER_DEPTH) {
+        throw new ApiError('validation_failed', `Folders can nest at most ${MAX_FOLDER_DEPTH} levels deep.`);
+      }
+
+      const siblings = this.db
+        .select({ position: teamspaceFolders.position })
+        .from(teamspaceFolders)
+        .where(
+          and(
+            eq(teamspaceFolders.teamspaceId, dest.id),
+            targetParentId === null ? isNull(teamspaceFolders.parentId) : eq(teamspaceFolders.parentId, targetParentId),
+          ),
+        )
+        .all();
+      const rootPosition = siblings.reduce((max, s) => Math.max(max, s.position), -1) + 1;
+      let movedArtifacts = 0;
+
+      this.db.transaction((tx) => {
+        tx.update(teamspaceFolders)
+          .set({ teamspaceId: dest.id, updatedAt: timestamp })
+          .where(inArray(teamspaceFolders.id, subtreeIds))
+          .run();
+        tx.update(teamspaceFolders)
+          .set({ parentId: targetParentId, position: rootPosition, updatedAt: timestamp })
+          .where(eq(teamspaceFolders.id, existing.id))
+          .run();
+        const res = tx
+          .update(artifacts)
+          .set({
+            teamspaceId: dest.id,
+            ...(dest.allowPublic === 0 ? { isPublic: 0 } : {}),
+          })
+          .where(and(eq(artifacts.teamspaceId, source.id), inArray(artifacts.teamspaceFolderId, subtreeIds)))
+          .run();
+        movedArtifacts = res.changes;
+      });
+
+      return { teamspaceId: dest.id, folderId: existing.id, movedArtifacts };
+    }
+
+    // Branch B: move out of Teamspace into caller's personal My Folders
+    let destPersonalDepth = 0;
+    if (targetParentId) {
+      const parentPersonal = this.db
+        .select()
+        .from(folders)
+        .where(and(eq(folders.id, targetParentId), eq(folders.userId, actor.id)))
+        .get();
+      if (!parentPersonal) throw notFound('folder');
+      if (parentPersonal.workspaceId !== source.workspaceId) {
+        throw new ApiError('validation_failed', 'Cannot move a folder into a different workspace.');
+      }
+      let cursor: string | null = parentPersonal.id;
+      const seen = new Set<string>();
+      while (cursor && !seen.has(cursor)) {
+        seen.add(cursor);
+        destPersonalDepth += 1;
+        cursor = this.db.select({ parentId: folders.parentId }).from(folders).where(eq(folders.id, cursor)).get()?.parentId ?? null;
+      }
+    }
+    if (destPersonalDepth + maxRelDepth > MAX_FOLDER_DEPTH) {
+      throw new ApiError('validation_failed', `Folders can nest at most ${MAX_FOLDER_DEPTH} levels deep.`);
+    }
+
+    const personalSiblings = this.db
+      .select({ position: folders.position })
+      .from(folders)
+      .where(
+        and(
+          eq(folders.userId, actor.id),
+          eq(folders.workspaceId, source.workspaceId),
+          targetParentId === null ? isNull(folders.parentId) : eq(folders.parentId, targetParentId),
+        ),
+      )
+      .all();
+    const rootPosition = personalSiblings.reduce((max, s) => Math.max(max, s.position), -1) + 1;
+    const idMap = new Map<string, string>();
+    let movedArtifacts = 0;
+
+    this.db.transaction((tx) => {
+      for (const { row } of subtree) {
+        const nextId = newId('fld');
+        idMap.set(row.id, nextId);
+        const mappedParent = row.id === existing.id ? targetParentId : (idMap.get(row.parentId ?? '') ?? null);
+        tx.insert(folders)
+          .values({
+            id: nextId,
+            userId: actor.id,
+            parentId: mappedParent,
+            name: row.name,
+            icon: row.icon,
+            color: row.color,
+            position: row.id === existing.id ? rootPosition : row.position,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+            workspaceId: source.workspaceId,
+            isPublic: 0,
+            expiresAt: null,
+            workspaceRole: null,
+          })
+          .run();
+      }
+
+      const subtreeArtifacts = tx
+        .select()
+        .from(artifacts)
+        .where(and(eq(artifacts.teamspaceId, source.id), inArray(artifacts.teamspaceFolderId, subtreeIds)))
+        .all();
+
+      for (const art of subtreeArtifacts) {
+        if (art.ownerId !== actor.id) {
+          // Leave other members' artifacts safely at Teamspace root.
+          tx.update(artifacts).set({ teamspaceFolderId: null }).where(eq(artifacts.id, art.id)).run();
+          continue;
+        }
+        const nextPersonalFolderId = idMap.get(art.teamspaceFolderId ?? '') ?? idMap.get(existing.id)!;
+        tx.update(artifacts)
+          .set({ teamspaceId: null, teamspaceFolderId: null })
+          .where(eq(artifacts.id, art.id))
+          .run();
+        tx.delete(folderItems)
+          .where(and(eq(folderItems.userId, actor.id), eq(folderItems.artifactId, art.id)))
+          .run();
+        tx.insert(folderItems)
+          .values({
+            id: newId('fit'),
+            userId: actor.id,
+            artifactId: art.id,
+            folderId: nextPersonalFolderId,
+            position: movedArtifacts,
+            createdAt: timestamp,
+          })
+          .run();
+        movedArtifacts += 1;
+      }
+
+      tx.delete(teamspaceFolders).where(inArray(teamspaceFolders.id, subtreeIds)).run();
+    });
+
+    return { teamspaceId: null, folderId: idMap.get(existing.id)!, movedArtifacts };
   }
 
   // ---------------------------------------------------------------------------

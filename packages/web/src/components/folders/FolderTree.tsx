@@ -21,8 +21,65 @@ import { FolderShareDialog } from './FolderShareDialog.js';
 
 /** What is being dragged, for the drop targets that cannot read it until the drop. */
 export const ARTIFACT_DRAG = 'application/x-oa-artifact';
-const FOLDER_DRAG = 'application/x-oa-folder';
-let draggingFolder: string | null = null;
+export const FOLDER_DRAG = 'application/x-oa-folder';
+export const TEAMSPACE_FOLDER_DRAG = 'application/x-oa-teamspace-folder';
+
+export type ActiveFolderDrag =
+  | { kind: 'personal'; folderId: string }
+  | { kind: 'teamspace'; teamspaceId: string; folderId: string };
+
+let activeFolderDrag: ActiveFolderDrag | null = null;
+
+export function getActiveFolderDrag(): ActiveFolderDrag | null {
+  return activeFolderDrag;
+}
+
+export function clearFolderDrag(): void {
+  activeFolderDrag = null;
+}
+
+export function startPersonalFolderDrag(event: React.DragEvent, folderId: string, name: string): void {
+  activeFolderDrag = { kind: 'personal', folderId };
+  event.dataTransfer.setData(FOLDER_DRAG, folderId);
+  event.dataTransfer.setData('text/plain', name);
+  event.dataTransfer.effectAllowed = 'move';
+}
+
+export function startTeamspaceFolderDrag(
+  event: React.DragEvent,
+  teamspaceId: string,
+  folderId: string,
+  name: string,
+): void {
+  activeFolderDrag = { kind: 'teamspace', teamspaceId, folderId };
+  event.dataTransfer.setData(TEAMSPACE_FOLDER_DRAG, JSON.stringify({ teamspaceId, folderId }));
+  event.dataTransfer.setData('text/plain', name);
+  event.dataTransfer.effectAllowed = 'move';
+}
+
+export function readTeamspaceFolderDrag(
+  event: React.DragEvent,
+): { teamspaceId: string; folderId: string } | null {
+  const raw = event.dataTransfer.getData(TEAMSPACE_FOLDER_DRAG);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as { teamspaceId?: unknown; folderId?: unknown };
+    if (typeof parsed.teamspaceId === 'string' && typeof parsed.folderId === 'string') {
+      return { teamspaceId: parsed.teamspaceId, folderId: parsed.folderId };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function isFolderDrag(event: React.DragEvent): boolean {
+  return event.dataTransfer.types.includes(FOLDER_DRAG);
+}
+
+export function isTeamspaceFolderDrag(event: React.DragEvent): boolean {
+  return event.dataTransfer.types.includes(TEAMSPACE_FOLDER_DRAG);
+}
 
 export function startArtifactDrag(event: React.DragEvent, artifactId: string, title: string): void {
   event.dataTransfer.setData(ARTIFACT_DRAG, artifactId);
@@ -32,6 +89,17 @@ export function startArtifactDrag(event: React.DragEvent, artifactId: string, ti
 
 export function isArtifactDrag(event: React.DragEvent): boolean {
   return event.dataTransfer.types.includes(ARTIFACT_DRAG);
+}
+
+export type DropZone = 'before' | 'inside' | 'after';
+
+export function computeDropZone(event: React.DragEvent, allowInside: boolean): DropZone {
+  const rect = event.currentTarget.getBoundingClientRect();
+  const ratio = rect.height > 0 ? (event.clientY - rect.top) / rect.height : 0.5;
+  if (!allowInside) return ratio < 0.5 ? 'before' : 'after';
+  if (ratio < 0.25) return 'before';
+  if (ratio > 0.75) return 'after';
+  return 'inside';
 }
 
 const EXPANDED_KEY = 'oa.folders.expanded';
@@ -101,8 +169,9 @@ export function FoldersSection({
         ].join(' ')}
         // Dropping a folder or artifact on the root header moves it to the top level.
         onDragOver={(event) => {
-          if (!event.dataTransfer.types.includes(FOLDER_DRAG) && !isArtifactDrag(event)) return;
+          if (!isFolderDrag(event) && !isTeamspaceFolderDrag(event) && !isArtifactDrag(event)) return;
           event.preventDefault();
+          event.dataTransfer.dropEffect = 'move';
           setRootDrop(true);
         }}
         onDragLeave={() => setRootDrop(false)}
@@ -111,6 +180,11 @@ export function FoldersSection({
           const folderId = event.dataTransfer.getData(FOLDER_DRAG);
           if (folderId) {
             folders.moveFolder(folderId, null);
+            return;
+          }
+          const tsFolder = readTeamspaceFolderDrag(event);
+          if (tsFolder) {
+            folders.moveTeamspaceFolderToPersonal(tsFolder.teamspaceId, tsFolder.folderId, null);
             return;
           }
           const artifactId = event.dataTransfer.getData(ARTIFACT_DRAG);
@@ -209,56 +283,80 @@ function FolderRow({
   const open = expanded.has(folder.id);
   const filed = artifactIdsIn(folders.listing, folder.id);
   const hasContents = children.length > 0 || filed.length > 0;
-  const [dropping, setDropping] = useState(false);
+  const [dropZone, setDropZone] = useState<DropZone | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
   const pending = folder.id.startsWith('pending_');
 
-  const acceptsDrop = (event: React.DragEvent): boolean => {
-    if (isArtifactDrag(event)) return true;
-    if (event.dataTransfer.types.includes(FOLDER_DRAG)) {
-      return draggingFolder !== null && canNest(folders.listing.folders, draggingFolder, folder.id);
+  const resolveDropZone = (event: React.DragEvent): DropZone | null => {
+    if (isArtifactDrag(event) || isTeamspaceFolderDrag(event)) return 'inside';
+    if (isFolderDrag(event)) {
+      const dragged = getActiveFolderDrag();
+      if (!dragged || dragged.kind !== 'personal' || dragged.folderId === folder.id) return null;
+      const canPlaceSibling = canNest(folders.listing.folders, dragged.folderId, folder.parentId);
+      const canPlaceInside = canNest(folders.listing.folders, dragged.folderId, folder.id);
+      if (!canPlaceSibling && !canPlaceInside) return null;
+      if (!canPlaceSibling) return 'inside';
+      return computeDropZone(event, canPlaceInside);
     }
-    return false;
+    return null;
   };
 
   return (
     <div role="treeitem" aria-expanded={hasContents ? open : undefined} aria-selected={false} data-folder-id={folder.id}>
       <div
         draggable={renaming !== folder.id && !pending}
-        onDragStart={(event) => {
-          draggingFolder = folder.id;
-          event.dataTransfer.setData(FOLDER_DRAG, folder.id);
-          event.dataTransfer.setData('text/plain', folder.name);
-          event.dataTransfer.effectAllowed = 'move';
-        }}
+        onDragStart={(event) => startPersonalFolderDrag(event, folder.id, folder.name)}
         onDragEnd={() => {
-          draggingFolder = null;
+          clearFolderDrag();
+          setDropZone(null);
         }}
         onDragOver={(event) => {
-          if (!acceptsDrop(event)) return;
+          const zone = resolveDropZone(event);
+          if (!zone) return;
           event.preventDefault();
           event.stopPropagation();
           event.dataTransfer.dropEffect = 'move';
-          setDropping(true);
+          setDropZone(zone);
         }}
-        onDragLeave={() => setDropping(false)}
+        onDragLeave={() => setDropZone(null)}
         onDrop={(event) => {
-          setDropping(false);
+          const zone = resolveDropZone(event);
+          setDropZone(null);
           event.preventDefault();
           event.stopPropagation();
           const artifactId = event.dataTransfer.getData(ARTIFACT_DRAG);
+          if (artifactId) {
+            folders.fileArtifact(artifactId, folder.id);
+            setOpen(folder.id, true);
+            return;
+          }
+          const tsFolder = readTeamspaceFolderDrag(event);
+          if (tsFolder) {
+            folders.moveTeamspaceFolderToPersonal(tsFolder.teamspaceId, tsFolder.folderId, folder.id);
+            setOpen(folder.id, true);
+            return;
+          }
           const folderId = event.dataTransfer.getData(FOLDER_DRAG);
-          if (artifactId) folders.fileArtifact(artifactId, folder.id);
-          else if (folderId && canNest(folders.listing.folders, folderId, folder.id)) folders.moveFolder(folderId, folder.id);
-          else return;
-          setOpen(folder.id, true);
+          if (!folderId || folderId === folder.id) return;
+          if ((zone === 'before' || zone === 'after') && canNest(folders.listing.folders, folderId, folder.parentId)) {
+            folders.reorderFolder(folderId, folder.parentId, folder.id, zone);
+          } else if (canNest(folders.listing.folders, folderId, folder.id)) {
+            folders.moveFolder(folderId, folder.id);
+            setOpen(folder.id, true);
+          }
         }}
         className={[
           'group relative flex items-center rounded-[--radius-sm] pr-1 transition-colors',
-          dropping
+          dropZone === 'inside'
             ? 'bg-accent-wash outline outline-[1.5px] outline-accent'
             : 'hover:bg-sidebar-hover',
+          dropZone === 'before'
+            ? 'before:pointer-events-none before:absolute before:inset-x-2 before:top-0 before:h-[2px] before:rounded-full before:bg-accent'
+            : '',
+          dropZone === 'after'
+            ? 'after:pointer-events-none after:absolute after:inset-x-2 after:bottom-0 after:h-[2px] after:rounded-full after:bg-accent'
+            : '',
           pending ? 'opacity-60' : '',
         ].join(' ')}
         style={{ paddingLeft: 4 + depth * 14 }}

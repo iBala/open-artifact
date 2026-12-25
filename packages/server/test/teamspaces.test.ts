@@ -187,4 +187,70 @@ describe('sidebar teamspaces', () => {
       await inviteOnly.close();
     }
   });
+
+  it('moves folders across My Folders and Teamspaces while preserving hierarchy and artifacts', async () => {
+    const ts1 = (await (
+      await alice.as('/api/teamspaces', jsonBody({ name: 'Alpha', autoJoinDomain: 'acme.io', defaultRole: 'editor' }))
+    ).json()) as { id: string };
+    const ts2 = (await (
+      await alice.as('/api/teamspaces', jsonBody({ name: 'Beta', autoJoinDomain: 'acme.io', defaultRole: 'editor' }))
+    ).json()) as { id: string };
+
+    // 1. Personal folder + nested subfolder + owned doc -> move into Teamspace Alpha
+    const parentFld = (await (await alice.as('/api/folders', jsonBody({ name: 'Client A' }))).json()) as { id: string };
+    const childFld = (await (
+      await alice.as('/api/folders', jsonBody({ name: 'Specs', parentId: parentFld.id }))
+    ).json()) as { id: string };
+    const doc = (await (
+      await alice.as('/api/artifacts', jsonBody({ type: 'doc', content: '# Personal Spec' }))
+    ).json()) as { id: string };
+    await alice.as(`/api/artifacts/${doc.id}/folder`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ folderId: childFld.id }),
+    });
+
+    const moveToTs = await alice.as(
+      `/api/folders/${parentFld.id}/move-to-teamspace`,
+      jsonBody({ teamspaceId: ts1.id }),
+    );
+    expect(moveToTs.status).toBe(200);
+    const moved1 = (await moveToTs.json()) as { folder: { id: string; name: string }; movedArtifacts: number };
+    expect(moved1.folder.name).toBe('Client A');
+    expect(moved1.movedArtifacts).toBe(1);
+
+    // Bob (in Alpha) can now read the doc, and Alice's personal folders no longer have Client A
+    expect((await bob.as(`/api/artifacts/${doc.id}`)).status).toBe(200);
+    const personalAfter = (await (await alice.as('/api/folders')).json()) as { folders: { id: string }[] };
+    expect(personalAfter.folders.some((f) => f.id === parentFld.id)).toBe(false);
+
+    // 2. Move the Teamspace subfolder tree from Alpha -> Beta
+    const moveCross = await alice.as(
+      `/api/teamspaces/${ts1.id}/folders/${moved1.folder.id}/move`,
+      jsonBody({ targetTeamspaceId: ts2.id }),
+    );
+    expect(moveCross.status).toBe(200);
+    const tsListing = (await (await alice.as('/api/teamspaces')).json()) as {
+      folders: { id: string; teamspaceId: string; name: string }[];
+      artifacts: { id: string; teamspaceId: string }[];
+    };
+    expect(tsListing.folders.some((f) => f.teamspaceId === ts2.id && f.name === 'Client A')).toBe(true);
+    expect(tsListing.folders.some((f) => f.teamspaceId === ts2.id && f.name === 'Specs')).toBe(true);
+    expect(tsListing.artifacts.some((a) => a.id === doc.id && a.teamspaceId === ts2.id)).toBe(true);
+
+    // 3. Move the Teamspace subfolder tree out of Beta -> back to Alice's My Folders
+    const moveOut = await alice.as(
+      `/api/teamspaces/${ts2.id}/folders/${moved1.folder.id}/move`,
+      jsonBody({ targetTeamspaceId: null }),
+    );
+    expect(moveOut.status).toBe(200);
+    const personalFinal = (await (await alice.as('/api/folders')).json()) as {
+      folders: { id: string; name: string }[];
+      items: { artifactId: string }[];
+    };
+    expect(personalFinal.folders.some((f) => f.name === 'Client A')).toBe(true);
+    expect(personalFinal.folders.some((f) => f.name === 'Specs')).toBe(true);
+    expect(personalFinal.items.some((i) => i.artifactId === doc.id)).toBe(true);
+    expect((await bob.as(`/api/artifacts/${doc.id}`)).status).toBe(404);
+  });
 });

@@ -957,13 +957,32 @@ export const endpoints = {
     ),
   createTeamspaceFolder: (teamspaceId: string, input: { name: string; parentId?: string | null }) =>
     api<TeamspaceFolderView>(`/api/teamspaces/${teamspaceId}/folders`, post(input)),
-  updateTeamspaceFolder: (teamspaceId: string, folderId: string, input: { name?: string; parentId?: string | null }) =>
+  updateTeamspaceFolder: (
+    teamspaceId: string,
+    folderId: string,
+    input: { name?: string; parentId?: string | null; position?: number },
+  ) =>
     api<TeamspaceFolderView>(`/api/teamspaces/${teamspaceId}/folders/${folderId}`, {
       method: 'PATCH',
       body: JSON.stringify(input),
     }),
   deleteTeamspaceFolder: (teamspaceId: string, folderId: string) =>
     api<void>(`/api/teamspaces/${teamspaceId}/folders/${folderId}`, { method: 'DELETE' }),
+  moveTeamspaceFolder: (
+    teamspaceId: string,
+    folderId: string,
+    targetTeamspaceId: string | null,
+    targetParentId?: string | null,
+  ) =>
+    api<{ teamspaceId: string | null; folderId: string; movedArtifacts: number }>(
+      `/api/teamspaces/${teamspaceId}/folders/${folderId}/move`,
+      post({ targetTeamspaceId, targetParentId: targetParentId ?? null }),
+    ),
+  movePersonalFolderToTeamspace: (folderId: string, teamspaceId: string, parentFolderId?: string | null) =>
+    api<{ folder: TeamspaceFolderView; movedArtifacts: number }>(
+      `/api/folders/${folderId}/move-to-teamspace`,
+      post({ teamspaceId, parentFolderId: parentFolderId ?? null }),
+    ),
   moveArtifactToTeamspace: (artifactId: string, teamspaceId: string | null, folderId?: string | null) =>
     api<{ artifactId: string; teamspaceId: string | null; teamspaceFolderId: string | null }>(
       `/api/artifacts/${artifactId}/teamspace`,

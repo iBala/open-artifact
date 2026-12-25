@@ -64,6 +64,18 @@ export const TEAMSPACE_API_OPERATIONS: Record<string, Operation> = {
     auth: 'required',
     responses: { '204': 'Deleted', '401': 'Not signed in', '403': 'Not an editor or admin' },
   },
+  'POST /api/teamspaces/:id/folders/:folderId/move': {
+    summary: 'Move a Teamspace subfolder to another Teamspace or out to personal folders',
+    description: 'Body: { targetTeamspaceId: string | null, targetParentId?: string | null }.',
+    auth: 'required',
+    responses: { '200': 'Moved', '400': 'Invalid target', '401': 'Not signed in', '403': 'Not permitted', '404': 'Not found' },
+  },
+  'POST /api/folders/:id/move-to-teamspace': {
+    summary: 'Move a personal folder (and its subfolders & owned artifacts) into a Teamspace',
+    description: 'Body: { teamspaceId: string, parentFolderId?: string | null }.',
+    auth: 'required',
+    responses: { '200': 'Moved', '400': 'Invalid target', '401': 'Not signed in', '403': 'Not permitted', '404': 'Not found' },
+  },
   'PUT /api/artifacts/:id/teamspace': {
     summary: 'Move an artifact into a Teamspace (or subfolder), or move it out to personal',
     description: 'Body: { teamspaceId: string | null, folderId?: string | null }.',
