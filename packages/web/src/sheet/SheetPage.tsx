@@ -141,7 +141,7 @@ export function SheetWorkspace(props: SheetWorkspaceProps) {
   const [activeSheetId, setActiveSheetId] = useState<string>(() => live.workbook.sheets[0]?.id ?? 'sh_1');
   const [active, setActive] = useState({ row: 0, col: 0 });
   const [selection, setSelection] = useState<CellRange>({ startRow: 0, startCol: 0, endRow: 0, endCol: 0 });
-  const [editing, setEditing] = useState<{ row: number; col: number; draft: string } | null>(null);
+  const [editing, setEditing] = useState<{ sheetId: string; row: number; col: number; draft: string } | null>(null);
   const [renamingTab, setRenamingTab] = useState<{ id: string; name: string } | null>(null);
 
   const sheet = live.workbook.sheets.find((s) => s.id === activeSheetId) ?? live.workbook.sheets[0]!;
@@ -242,28 +242,32 @@ export function SheetWorkspace(props: SheetWorkspaceProps) {
     (row: number, col: number, initialDraft?: string) => {
       if (!canEdit) return;
       const raw = sheet.cells[cellKey(row, col)]?.raw;
-      setEditing({ row, col, draft: initialDraft ?? (raw !== undefined ? String(raw) : '') });
+      setEditing({ sheetId: sheet.id, row, col, draft: initialDraft ?? (raw !== undefined ? String(raw) : '') });
     },
-    [canEdit, sheet.cells],
+    [canEdit, sheet.cells, sheet.id],
   );
 
   const commitEdit = useCallback(
     (move?: { dRow: number; dCol: number }) => {
       if (!editing) return;
+      const targetSheet = live.workbook.sheets.find((s) => s.id === editing.sheetId) ?? sheet;
       const addr = coordToA1(editing.row, editing.col);
       const nextVal = parseRaw(editing.draft);
-      const prevRaw = sheet.cells[cellKey(editing.row, editing.col)]?.raw ?? null;
+      const prevRaw = targetSheet.cells[cellKey(editing.row, editing.col)]?.raw ?? null;
       if (nextVal !== prevRaw) {
-        void live.runOps([{ op: 'set_cells', sheet: sheet.id, cells: { [addr]: nextVal } }]);
+        void live.runOps([{ op: 'set_cells', sheet: targetSheet.id, cells: { [addr]: nextVal } }]);
       }
       setEditing(null);
+      if (targetSheet.id !== sheet.id) {
+        setActiveSheetId(targetSheet.id);
+      }
       if (move) {
-        const nr = Math.max(0, Math.min(sheet.rowCount - 1, editing.row + move.dRow));
-        const nc = Math.max(0, Math.min(sheet.colCount - 1, editing.col + move.dCol));
+        const nr = Math.max(0, Math.min(targetSheet.rowCount - 1, editing.row + move.dRow));
+        const nc = Math.max(0, Math.min(targetSheet.colCount - 1, editing.col + move.dCol));
         handleSelect({ row: nr, col: nc }, { startRow: nr, startCol: nc, endRow: nr, endCol: nc });
       }
     },
-    [editing, sheet.cells, sheet.id, sheet.rowCount, sheet.colCount, live, handleSelect],
+    [editing, live, sheet, handleSelect],
   );
 
   const applyFormat = (style: CellStyle) => {
@@ -502,7 +506,7 @@ export function SheetWorkspace(props: SheetWorkspaceProps) {
           }}
           onChange={(e) => {
             if (!canEdit) return;
-            if (!editing) setEditing({ row: active.row, col: active.col, draft: e.target.value });
+            if (!editing) setEditing({ sheetId: sheet.id, row: active.row, col: active.col, draft: e.target.value });
             else setEditing({ ...editing, draft: e.target.value });
           }}
           onKeyDown={(e) => {
@@ -595,8 +599,13 @@ export function SheetWorkspace(props: SheetWorkspaceProps) {
               aria-selected={tab.id === sheet.id}
               data-active={tab.id === sheet.id}
               className="oa-sheet-tab"
+              onMouseDown={(e) => {
+                if (editing?.draft.startsWith('=')) e.preventDefault();
+              }}
               onClick={() => {
-                setEditing(null);
+                if (!editing || !editing.draft.startsWith('=')) {
+                  setEditing(null);
+                }
                 setActiveSheetId(tab.id);
                 setActive({ row: 0, col: 0 });
                 setSelection({ startRow: 0, startCol: 0, endRow: 0, endCol: 0 });

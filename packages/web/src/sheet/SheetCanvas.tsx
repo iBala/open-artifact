@@ -34,7 +34,7 @@ export interface SheetCanvasProps {
   canEdit: boolean;
   selection: CellRange;
   active: { row: number; col: number };
-  editing: { row: number; col: number; draft: string } | null;
+  editing: { sheetId: string; row: number; col: number; draft: string } | null;
   onSelect: (active: { row: number; col: number }, selection: CellRange) => void;
   onStartEdit: (row: number, col: number, initialDraft?: string) => void;
   onChangeDraft: (draft: string) => void;
@@ -56,6 +56,21 @@ function parseRawInput(input: string): string | number | boolean | null {
     if (Number.isFinite(n)) return n;
   }
   return input;
+}
+
+function isFormulaExpectingRef(draft: string): boolean {
+  if (!draft.startsWith('=')) return false;
+  return /[=(,;+\-*/^&<>:]\s*$/.test(draft);
+}
+
+function formatFormulaRangeRef(range: CellRange, currentSheet: SheetTab, editingSheetId: string): string {
+  const start = coordToA1(range.startRow, range.startCol);
+  const end = coordToA1(range.endRow, range.endCol);
+  const a1 = range.startRow === range.endRow && range.startCol === range.endCol ? start : `${start}:${end}`;
+  if (currentSheet.id === editingSheetId) return a1;
+  const escaped = currentSheet.name.replace(/'/g, "''");
+  const prefix = /^[A-Za-z0-9_]+$/.test(currentSheet.name) ? currentSheet.name : `'${escaped}'`;
+  return `${prefix}!${a1}`;
 }
 
 export function SheetCanvas(props: SheetCanvasProps) {
@@ -87,8 +102,30 @@ export function SheetCanvas(props: SheetCanvasProps) {
     | { kind: 'select'; anchorRow: number; anchorCol: number }
     | { kind: 'fill'; base: CellRange }
     | { kind: 'resize-col'; col: number; startX: number; startW: number }
+    | { kind: 'formula-pick'; anchorRow: number; anchorCol: number }
   >(null);
   const [fillPreview, setFillPreview] = useState<CellRange | null>(null);
+  const [formulaRefRange, setFormulaRefRange] = useState<CellRange | null>(null);
+  const formulaRefTokenRef = useRef<{ start: number; end: number } | null>(null);
+  const internalPickDraftRef = useRef<string | null>(null);
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+
+  // Clear active point-and-click formula token when editing ends or user types manually
+  useEffect(() => {
+    if (!editing) {
+      formulaRefTokenRef.current = null;
+      internalPickDraftRef.current = null;
+      setFormulaRefRange(null);
+      return;
+    }
+    if (internalPickDraftRef.current === editing.draft) {
+      internalPickDraftRef.current = null;
+      return;
+    }
+    formulaRefTokenRef.current = null;
+    setFormulaRefRange(null);
+  }, [editing?.draft, editing?.row, editing?.col, editing?.sheetId]);
 
   const colWidth = useCallback((c: number) => sheet.colWidths[String(c)] ?? DEFAULT_COL_W, [sheet.colWidths]);
   const rowHeight = useCallback((r: number) => sheet.rowHeights[String(r)] ?? DEFAULT_ROW_H, [sheet.rowHeights]);
@@ -418,6 +455,24 @@ export function SheetCanvas(props: SheetCanvasProps) {
       ctx.restore();
     }
 
+    // Formula point-and-click range highlight (dashed amber border)
+    if (formulaRefRange) {
+      const f1 = cellRectOnScreen(formulaRefRange.startRow, formulaRefRange.startCol);
+      const f2 = cellRectOnScreen(formulaRefRange.endRow, formulaRefRange.endCol);
+      const fx = Math.min(f1.x, f2.x);
+      const fy = Math.min(f1.y, f2.y);
+      const fw = Math.max(f1.x + f1.w, f2.x + f2.w) - fx;
+      const fh = Math.max(f1.y + f1.h, f2.y + f2.h) - fy;
+      ctx.save();
+      ctx.fillStyle = 'rgba(245, 158, 11, 0.12)';
+      ctx.fillRect(fx, fy, fw, fh);
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(fx + 0.5, fy + 0.5, fw - 1, fh - 1);
+      ctx.restore();
+    }
+
     // Remote collaborator cursors
     for (const cur of cursors) {
       if (cur.sheetId !== sheet.id) continue;
@@ -491,6 +546,7 @@ export function SheetCanvas(props: SheetCanvasProps) {
     cursors,
     canEdit,
     fillPreview,
+    formulaRefRange,
     colWidth,
     rowHeight,
     colOffset,
@@ -500,8 +556,57 @@ export function SheetCanvas(props: SheetCanvasProps) {
     cellRectOnScreen,
   ]);
 
-  // Mouse handlers (select, fill handle, column resize)
+  const applyFormulaPick = useCallback(
+    (range: CellRange) => {
+      const cur = editingRef.current;
+      if (!cur) return;
+      const refText = formatFormulaRangeRef(range, sheet, cur.sheetId);
+      const existing = formulaRefTokenRef.current;
+      let nextDraft: string;
+      let nextEnd: number;
+      if (existing) {
+        nextDraft = cur.draft.slice(0, existing.start) + refText + cur.draft.slice(existing.end);
+        nextEnd = existing.start + refText.length;
+        formulaRefTokenRef.current = { start: existing.start, end: nextEnd };
+      } else {
+        const start = cur.draft.length;
+        nextDraft = cur.draft + refText;
+        nextEnd = start + refText.length;
+        formulaRefTokenRef.current = { start, end: nextEnd };
+      }
+      internalPickDraftRef.current = nextDraft;
+      editingRef.current = { ...cur, draft: nextDraft };
+      setFormulaRefRange(range);
+      onChangeDraft(nextDraft);
+      // Keep caret right after the inserted reference
+      requestAnimationFrame(() => {
+        const ae = document.activeElement;
+        if (ae instanceof HTMLInputElement && (ae === inputRef.current || ae.classList.contains('oa-sheet-finput'))) {
+          ae.setSelectionRange(nextEnd, nextEnd);
+        }
+      });
+    },
+    [sheet, onChangeDraft],
+  );
+
+  // Mouse handlers (select, fill handle, column resize, formula point-and-click)
   const onMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const hit = hitTestCell(e.clientX, e.clientY);
+
+    // Formula reference picking: clicking/dragging cells while typing a formula inserts A1/range refs
+    if (
+      editing &&
+      editing.draft.startsWith('=') &&
+      (isFormulaExpectingRef(editing.draft) || formulaRefTokenRef.current !== null) &&
+      hit &&
+      hit.resizeCol === null
+    ) {
+      e.preventDefault();
+      applyFormulaPick({ startRow: hit.row, startCol: hit.col, endRow: hit.row, endCol: hit.col });
+      dragMode.current = { kind: 'formula-pick', anchorRow: hit.row, anchorCol: hit.col };
+      return;
+    }
+
     if (editing) {
       skipBlurCommitRef.current = true;
       onCommitEdit();
@@ -525,7 +630,6 @@ export function SheetCanvas(props: SheetCanvasProps) {
       }
     }
 
-    const hit = hitTestCell(e.clientX, e.clientY);
     if (!hit) return;
     if (hit.resizeCol !== null && canEdit) {
       dragMode.current = { kind: 'resize-col', col: hit.resizeCol, startX: e.clientX, startW: colWidth(hit.resizeCol) };
@@ -566,6 +670,13 @@ export function SheetCanvas(props: SheetCanvasProps) {
             endCol: Math.max(mode.anchorCol, hit.col),
           },
         );
+      } else if (mode.kind === 'formula-pick') {
+        applyFormulaPick({
+          startRow: Math.min(mode.anchorRow, hit.row),
+          startCol: Math.min(mode.anchorCol, hit.col),
+          endRow: Math.max(mode.anchorRow, hit.row),
+          endCol: Math.max(mode.anchorCol, hit.col),
+        });
       } else if (mode.kind === 'fill') {
         setFillPreview({
           startRow: Math.min(mode.base.startRow, hit.row),
@@ -612,7 +723,7 @@ export function SheetCanvas(props: SheetCanvasProps) {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
-  }, [hitTestCell, onSelect, onOps, sheet.id, sheet.cells, fillPreview]);
+  }, [hitTestCell, onSelect, onOps, sheet.id, sheet.cells, fillPreview, applyFormulaPick]);
 
   const onWheel = (e: React.WheelEvent) => {
     e.preventDefault();
@@ -694,7 +805,7 @@ export function SheetCanvas(props: SheetCanvasProps) {
     }
   };
 
-  const editRect = editing ? cellRectOnScreen(editing.row, editing.col) : null;
+  const editRect = editing && editing.sheetId === sheet.id ? cellRectOnScreen(editing.row, editing.col) : null;
 
   return (
     <div
