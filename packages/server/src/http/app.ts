@@ -220,10 +220,13 @@ export function createApp({
     baseUrl: config.baseUrl,
     // Invite-only means "somebody has shared something with this address".
     // Wiring it here is what makes that mode mean anything.
-    hasPendingInvite: (email) => sharing.hasPendingInvite(email),
+    hasPendingInvite: (email) => sharing.hasPendingInvite(email) || teamspaces.hasPendingInvite(email),
     // The moment somebody proves they own an address, everything waiting for
     // that address becomes theirs.
-    onEmailVerified: (userId, email) => sharing.attachPendingInvites(userId, email),
+    onEmailVerified: (userId, email) => {
+      sharing.attachPendingInvites(userId, email);
+      teamspaces.claimPendingInvites({ id: userId, email, emailVerified: 1 });
+    },
   });
 
   const signingKeys = new SigningKeys(database.db, config.sessionSecret);

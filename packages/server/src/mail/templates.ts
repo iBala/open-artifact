@@ -217,6 +217,42 @@ export function sharedFolderEmail({
   };
 }
 
+export interface TeamspaceInviteEmailInput {
+  invitedBy: string;
+  teamspaceName: string;
+  url: string;
+  instanceName: string;
+  recipientHasAccount: boolean;
+}
+
+/**
+ * "Somebody invited you to a teamspace." The teamspace turns up in their
+ * sidebar, so the link goes to the app rather than to one doc.
+ */
+export function teamspaceInviteEmail({
+  invitedBy,
+  teamspaceName,
+  url,
+  instanceName,
+  recipientHasAccount,
+}: TeamspaceInviteEmailInput): EmailContent {
+  const subject = `${invitedBy} invited you to the "${teamspaceName}" teamspace`;
+  const opening = `${invitedBy} invited you to the ${teamspaceName} teamspace on ${instanceName}. You will find it, and everything in it, under “Teamspaces” in your sidebar.`;
+  const howToOpen = recipientHasAccount
+    ? 'Open it with the link below.'
+    : 'Open the link below. You will be asked for your email address and sent a sign-in code, and then the teamspace will be there waiting for you.';
+  const text = [opening, '', howToOpen, '', url].join('\n');
+  return {
+    subject,
+    text,
+    html: layout(subject, [
+      paragraph(opening),
+      button('Open teamspace', url),
+      recipientHasAccount ? '' : footnote(howToOpen),
+    ]),
+  };
+}
+
 export interface MentionEmailInput {
   /** Who named them. */
   mentionedBy: string;

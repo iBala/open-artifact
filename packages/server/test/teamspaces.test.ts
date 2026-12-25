@@ -119,4 +119,72 @@ describe('sidebar teamspaces', () => {
     expect(delTs.status).toBe(204);
     expect((await alice.as(`/api/artifacts/${doc.id}`)).status).toBe(200);
   });
+
+  it('sends invite emails on new teamspace members (and not on duplicates or self)', async () => {
+    const beforeCount = server.mailer.sent.length;
+    const createdRes = await alice.as(
+      '/api/teamspaces',
+      jsonBody({
+        name: 'Design System',
+        members: [{ email: 'charlie@partner.dev', role: 'editor' }],
+      }),
+    );
+    expect(createdRes.status).toBe(201);
+    const ts = (await createdRes.json()) as { id: string };
+
+    // Initial invite emailed Charlie, not Alice
+    const afterCreate = server.mailer.sent.slice(beforeCount);
+    expect(afterCreate).toHaveLength(1);
+    expect(afterCreate[0]!.to).toBe('charlie@partner.dev');
+    expect(afterCreate[0]!.subject).toContain('Design System');
+    expect(afterCreate[0]!.text).toContain('Open it with the link below.');
+
+    // Adding a brand-new external email (no account yet) sends the new-account wording
+    const inviteRes = await alice.as(
+      `/api/teamspaces/${ts.id}/members`,
+      jsonBody({ email: 'newcomer@client.io', role: 'viewer' }),
+    );
+    expect(inviteRes.status).toBe(201);
+    expect(((await inviteRes.json()) as { notified: boolean }).notified).toBe(true);
+
+    const newcomerMail = server.mailer.lastTo('newcomer@client.io');
+    expect(newcomerMail).toBeDefined();
+    expect(newcomerMail!.subject).toContain('Design System');
+    expect(newcomerMail!.text).toContain('sign-in code');
+
+    // Re-posting the same member updates role without sending a second email
+    const countBeforeRepeat = server.mailer.sent.length;
+    const repeatRes = await alice.as(
+      `/api/teamspaces/${ts.id}/members`,
+      jsonBody({ email: 'newcomer@client.io', role: 'editor' }),
+    );
+    expect(repeatRes.status).toBe(200);
+    expect(((await repeatRes.json()) as { notified: boolean }).notified).toBe(false);
+    expect(server.mailer.sent.length).toBe(countBeforeRepeat);
+  });
+
+  it('allows a person invited to a teamspace to sign up in invite-only mode', async () => {
+    const inviteOnly = createTestServer({ SIGNUP_MODE: 'invite-only' });
+    try {
+      const owner = await signIn(inviteOnly, 'owner@studio.io');
+      const ts = (await (
+        await owner.as('/api/teamspaces', jsonBody({ name: 'Client Portal' }))
+      ).json()) as { id: string };
+
+      const inviteRes = await owner.as(
+        `/api/teamspaces/${ts.id}/members`,
+        jsonBody({ email: 'guest@client.io', role: 'editor' }),
+      );
+      expect(inviteRes.status).toBe(201);
+
+      // Guest can now sign in despite invite-only mode and immediately sees the teamspace
+      const guest = await signIn(inviteOnly, 'guest@client.io');
+      const list = (await (await guest.as('/api/teamspaces')).json()) as {
+        teamspaces: { id: string; role: string }[];
+      };
+      expect(list.teamspaces.some((t) => t.id === ts.id && t.role === 'editor')).toBe(true);
+    } finally {
+      await inviteOnly.close();
+    }
+  });
 });

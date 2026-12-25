@@ -462,7 +462,11 @@ export class TeamspaceService {
       }));
   }
 
-  addMember(teamspaceId: string, rawEmail: unknown, rawRole: unknown): { member: TeamspaceMemberView; members: TeamspaceMemberView[] } {
+  addMember(
+    teamspaceId: string,
+    rawEmail: unknown,
+    rawRole: unknown,
+  ): { member: TeamspaceMemberView; members: TeamspaceMemberView[]; isNew: boolean } {
     this.get(teamspaceId);
     if (typeof rawEmail !== 'string' || !isValidEmail(rawEmail)) {
       throw new ApiError('validation_failed', 'Enter a valid email address.');
@@ -508,7 +512,17 @@ export class TeamspaceService {
 
     const all = this.members(teamspaceId);
     const member = all.find((m) => m.id === id) ?? all[0]!;
-    return { member, members: all };
+    return { member, members: all, isNew: !existing };
+  }
+
+  hasPendingInvite(email: string): boolean {
+    const normalised = normaliseEmail(email);
+    const row = this.db
+      .select({ id: teamspaceMembers.id })
+      .from(teamspaceMembers)
+      .where(eq(teamspaceMembers.email, normalised))
+      .get();
+    return row !== undefined;
   }
 
   updateMemberRole(teamspaceId: string, memberId: string, rawRole: unknown): TeamspaceMemberView[] {

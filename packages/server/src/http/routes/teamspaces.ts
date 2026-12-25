@@ -22,11 +22,49 @@ import { readJsonObject } from '../body.js';
 import { currentCaller, requireUser } from '../session.js';
 import { requireScope, type Caller } from '../../auth/caller.js';
 import { DEFAULT_WORKSPACE_ID } from '../../workspaces/service.js';
+import { teamspaceInviteEmail } from '../../mail/templates.js';
 
 const BODY_CAP = 32 * 1024;
 
+function instanceNameFrom(baseUrl: string): string {
+  try {
+    return new URL(baseUrl).host;
+  } catch {
+    return baseUrl;
+  }
+}
+
 export function registerTeamspaceRoutes(app: Hono<AppEnv>, context: AppContext): void {
-  const { teamspaces, config } = context;
+  const { teamspaces, config, mailer, rateLimiter } = context;
+
+  const shareLimit = rateLimiter.middleware({
+    by: 'user',
+    bucket: 'share',
+    limit: config.limits.sharesPerHour,
+    windowSeconds: 3600,
+  });
+
+  async function sendInviteEmail(
+    inviter: { displayName: string | null; email: string },
+    teamspaceName: string,
+    recipient: { email: string; userId: string | null },
+  ): Promise<boolean> {
+    if (recipient.email.toLowerCase() === inviter.email.toLowerCase()) return false;
+    const content = teamspaceInviteEmail({
+      invitedBy: inviter.displayName ?? inviter.email,
+      teamspaceName,
+      url: `${config.baseUrl}/`,
+      instanceName: instanceNameFrom(config.baseUrl),
+      recipientHasAccount: recipient.userId !== null,
+    });
+    await mailer.send({
+      to: recipient.email,
+      subject: content.subject,
+      text: content.text,
+      html: content.html,
+    });
+    return true;
+  }
 
   const isInstanceAdmin = (caller: Caller) =>
     !!caller.user && !caller.user.hostId && caller.via !== 'host' && config.adminEmails.includes(caller.user.email.toLowerCase());
@@ -70,6 +108,9 @@ export function registerTeamspaceRoutes(app: Hono<AppEnv>, context: AppContext):
     requireScope(caller, 'settings:write');
     const body = await readJsonObject(c.req.raw, BODY_CAP);
     const created = teamspaces.create(caller.user, body, workspaceIdOf(caller), isInstanceAdmin(caller));
+    for (const member of teamspaces.members(created.id)) {
+      await sendInviteEmail(caller.user, created.name, member);
+    }
     return c.json(created, 201);
   });
 
@@ -97,11 +138,12 @@ export function registerTeamspaceRoutes(app: Hono<AppEnv>, context: AppContext):
     return c.json({ teamspaceId: ts.id, members: teamspaces.members(ts.id) });
   });
 
-  app.post('/api/teamspaces/:id/members', requireUser, async (c) => {
-    const { ts } = adminTeamspace(c);
+  app.post('/api/teamspaces/:id/members', requireUser, shareLimit, async (c) => {
+    const { caller, ts } = adminTeamspace(c);
     const body = await readJsonObject(c.req.raw, BODY_CAP);
     const result = teamspaces.addMember(ts.id, body.email, body.role);
-    return c.json({ teamspaceId: ts.id, member: result.member, members: result.members }, 201);
+    const notified = result.isNew ? await sendInviteEmail(caller.user, ts.name, result.member) : false;
+    return c.json({ teamspaceId: ts.id, member: result.member, members: result.members, notified }, result.isNew ? 201 : 200);
   });
 
   app.put('/api/teamspaces/:id/members/:memberId', requireUser, async (c) => {
