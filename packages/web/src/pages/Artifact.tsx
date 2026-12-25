@@ -23,6 +23,7 @@
  */
 
 import { appFetch } from '../transport';
+import { sheetApi } from '../sheet/api';
 import { instanceUrl, withBase } from '../base-path';
 import { contentFormatOf } from '@open-artifact/shared';
 // A type's own editor and reader load when one opens, not with the app.
@@ -104,13 +105,28 @@ export function Artifact({ slug }: { slug: string }) {
   if (!artifact) return <Loading />;
 
   const isOwner = artifact.ownerId === user.id;
+  const canRenameSheet = artifact.type === 'sheet' && Boolean(isOwner || artifact.youMay?.edit);
   // Only nudge a reader who has not connected an assistant yet. Somebody already
   // set up does not need to be told how, on every document they open.
   const invitePublish = !isOwner && user.connectedApps.length === 0;
 
   return (
     <div className="flex h-dvh flex-col">
-      <Bar artifact={artifact} byline={isOwner ? 'You' : ownerOf(artifact)}>
+      <Bar
+        artifact={artifact}
+        byline={isOwner ? 'You' : ownerOf(artifact)}
+        onRename={
+          canRenameSheet
+            ? async (nextTitle) => {
+                const clean = nextTitle.trim();
+                if (!clean || clean === artifact.title) return;
+                setArtifact((current) => (current ? { ...current, title: clean } : current));
+                await sheetApi.ops(artifact.id, [{ op: 'rename_workbook', title: clean }]);
+                window.dispatchEvent(new CustomEvent('oa:artifacts-changed'));
+              }
+            : undefined
+        }
+      >
         {/* A reader has the sidebar collapsed and the footer a scroll away, so
             the one obvious way to their own setup sits here in the bar. */}
         {invitePublish && <PublishPill />}
@@ -182,7 +198,13 @@ export function Artifact({ slug }: { slug: string }) {
           slug={slug}
           artifact={artifact}
           person={{ id: user.id, name: user.displayName ?? user.email }}
-          onTitle={(title) => setArtifact((current) => (current && current.title !== title ? { ...current, title } : current))}
+          onTitle={(title) =>
+            setArtifact((current) => {
+              if (!current || current.title === title) return current;
+              window.dispatchEvent(new CustomEvent('oa:artifacts-changed'));
+              return { ...current, title };
+            })
+          }
           threads={conversation.threads}
           activeThreadId={conversation.activeThreadId}
           revealCount={conversation.revealCount}
@@ -347,14 +369,35 @@ function Bar({
   artifact,
   byline,
   brand = false,
+  onRename,
   children,
 }: {
   artifact: SharedArtifact;
   byline: string | null;
   /** Show the Open Artifact wordmark on the left, for readers with no sidebar. */
   brand?: boolean;
+  /** When set, clicking the title edits it inline. */
+  onRename?: (nextTitle: string) => void | Promise<void>;
   children?: React.ReactNode;
 }) {
+  const [renaming, setRenaming] = useState(false);
+  const [draft, setDraft] = useState(artifact.title);
+
+  useEffect(() => {
+    setDraft(artifact.title);
+    setRenaming(false);
+  }, [artifact.id, artifact.title]);
+
+  const commitRename = () => {
+    const clean = draft.trim();
+    setRenaming(false);
+    if (clean && clean !== artifact.title) {
+      void onRename?.(clean);
+    } else {
+      setDraft(artifact.title);
+    }
+  };
+
   return (
     <header className="flex h-11 shrink-0 items-center gap-3 border-b border-line px-4">
       {brand && (
@@ -367,7 +410,41 @@ function Bar({
       )}
       <div className="flex min-w-0 flex-1 items-center gap-2">
         {brand && <span className="shrink-0 text-ink-3" aria-hidden="true">/</span>}
-        <h1 className="truncate text-[13px] font-semibold text-ink">{artifact.title}</h1>
+        {onRename && renaming ? (
+          <input
+            autoFocus
+            aria-label="Rename spreadsheet"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onFocus={(e) => e.currentTarget.select()}
+            onBlur={commitRename}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                e.currentTarget.blur();
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                setDraft(artifact.title);
+                setRenaming(false);
+              }
+            }}
+            className="min-w-[140px] max-w-[360px] flex-1 rounded border border-accent bg-surface px-1.5 py-0.5 text-[13px] font-semibold text-ink outline-none"
+          />
+        ) : onRename ? (
+          <button
+            type="button"
+            title="Click to rename"
+            onClick={() => {
+              setDraft(artifact.title);
+              setRenaming(true);
+            }}
+            className="-ml-1.5 max-w-full truncate rounded px-1.5 py-0.5 text-left text-[13px] font-semibold text-ink transition-colors hover:bg-sunken"
+          >
+            {artifact.title}
+          </button>
+        ) : (
+          <h1 className="truncate text-[13px] font-semibold text-ink">{artifact.title}</h1>
+        )}
         {artifact.isPublic === 1 && <Badge tone="accent">Public</Badge>}
         <ExpiringSoon expiresAt={artifact.expiresAt} />
       </div>

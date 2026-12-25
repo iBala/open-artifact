@@ -82,7 +82,6 @@ export function registerSheetRoutes(app: Hono<AppEnv>, context: AppContext): voi
     const created = artifacts.create({
       ownerId: caller.user.id,
       type: 'sheet',
-      title: wb.title,
       content: workbookSnapshot(wb),
       workspaceId,
       teamspaceId,
@@ -144,6 +143,13 @@ export function registerSheetRoutes(app: Hono<AppEnv>, context: AppContext): voi
       mode: 'direct',
       ...(baseRevision ? { baseRevision } : {}),
     });
+    for (let i = parsed.ops.length - 1; i >= 0; i -= 1) {
+      const op = parsed.ops[i];
+      if (op?.op === 'rename_workbook') {
+        artifacts.renameTitle(artifact.id, op.title);
+        break;
+      }
+    }
     return c.json({
       ok: true,
       revision: outcome.revision,

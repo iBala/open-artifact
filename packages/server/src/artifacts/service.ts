@@ -414,6 +414,17 @@ export class ArtifactService {
     return this.get(id);
   }
 
+  /** Update the stored title for a live artifact (e.g. sheet `set_title` op) and keep future snapshots derived. */
+  renameTitle(id: string, title: string): void {
+    const clean = title.trim().slice(0, 300);
+    if (!clean) return;
+    this.db
+      .update(artifacts)
+      .set({ title: clean, titleIsExplicit: 0, updatedAt: nowIso() })
+      .where(eq(artifacts.id, id))
+      .run();
+  }
+
   /** Null when there is no such artifact, for callers that must not throw. */
   findBySlug(slug: string): ArtifactDetail | null {
     const row = this.db.select().from(artifacts).where(eq(artifacts.slug, slug)).get();
