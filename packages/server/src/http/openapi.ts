@@ -17,6 +17,7 @@ import { jsonSchemaOf } from '../schema/zod.js';
 import { DOC_OPS_REQUEST_DOCUMENTED } from '../schema/requests.js';
 import { DASHBOARD_API_OPERATIONS } from '../dashboards/openapi.js';
 import { DECK_API_OPERATIONS } from '../decks/openapi.js';
+import { SHEET_API_OPERATIONS } from '../sheets/openapi.js';
 import { WORKSPACE_API_OPERATIONS } from '../workspaces/openapi.js';
 import { TEAMSPACE_API_OPERATIONS } from '../teamspaces/openapi.js';
 import { CONNECTION_API_OPERATIONS } from '../connections/openapi.js';
@@ -46,6 +47,8 @@ export const API_OPERATIONS: Record<string, Operation> = {
   ...CONNECTION_API_OPERATIONS,
   // Decks: the REST twins of the deck MCP tools (decks/openapi.ts).
   ...DECK_API_OPERATIONS,
+  // Spreadsheets (sheets/openapi.ts).
+  ...SHEET_API_OPERATIONS,
   // Workspaces, host apps and workspace webhooks (workspaces/openapi.ts).
   ...WORKSPACE_API_OPERATIONS,
   ...TEAMSPACE_API_OPERATIONS,

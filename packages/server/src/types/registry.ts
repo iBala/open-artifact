@@ -12,6 +12,7 @@ import { docDriver } from './doc-driver.js';
 import { htmlDriver, markdownDriver } from './text-drivers.js';
 import { dashboardDriver } from './dashboard-driver.js';
 import { deckDriver } from './deck-driver.js';
+import { sheetDriver } from './sheet-driver.js';
 
 const drivers = new Map<string, ArtifactTypeDriver<never>>();
 
@@ -19,7 +20,7 @@ export function registerDriver<Op>(driver: ArtifactTypeDriver<Op>): void {
   drivers.set(driver.type, driver as unknown as ArtifactTypeDriver<never>);
 }
 
-for (const driver of [htmlDriver, markdownDriver, docDriver, dashboardDriver, deckDriver] as ArtifactTypeDriver<never>[]) registerDriver(driver);
+for (const driver of [htmlDriver, markdownDriver, docDriver, dashboardDriver, deckDriver, sheetDriver] as ArtifactTypeDriver<never>[]) registerDriver(driver);
 
 /** The driver for a type, or null for a type this instance does not know. */
 export function findDriver(type: string): ArtifactTypeDriver<unknown> | null {

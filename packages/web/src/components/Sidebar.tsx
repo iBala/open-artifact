@@ -33,6 +33,7 @@ import { Popover, MenuItem, MenuSeparator } from './folders/Menu.js';
 import { Glyph } from './folders/icons.js';
 import { useNewDoc, requestNewDoc } from './folders/new-doc.js';
 import { useNewDashboard } from './folders/new-dashboard.js';
+import { useNewSheet } from './folders/new-sheet.js';
 import { requestNewDeck } from './folders/new-deck.js';
 import { SearchPalette, openSearch } from './SearchPalette.js';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher.js';
@@ -117,6 +118,7 @@ function Sidebar({
   const folders = useFolders();
   const newDoc = useNewDoc(data.refresh ?? noop);
   const newDashboard = useNewDashboard(data.refresh ?? noop);
+  const newSheet = useNewSheet(data.refresh ?? noop);
   const [deleting, setDeleting] = useState<ArtifactSummary | null>(null);
   const [bellOpen, setBellOpen] = useState(false);
   const openNotificationArtifact = (slug: string, threadId: string | null) => {
@@ -219,10 +221,11 @@ function Sidebar({
         />
         <NewMenuButton
           compact
-          busyLabel={newDoc.busy ? 'Making a doc…' : newDashboard.busy ? 'Making a dashboard…' : null}
+          busyLabel={newDoc.busy ? 'Making a doc…' : newDashboard.busy ? 'Making a dashboard…' : newSheet.busy ? 'Making a spreadsheet…' : null}
           onNewDoc={() => void newDoc.create()}
           onNewDashboard={() => void newDashboard.create()}
           onNewDeck={() => requestNewDeck()}
+          onNewSheet={() => void newSheet.create()}
           onImport={() => requestNewDoc({ folderId: null, onCreated: data.refresh ?? noop, mode: 'import' })}
         />
         {bellOpen && (
@@ -304,16 +307,17 @@ function Sidebar({
           </button>
           <UnfiledNavRow count={mine.length} active={path === '/unfiled'} />
           <NewMenuButton
-            busyLabel={newDoc.busy ? 'Making a doc…' : newDashboard.busy ? 'Making a dashboard…' : null}
+            busyLabel={newDoc.busy ? 'Making a doc…' : newDashboard.busy ? 'Making a dashboard…' : newSheet.busy ? 'Making a spreadsheet…' : null}
             onNewDoc={() => void newDoc.create()}
             onNewDashboard={() => void newDashboard.create()}
             onNewDeck={() => requestNewDeck()}
+            onNewSheet={() => void newSheet.create()}
             onImport={() => requestNewDoc({ folderId: null, onCreated: data.refresh ?? noop, mode: 'import' })}
           />
         </div>
-        {(newDoc.error ?? newDashboard.error) && (
+        {(newDoc.error ?? newDashboard.error ?? newSheet.error) && (
           <p role="alert" className="mx-1 mt-1 rounded-[--radius-sm] bg-danger-wash px-2 py-1.5 text-[12px] text-danger">
-            {newDoc.error ?? newDashboard.error}
+            {newDoc.error ?? newDashboard.error ?? newSheet.error}
           </p>
         )}
 
@@ -384,6 +388,7 @@ function NewMenuButton({
   onNewDoc,
   onNewDashboard,
   onNewDeck,
+  onNewSheet,
   onImport,
 }: {
   compact?: boolean;
@@ -391,6 +396,7 @@ function NewMenuButton({
   onNewDoc: () => void;
   onNewDashboard: () => void;
   onNewDeck: () => void;
+  onNewSheet: () => void;
   onImport: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -453,6 +459,9 @@ function NewMenuButton({
         <MenuItem iconNode={<DeckGlyph />} disabled={busy} onSelect={choose(onNewDeck)}>
           New deck
         </MenuItem>
+        <MenuItem iconNode={<SheetGlyph />} disabled={busy} onSelect={choose(onNewSheet)}>
+          New spreadsheet
+        </MenuItem>
         <MenuSeparator />
         <MenuItem iconNode={<ImportGlyph />} disabled={busy} onSelect={choose(onImport)}>
           Import
@@ -466,6 +475,15 @@ function ImportGlyph() {
   return (
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0 opacity-80">
       <path d="M8 2.5v8M4.75 7.25 8 10.5l3.25-3.25M2.5 10.5v1.75c0 .69.56 1.25 1.25 1.25h8.5c.69 0 1.25-.56 1.25-1.25V10.5" />
+    </svg>
+  );
+}
+
+function SheetGlyph() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0 opacity-80">
+      <rect x="2" y="2.5" width="12" height="11" rx="1.75" />
+      <path d="M2 6h12M2 9.5h12M6.5 6v7.5" />
     </svg>
   );
 }

@@ -73,6 +73,7 @@ import { registerExportRoutes } from './routes/export.js';
 import { registerDashboardRoutes } from './routes/dashboards.js';
 import { composerOf } from '../dashboards/index.js';
 import { registerDeckRoutes } from './routes/decks.js';
+import { registerSheetRoutes } from './routes/sheets.js';
 import { deckComposerOf } from '../decks/index.js';
 import { WorkspaceService } from '../workspaces/service.js';
 import { WorkspaceWebhooks } from '../workspaces/webhooks.js';
@@ -437,6 +438,7 @@ export function createApp({
   registerDocOpsRoutes(app, context);
   registerDashboardRoutes(app, context);
   registerDeckRoutes(app, context);
+  registerSheetRoutes(app, context);
   registerTemplateRoutes(app, context);
   registerImportRoutes(app, context);
   registerExportRoutes(app, context);

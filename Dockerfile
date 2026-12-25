@@ -29,16 +29,18 @@ COPY packages/shared/package.json packages/shared/
 COPY packages/doc/package.json packages/doc/
 COPY packages/dashboard/package.json packages/dashboard/
 COPY packages/deck/package.json packages/deck/
+COPY packages/sheet/package.json packages/sheet/
 COPY packages/server/package.json packages/server/
 COPY packages/web/package.json packages/web/
 COPY packages/cli/package.json packages/cli/
-RUN pnpm install --frozen-lockfile --filter @open-artifact/shared --filter @open-artifact/doc --filter @open-artifact/dashboard --filter @open-artifact/deck --filter @open-artifact/server --filter @open-artifact/web
+RUN pnpm install --frozen-lockfile --filter @open-artifact/shared --filter @open-artifact/doc --filter @open-artifact/dashboard --filter @open-artifact/deck --filter @open-artifact/sheet --filter @open-artifact/server --filter @open-artifact/web
 
 COPY tsconfig.base.json ./
 COPY packages/shared packages/shared
 COPY packages/doc packages/doc
 COPY packages/dashboard packages/dashboard
 COPY packages/deck packages/deck
+COPY packages/sheet packages/sheet
 COPY packages/server packages/server
 COPY packages/web packages/web
 
@@ -49,6 +51,7 @@ RUN pnpm --filter @open-artifact/shared build \
  && pnpm --filter @open-artifact/doc build \
  && pnpm --filter @open-artifact/dashboard build \
  && pnpm --filter @open-artifact/deck build \
+ && pnpm --filter @open-artifact/sheet build \
  && pnpm --filter @open-artifact/web build \
  && pnpm --filter @open-artifact/server build
 
@@ -75,7 +78,7 @@ RUN pnpm --filter @open-artifact/server deploy --prod --legacy /runtime \
       if(realpathSync(p)!==p) throw new Error('shared is still a symlink: '+realpathSync(p)); \
       console.log('runtime node_modules is self-contained');" \
  && node -e "const {realpathSync}=require('fs'); \
-      for (const name of ['shared','doc','dashboard','deck']) { \
+      for (const name of ['shared','doc','dashboard','deck','sheet']) { \
         const real=realpathSync('/runtime/node_modules/@open-artifact/'+name); \
         if(!real.startsWith('/runtime/')) throw new Error(name+' resolves outside the runtime tree: '+real); \
       } \

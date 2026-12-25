@@ -167,3 +167,19 @@ registerView({
   Editor: lazy(() => import('../deck/DeckPage')),
   Reader: lazy(() => import('../deck/DeckReader').then((module) => ({ default: module.DeckReader }))),
 });
+
+registerView({
+  type: 'sheet',
+  letter: 'X',
+  icon: '⊞',
+  label: 'Spreadsheet',
+  live: true,
+  sourceEditing: false,
+  exports: false,
+  templates: false,
+  ai: true,
+  publicDiscussion: false,
+  embeddable: false,
+  Editor: lazy(() => import('../sheet/SheetPage')),
+  Reader: lazy(() => import('../sheet/SheetReader')),
+});

@@ -19,6 +19,7 @@
     "@hono/node-server": "^2.0.11",
     "@open-artifact/dashboard": "workspace:*",
     "@open-artifact/deck": "workspace:*",
+    "@open-artifact/sheet": "workspace:*",
     "@open-artifact/doc": "workspace:*",
     "@open-artifact/shared": "workspace:*",
     "@xmldom/xmldom": "0.8.15",

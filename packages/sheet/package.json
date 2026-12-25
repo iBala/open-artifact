@@ -1,0 +1,33 @@
+{
+  "name": "@open-artifact/sheet",
+  "version": "0.1.0",
+  "private": true,
+  "license": "SEE LICENSE IN ../../LICENSE",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "development": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@univerjs/core": "^1.7.0",
+    "@univerjs/engine-formula": "^1.7.0",
+    "@univerjs/sheets": "^1.7.0",
+    "@univerjs/sheets-formula": "^1.7.0",
+    "rxjs": "^7.8.2",
+    "yjs": "13.6.33",
+    "zod": "^4.6.7"
+  }
+}
