@@ -18,6 +18,15 @@ import { withBase } from '../base-path.js';
 import { sheetApi } from './api.js';
 import { useLiveSheet } from './useLiveSheet.js';
 import { SheetCanvas } from './SheetCanvas.js';
+import {
+  buildExternalPasteOps,
+  buildPasteOps,
+  captureClipboard,
+  previewAndBuildSplitOps,
+  type PasteMode,
+  type SheetClipboardPayload,
+  type SplitDelimiterKind,
+} from './clipboard.js';
 import './sheet.css';
 
 const FORMULA_HINTS: { name: string; sig: string }[] = [
@@ -143,6 +152,25 @@ export function SheetWorkspace(props: SheetWorkspaceProps) {
   const [selection, setSelection] = useState<CellRange>({ startRow: 0, startCol: 0, endRow: 0, endCol: 0 });
   const [editing, setEditing] = useState<{ sheetId: string; row: number; col: number; draft: string } | null>(null);
   const [renamingTab, setRenamingTab] = useState<{ id: string; name: string } | null>(null);
+  const [clipboard, setClipboard] = useState<SheetClipboardPayload | null>(null);
+  const [pasteMenuOpen, setPasteMenuOpen] = useState(false);
+  const [splitOpen, setSplitOpen] = useState(false);
+  const [splitDelim, setSplitDelim] = useState<SplitDelimiterKind>('auto');
+  const [splitCustom, setSplitCustom] = useState(',');
+  const [splitTrim, setSplitTrim] = useState(true);
+  const [splitParseTypes, setSplitParseTypes] = useState(true);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
+
+  // Close menus on outside click
+  useEffect(() => {
+    if (!pasteMenuOpen && !ctxMenu) return;
+    const close = () => {
+      setPasteMenuOpen(false);
+      setCtxMenu(null);
+    };
+    window.addEventListener('mousedown', close);
+    return () => window.removeEventListener('mousedown', close);
+  }, [pasteMenuOpen, ctxMenu]);
 
   const sheet = live.workbook.sheets.find((s) => s.id === activeSheetId) ?? live.workbook.sheets[0]!;
   useEffect(() => {
@@ -282,6 +310,61 @@ export function SheetWorkspace(props: SheetWorkspaceProps) {
     [live],
   );
 
+  const handleCopy = useCallback(
+    (cut: boolean) => {
+      const payload = captureClipboard(live.workbook, sheet, evalSheet, selection, cut);
+      setClipboard(payload);
+      void navigator.clipboard?.writeText(payload.tsv).catch(() => undefined);
+    },
+    [live.workbook, sheet, evalSheet, selection],
+  );
+
+  const handlePaste = useCallback(
+    async (mode: PasteMode) => {
+      if (!canEdit) return;
+      let osText: string | null = null;
+      try {
+        osText = (await navigator.clipboard?.readText()) ?? null;
+      } catch {
+        osText = null;
+      }
+
+      const useInternal = clipboard !== null && (osText === null || osText === clipboard.tsv);
+      if (useInternal && clipboard) {
+        const { ops, pastedRange } = buildPasteOps(clipboard, sheet.id, active.row, active.col, mode);
+        if (ops.length > 0) {
+          void live.runOps(ops);
+          handleSelect({ row: pastedRange.startRow, col: pastedRange.startCol }, pastedRange);
+        }
+        if (clipboard.cut && mode !== 'format') setClipboard(null);
+        return;
+      }
+
+      if (osText) {
+        const { ops, pastedRange } = buildExternalPasteOps(osText, sheet.id, active.row, active.col, mode);
+        if (ops.length > 0) {
+          void live.runOps(ops);
+          handleSelect({ row: pastedRange.startRow, col: pastedRange.startCol }, pastedRange);
+        }
+      }
+    },
+    [canEdit, clipboard, sheet.id, active.row, active.col, live, handleSelect],
+  );
+
+  const splitPlan = useMemo(() => {
+    if (!splitOpen) return null;
+    return previewAndBuildSplitOps(sheet, evalSheet, selection, splitDelim, splitCustom, {
+      trim: splitTrim,
+      parseTypes: splitParseTypes,
+    });
+  }, [splitOpen, sheet, evalSheet, selection, splitDelim, splitCustom, splitTrim, splitParseTypes]);
+
+  const applySplitText = useCallback(() => {
+    if (!canEdit || !splitPlan || splitPlan.ops.length === 0) return;
+    void live.runOps(splitPlan.ops);
+    setSplitOpen(false);
+  }, [canEdit, splitPlan, live]);
+
   // Selection quick stats (Sum / Avg / Count)
   const stats = useMemo(() => {
     const nums: number[] = [];
@@ -320,6 +403,189 @@ export function SheetWorkspace(props: SheetWorkspaceProps) {
       <div className="oa-sheet-toolbar">
         {canEdit && (
           <>
+            <button
+              type="button"
+              className="oa-sheet-tbtn"
+              disabled={!live.canUndo}
+              onClick={live.undo}
+              title="Undo (⌘Z)"
+              aria-label="Undo"
+            >
+              ↶
+            </button>
+            <button
+              type="button"
+              className="oa-sheet-tbtn"
+              disabled={!live.canRedo}
+              onClick={live.redo}
+              title="Redo (⌘⇧Z)"
+              aria-label="Redo"
+            >
+              ↷
+            </button>
+            <span className="oa-sheet-sep" />
+            <div className="oa-sheet-pop-wrap" onMouseDown={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                className="oa-sheet-tbtn"
+                data-active={pasteMenuOpen}
+                onClick={() => {
+                  setPasteMenuOpen((v) => !v);
+                  setSplitOpen(false);
+                }}
+                title="Paste options (⌘V / ⌘⇧V)"
+              >
+                Paste ▾
+              </button>
+              {pasteMenuOpen && (
+                <div className="oa-sheet-menu" role="menu">
+                  <button
+                    type="button"
+                    className="oa-sheet-menu-item"
+                    onClick={() => {
+                      setPasteMenuOpen(false);
+                      void handlePaste('all');
+                    }}
+                  >
+                    <span>Paste (formulas &amp; formatting)</span>
+                    <span className="oa-sheet-menu-kbd">⌘V</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="oa-sheet-menu-item"
+                    onClick={() => {
+                      setPasteMenuOpen(false);
+                      void handlePaste('values');
+                    }}
+                  >
+                    <span>Paste values only</span>
+                    <span className="oa-sheet-menu-kbd">⌘⇧V</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="oa-sheet-menu-item"
+                    onClick={() => {
+                      setPasteMenuOpen(false);
+                      void handlePaste('formulas');
+                    }}
+                  >
+                    <span>Paste formulas only</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="oa-sheet-menu-item"
+                    onClick={() => {
+                      setPasteMenuOpen(false);
+                      void handlePaste('format');
+                    }}
+                  >
+                    <span>Paste formatting only</span>
+                  </button>
+                </div>
+              )}
+            </div>
+            <div className="oa-sheet-pop-wrap" onMouseDown={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                className="oa-sheet-tbtn"
+                data-active={splitOpen}
+                onClick={() => {
+                  setSplitOpen((v) => !v);
+                  setPasteMenuOpen(false);
+                }}
+                title="Split text in selected column into multiple columns"
+              >
+                Split text
+              </button>
+              {splitOpen && splitPlan && (
+                <div className="oa-sheet-split-pop" role="dialog" aria-label="Split text to columns">
+                  <div className="oa-sheet-split-head">
+                    <span>Split text to columns</span>
+                    <button type="button" className="oa-sheet-tbtn" onClick={() => setSplitOpen(false)}>
+                      ×
+                    </button>
+                  </div>
+                  <label className="oa-sheet-split-row">
+                    <span>Separator</span>
+                    <select
+                      className="oa-sheet-split-select"
+                      value={splitDelim}
+                      onChange={(e) => setSplitDelim(e.target.value as SplitDelimiterKind)}
+                    >
+                      <option value="auto">Detect automatically ({splitPlan.detectedLabel})</option>
+                      <option value="comma">Comma (,)</option>
+                      <option value="tab">Tab</option>
+                      <option value="semicolon">Semicolon (;)</option>
+                      <option value="pipe">Pipe (|)</option>
+                      <option value="space">Space</option>
+                      <option value="custom">Custom…</option>
+                    </select>
+                  </label>
+                  {splitDelim === 'custom' && (
+                    <label className="oa-sheet-split-row">
+                      <span>Custom separator</span>
+                      <input
+                        className="oa-sheet-split-input"
+                        value={splitCustom}
+                        onChange={(e) => setSplitCustom(e.target.value)}
+                        placeholder="e.g. - or / or :"
+                      />
+                    </label>
+                  )}
+                  <div className="oa-sheet-split-opts">
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={splitTrim}
+                        onChange={(e) => setSplitTrim(e.target.checked)}
+                      />{' '}
+                      Trim spaces
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={splitParseTypes}
+                        onChange={(e) => setSplitParseTypes(e.target.checked)}
+                      />{' '}
+                      Parse numbers
+                    </label>
+                  </div>
+                  {splitPlan.preview.length > 0 ? (
+                    <div className="oa-sheet-split-preview">
+                      <table>
+                        <tbody>
+                          {splitPlan.preview.map((row, ri) => (
+                            <tr key={ri}>
+                              {row.map((cell, ci) => (
+                                <td key={ci}>{cell}</td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <div className="oa-sheet-split-empty">Select cells containing text to split.</div>
+                  )}
+                  <div className="oa-sheet-split-foot">
+                    <span className="oa-dpage-muted">
+                      {splitPlan.maxCols > 1
+                        ? `Splits into up to ${splitPlan.maxCols} columns`
+                        : 'No split found for this separator'}
+                    </span>
+                    <button
+                      type="button"
+                      className="oa-sheet-split-apply"
+                      disabled={splitPlan.ops.length === 0 || splitPlan.maxCols <= 1}
+                      onClick={applySplitText}
+                    >
+                      Split
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+            <span className="oa-sheet-sep" />
             <button
               type="button"
               className="oa-sheet-tbtn"
@@ -566,14 +832,128 @@ export function SheetWorkspace(props: SheetWorkspaceProps) {
         selection={selection}
         active={active}
         editing={editing}
+        copiedRange={clipboard && clipboard.sourceSheetId === sheet.id ? clipboard.range : null}
         onSelect={handleSelect}
         onStartEdit={startEdit}
         onChangeDraft={(draft) => setEditing((cur) => (cur ? { ...cur, draft } : null))}
         onEditorKeyDown={handleAutocompleteKeyDown}
         onCommitEdit={commitEdit}
         onCancelEdit={() => setEditing(null)}
+        onUndo={live.undo}
+        onRedo={live.redo}
+        onCopy={handleCopy}
+        onPaste={(mode) => {
+          void handlePaste(mode);
+        }}
+        onClearClipboard={() => setClipboard(null)}
+        onContextMenu={(pos) => {
+          setPasteMenuOpen(false);
+          setCtxMenu(pos);
+        }}
         onOps={applyOps}
       />
+
+      {ctxMenu && (
+        <div
+          className="oa-sheet-menu oa-sheet-ctx"
+          role="menu"
+          style={{ left: Math.min(ctxMenu.x, window.innerWidth - 240), top: Math.min(ctxMenu.y, window.innerHeight - 280) }}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            className="oa-sheet-menu-item"
+            onClick={() => {
+              setCtxMenu(null);
+              handleCopy(false);
+            }}
+          >
+            <span>Copy</span>
+            <span className="oa-sheet-menu-kbd">⌘C</span>
+          </button>
+          {canEdit && (
+            <>
+              <button
+                type="button"
+                className="oa-sheet-menu-item"
+                onClick={() => {
+                  setCtxMenu(null);
+                  handleCopy(true);
+                }}
+              >
+                <span>Cut</span>
+                <span className="oa-sheet-menu-kbd">⌘X</span>
+              </button>
+              <div className="oa-sheet-menu-div" />
+              <button
+                type="button"
+                className="oa-sheet-menu-item"
+                onClick={() => {
+                  setCtxMenu(null);
+                  void handlePaste('all');
+                }}
+              >
+                <span>Paste (formulas &amp; formatting)</span>
+                <span className="oa-sheet-menu-kbd">⌘V</span>
+              </button>
+              <button
+                type="button"
+                className="oa-sheet-menu-item"
+                onClick={() => {
+                  setCtxMenu(null);
+                  void handlePaste('values');
+                }}
+              >
+                <span>Paste values only</span>
+                <span className="oa-sheet-menu-kbd">⌘⇧V</span>
+              </button>
+              <button
+                type="button"
+                className="oa-sheet-menu-item"
+                onClick={() => {
+                  setCtxMenu(null);
+                  void handlePaste('formulas');
+                }}
+              >
+                <span>Paste formulas only</span>
+              </button>
+              <button
+                type="button"
+                className="oa-sheet-menu-item"
+                onClick={() => {
+                  setCtxMenu(null);
+                  void handlePaste('format');
+                }}
+              >
+                <span>Paste formatting only</span>
+              </button>
+              <div className="oa-sheet-menu-div" />
+              <button
+                type="button"
+                className="oa-sheet-menu-item"
+                onClick={() => {
+                  setCtxMenu(null);
+                  setSplitOpen(true);
+                }}
+              >
+                <span>Split text to columns…</span>
+              </button>
+              <button
+                type="button"
+                className="oa-sheet-menu-item"
+                onClick={() => {
+                  setCtxMenu(null);
+                  const range = `${coordToA1(selection.startRow, selection.startCol)}:${coordToA1(selection.endRow, selection.endCol)}`;
+                  applyOps([{ op: 'clear_range', sheet: sheet.id, range }]);
+                }}
+              >
+                <span>Clear cells</span>
+                <span className="oa-sheet-menu-kbd">⌫</span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
 
       {/* Bottom multi-sheet tabs & quick stats */}
       <div className="oa-sheet-bottom">

@@ -3,7 +3,9 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import * as Y from 'yjs';
 import {
+  YKEY_WORKBOOK,
   applySheetOps,
   emptyWorkbook,
   evaluateWorkbook,
@@ -52,6 +54,9 @@ export function useLiveSheet({
   const [calculating, setCalculating] = useState(false);
   const [cursors, setCursors] = useState<RemoteCursor[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
+  const undoMgrRef = useRef<Y.UndoManager | null>(null);
   const calcSeq = useRef(0);
   const skipNextCalc = useRef(false);
 
@@ -88,9 +93,39 @@ export function useLiveSheet({
       .catch(() => undefined);
   }, [artifactId]);
 
-  // Sync Y.Doc updates into React workbook state
+  // Sync Y.Doc updates into React workbook state + attach per-user Y.UndoManager
   const ydoc = liveEnabled ? (live?.ydoc ?? null) : null;
   const synced = liveEnabled ? (live?.synced ?? false) : false;
+
+  useEffect(() => {
+    if (!ydoc) {
+      undoMgrRef.current = null;
+      setCanUndo(false);
+      setCanRedo(false);
+      return;
+    }
+    const um = new Y.UndoManager(ydoc.getMap(YKEY_WORKBOOK), {
+      trackedOrigins: new Set(['local']),
+      captureTimeout: 0,
+    });
+    undoMgrRef.current = um;
+    const syncStack = () => {
+      setCanUndo(um.canUndo());
+      setCanRedo(um.canRedo());
+    };
+    um.on('stack-item-added', syncStack);
+    um.on('stack-item-popped', syncStack);
+    um.on('stack-cleared', syncStack);
+    syncStack();
+    return () => {
+      um.off('stack-item-added', syncStack);
+      um.off('stack-item-popped', syncStack);
+      um.off('stack-cleared', syncStack);
+      um.destroy();
+      if (undoMgrRef.current === um) undoMgrRef.current = null;
+    };
+  }, [ydoc]);
+
   useEffect(() => {
     if (!ydoc) return;
     const read = () => {
@@ -101,6 +136,16 @@ export function useLiveSheet({
     if (synced) read();
     return () => ydoc.off('update', read);
   }, [ydoc, synced]);
+
+  const undo = useCallback(() => {
+    if (!canEdit) return;
+    undoMgrRef.current?.undo();
+  }, [canEdit]);
+
+  const redo = useCallback(() => {
+    if (!canEdit) return;
+    undoMgrRef.current?.redo();
+  }, [canEdit]);
 
   // Presence & remote cursors
   useEffect(() => {
@@ -161,6 +206,7 @@ export function useLiveSheet({
 
       // Cell/format edits apply locally at 0ms over Yjs!
       const res = applySheetOps(live.ydoc, ops, { origin: 'local' });
+      undoMgrRef.current?.stopCapturing();
       if (!res.ok) {
         setNotice(res.errors.map((e) => e.message).join('; '));
       } else {
@@ -180,5 +226,9 @@ export function useLiveSheet({
     dismissNotice: () => setNotice(null),
     runOps,
     broadcastCursor,
+    undo,
+    redo,
+    canUndo,
+    canRedo,
   };
 }

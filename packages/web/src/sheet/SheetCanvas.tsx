@@ -20,6 +20,7 @@ import {
   type SheetWorkbook,
 } from '@open-artifact/sheet';
 import type { RemoteCursor } from './useLiveSheet.js';
+import type { PasteMode } from './clipboard.js';
 
 const ROW_HEADER_W = 46;
 const COL_HEADER_H = 26;
@@ -35,6 +36,7 @@ export interface SheetCanvasProps {
   selection: CellRange;
   active: { row: number; col: number };
   editing: { sheetId: string; row: number; col: number; draft: string } | null;
+  copiedRange?: CellRange | null;
   onSelect: (active: { row: number; col: number }, selection: CellRange) => void;
   onStartEdit: (row: number, col: number, initialDraft?: string) => void;
   onChangeDraft: (draft: string) => void;
@@ -42,20 +44,13 @@ export interface SheetCanvasProps {
   onEditorKeyDown?: (e: React.KeyboardEvent) => boolean;
   onCommitEdit: (move?: { dRow: number; dCol: number }) => void;
   onCancelEdit: () => void;
+  onUndo?: () => void;
+  onRedo?: () => void;
+  onCopy?: (cut: boolean) => void;
+  onPaste?: (mode: PasteMode) => void;
+  onClearClipboard?: () => void;
+  onContextMenu?: (pos: { x: number; y: number }) => void;
   onOps: (ops: SheetOp[]) => void;
-}
-
-function parseRawInput(input: string): string | number | boolean | null {
-  const trimmed = input.trim();
-  if (trimmed === '') return null;
-  if (trimmed.startsWith('=')) return trimmed;
-  if (trimmed.toUpperCase() === 'TRUE') return true;
-  if (trimmed.toUpperCase() === 'FALSE') return false;
-  if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
-    const n = Number(trimmed);
-    if (Number.isFinite(n)) return n;
-  }
-  return input;
 }
 
 function isFormulaExpectingRef(draft: string): boolean {
@@ -83,12 +78,19 @@ export function SheetCanvas(props: SheetCanvasProps) {
     selection,
     active,
     editing,
+    copiedRange,
     onSelect,
     onStartEdit,
     onChangeDraft,
     onEditorKeyDown,
     onCommitEdit,
     onCancelEdit,
+    onUndo,
+    onRedo,
+    onCopy,
+    onPaste,
+    onClearClipboard,
+    onContextMenu,
     onOps,
   } = props;
 
@@ -455,6 +457,22 @@ export function SheetCanvas(props: SheetCanvasProps) {
       ctx.restore();
     }
 
+    // Copied range highlight (dashed accent border, like Excel/Sheets)
+    if (copiedRange) {
+      const c1 = cellRectOnScreen(copiedRange.startRow, copiedRange.startCol);
+      const c2 = cellRectOnScreen(copiedRange.endRow, copiedRange.endCol);
+      const cx = Math.min(c1.x, c2.x);
+      const cy = Math.min(c1.y, c2.y);
+      const cw = Math.max(c1.x + c1.w, c2.x + c2.w) - cx;
+      const ch = Math.max(c1.y + c1.h, c2.y + c2.h) - cy;
+      ctx.save();
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 3]);
+      ctx.strokeRect(cx + 0.5, cy + 0.5, cw - 1, ch - 1);
+      ctx.restore();
+    }
+
     // Formula point-and-click range highlight (dashed amber border)
     if (formulaRefRange) {
       const f1 = cellRectOnScreen(formulaRefRange.startRow, formulaRefRange.startCol);
@@ -547,6 +565,7 @@ export function SheetCanvas(props: SheetCanvasProps) {
     canEdit,
     fillPreview,
     formulaRefRange,
+    copiedRange,
     colWidth,
     rowHeight,
     colOffset,
@@ -733,41 +752,45 @@ export function SheetCanvas(props: SheetCanvasProps) {
     }));
   };
 
-  // Keyboard navigation & clipboard
+  // Keyboard navigation, undo/redo & clipboard
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (editing) return;
     const mod = e.metaKey || e.ctrlKey;
+    const lower = e.key.toLowerCase();
 
-    if (mod && e.key.toLowerCase() === 'c') {
+    if (mod && lower === 'z' && canEdit) {
       e.preventDefault();
-      const rows: string[] = [];
-      for (let r = selection.startRow; r <= selection.endRow; r += 1) {
-        const cols: string[] = [];
-        for (let c = selection.startCol; c <= selection.endCol; c += 1) {
-          const k = cellKey(r, c);
-          const ev = evaluated[k];
-          const raw = sheet.cells[k]?.raw;
-          cols.push(ev?.display ?? (raw !== undefined ? String(raw) : ''));
-        }
-        rows.push(cols.join('\t'));
-      }
-      void navigator.clipboard?.writeText(rows.join('\n'));
+      if (e.shiftKey) onRedo?.();
+      else onUndo?.();
       return;
     }
 
-    if (mod && e.key.toLowerCase() === 'v' && canEdit) {
+    if (mod && lower === 'y' && canEdit) {
       e.preventDefault();
-      void navigator.clipboard?.readText().then((text) => {
-        if (!text) return;
-        const lines = text.replace(/\r\n/g, '\n').split('\n');
-        const cells: Record<string, string | number | boolean | null> = {};
-        lines.forEach((lineStr, dr) => {
-          lineStr.split('\t').forEach((val, dc) => {
-            cells[coordToA1(active.row + dr, active.col + dc)] = parseRawInput(val);
-          });
-        });
-        onOps([{ op: 'set_cells', sheet: sheet.id, cells }]);
-      });
+      onRedo?.();
+      return;
+    }
+
+    if (mod && lower === 'c') {
+      e.preventDefault();
+      onCopy?.(false);
+      return;
+    }
+
+    if (mod && lower === 'x' && canEdit) {
+      e.preventDefault();
+      onCopy?.(true);
+      return;
+    }
+
+    if (mod && lower === 'v' && canEdit) {
+      e.preventDefault();
+      onPaste?.(e.shiftKey ? 'values' : 'all');
+      return;
+    }
+
+    if (e.key === 'Escape') {
+      onClearClipboard?.();
       return;
     }
 
@@ -821,6 +844,25 @@ export function SheetCanvas(props: SheetCanvasProps) {
         ref={canvasRef}
         className="oa-sheet-canvas"
         onMouseDown={onMouseDown}
+        onContextMenu={(e) => {
+          if (!onContextMenu) return;
+          e.preventDefault();
+          const hit = hitTestCell(e.clientX, e.clientY);
+          if (hit && hit.resizeCol === null) {
+            const inside =
+              hit.row >= selection.startRow &&
+              hit.row <= selection.endRow &&
+              hit.col >= selection.startCol &&
+              hit.col <= selection.endCol;
+            if (!inside) {
+              onSelect(
+                { row: hit.row, col: hit.col },
+                { startRow: hit.row, startCol: hit.col, endRow: hit.row, endCol: hit.col },
+              );
+            }
+          }
+          onContextMenu({ x: e.clientX, y: e.clientY });
+        }}
         onDoubleClick={(e) => {
           if (!canEdit) return;
           const hit = hitTestCell(e.clientX, e.clientY);
