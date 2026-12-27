@@ -24,6 +24,7 @@
 
 import { appFetch } from '../transport';
 import { sheetApi } from '../sheet/api';
+import { MoveToFolderButton } from '../components/MoveToFolderButton';
 import { instanceUrl, withBase } from '../base-path';
 import { contentFormatOf } from '@open-artifact/shared';
 // A type's own editor and reader load when one opens, not with the app.
@@ -132,6 +133,7 @@ export function Artifact({ slug }: { slug: string }) {
         {invitePublish && <PublishPill />}
 
         <BarStar id={artifact.id} />
+        <MoveToFolderButton artifactId={artifact.id} isOwner={isOwner} />
 
         {conversation.canComment && !editing && <CommentModeButton mode={commentMode} />}
         <CommentsToggle conversation={conversation} />

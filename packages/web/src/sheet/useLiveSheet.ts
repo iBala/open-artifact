@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as Y from 'yjs';
 import {
-  YKEY_WORKBOOK,
+  YKEYS,
   applySheetOps,
   emptyWorkbook,
   evaluateWorkbook,
@@ -104,10 +104,18 @@ export function useLiveSheet({
       setCanRedo(false);
       return;
     }
-    const um = new Y.UndoManager(ydoc.getMap(YKEY_WORKBOOK), {
-      trackedOrigins: new Set(['local']),
-      captureTimeout: 0,
-    });
+    const um = new Y.UndoManager(
+      [
+        ydoc.getMap(YKEYS.meta),
+        ydoc.getMap(YKEYS.styles),
+        ydoc.getArray(YKEYS.sheetOrder),
+        ydoc.getMap(YKEYS.sheets),
+      ],
+      {
+        trackedOrigins: new Set(['local']),
+        captureTimeout: 0,
+      },
+    );
     undoMgrRef.current = um;
     const syncStack = () => {
       setCanUndo(um.canUndo());

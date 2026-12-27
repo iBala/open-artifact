@@ -98,4 +98,63 @@ describe('@open-artifact/sheet', () => {
     expect(inserted.ok).toBe(true);
     expect(inserted.workbook.sheets[1]!.cells['4:3']!.raw).toBe('=SUMIFS(D3:D4,A3:A4,"India")');
   }, 15_000);
+
+  it('merges concurrent human + agent cell edits losslessly and isolates per-user Undo', async () => {
+    const Y = await import('yjs');
+    const { YKEYS } = await import('../src/ydoc.js');
+
+    // Seed shared base workbook on server, then clone to Human A and Agent/Human B
+    const serverDoc = workbookToYDoc(emptyWorkbook('Q1 Model'));
+    const baseState = Y.encodeStateAsUpdate(serverDoc);
+
+    const humanDoc = new Y.Doc();
+    const agentDoc = new Y.Doc();
+    Y.applyUpdate(humanDoc, baseState);
+    Y.applyUpdate(agentDoc, baseState);
+
+    // Attach per-user UndoManager on Human A's doc (tracks only 'local' origin)
+    const humanUndo = new Y.UndoManager(
+      [
+        humanDoc.getMap(YKEYS.meta),
+        humanDoc.getMap(YKEYS.styles),
+        humanDoc.getArray(YKEYS.sheetOrder),
+        humanDoc.getMap(YKEYS.sheets),
+      ],
+      { trackedOrigins: new Set(['local']), captureTimeout: 0 },
+    );
+
+    // Concurrent edits BEFORE syncing:
+    // Human A edits A1 and A2; Agent edits B1 and B2 with a formula
+    applySheetOps(humanDoc, [{ op: 'set_cells', sheet: 'sh_1', cells: { A1: 100, A2: 200 } }], { origin: 'local' });
+    humanUndo.stopCapturing();
+
+    applySheetOps(
+      agentDoc,
+      [{ op: 'set_cells', sheet: 'sh_1', cells: { B1: 50, B2: '=A1+A2+B1' } }],
+      { origin: 'server:ops' },
+    );
+
+    // Exchange Yjs updates bidirectionally (simulating WebSocket sync)
+    const humanDelta = Y.encodeStateAsUpdate(humanDoc);
+    const agentDelta = Y.encodeStateAsUpdate(agentDoc);
+    Y.applyUpdate(humanDoc, agentDelta, 'remote');
+    Y.applyUpdate(agentDoc, humanDelta, 'remote');
+
+    // Both converge with ALL 4 cells intact — zero clobbering!
+    const mergedHuman = yDocToWorkbook(humanDoc);
+    const mergedAgent = yDocToWorkbook(agentDoc);
+    expect(mergedHuman.sheets[0]!.cells['0:0']?.raw).toBe(100);
+    expect(mergedHuman.sheets[0]!.cells['1:0']?.raw).toBe(200);
+    expect(mergedHuman.sheets[0]!.cells['0:1']?.raw).toBe(50);
+    expect(mergedHuman.sheets[0]!.cells['1:1']?.raw).toBe('=A1+A2+B1');
+    expect(mergedAgent.sheets[0]!.cells).toEqual(mergedHuman.sheets[0]!.cells);
+
+    // Human A presses Cmd+Z: ONLY Human A's cells (A1, A2) revert; Agent's cells (B1, B2) stay 100% intact!
+    humanUndo.undo();
+    const afterUndo = yDocToWorkbook(humanDoc);
+    expect(afterUndo.sheets[0]!.cells['0:0']).toBeUndefined();
+    expect(afterUndo.sheets[0]!.cells['1:0']).toBeUndefined();
+    expect(afterUndo.sheets[0]!.cells['0:1']?.raw).toBe(50);
+    expect(afterUndo.sheets[0]!.cells['1:1']?.raw).toBe('=A1+A2+B1');
+  });
 });
