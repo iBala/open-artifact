@@ -253,17 +253,8 @@ function Row({
 }) {
   const folders = useFolders();
   const folderId = folders.folderOf(id);
-  const folder = folderId ? folders.listing.folders.find((candidate) => candidate.id === folderId) : undefined;
-  const folderShared = (() => {
-    let cur = folder;
-    const seen = new Set<string>();
-    while (cur && !seen.has(cur.id)) {
-      seen.add(cur.id);
-      if (cur.shared) return true;
-      cur = cur.parentId ? folders.listing.folders.find((f) => f.id === cur!.parentId) : undefined;
-    }
-    return false;
-  })();
+  const folder = folderId ? folders.folderById(folderId) : undefined;
+  const folderShared = folderId ? folders.isFolderShared(folderId) : false;
   const isShared = shared || folderShared;
 
   return (

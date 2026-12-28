@@ -10,7 +10,7 @@
 
 import { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { formatValue, readingOrder, type DataMap, type FilterValue, type FilterValues } from '@open-artifact/dashboard/engine';
-import type { DashboardStructure, Section, StoredFilter, ThemeOverride, Widget } from '@open-artifact/dashboard';
+import type { DashboardStructure, Scalar, Section, StoredFilter, ThemeOverride, Widget } from '@open-artifact/dashboard';
 import type { ComputeClient } from './compute/client';
 import { useComputeClient, useWidgetValues, type WidgetValuesState } from './compute/useWidgetValues';
 import type { DatasetStatus } from './data';
@@ -192,7 +192,18 @@ export function DashboardView(props: DashboardViewProps) {
     [structure.theme, props.workspaceTheme, appTheme, appStyle],
   );
 
-  const filterChoices = useCallback((filter: StoredFilter) => choicesFor(filter, structure.datasets, data), [structure.datasets, data]);
+  const choicesByFilterId = useMemo(() => {
+    const map = new Map<string, Scalar[]>();
+    for (const filter of structure.filters) {
+      map.set(filter.id, choicesFor(filter, structure.datasets, data));
+    }
+    return map;
+  }, [structure.filters, structure.datasets, data]);
+
+  const filterChoices = useCallback(
+    (filter: StoredFilter) => choicesByFilterId.get(filter.id) ?? choicesFor(filter, structure.datasets, data),
+    [choicesByFilterId, structure.datasets, data],
+  );
 
   const context: ViewContext = useMemo(
     () => ({

@@ -6,7 +6,7 @@
  * folder and Delete actions.
  */
 
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { endpoints, type ArtifactSummary } from '../api.js';
 import { TYPE_LETTER } from '../type-letter.js';
 import { Link } from '../router.jsx';
@@ -41,7 +41,10 @@ export function Unfiled({
   if (deleting) lastDeleting.current = deleting;
   const shownDeleting = deleting ?? lastDeleting.current;
 
-  const unfiled = mine.filter((artifact) => folders.folderOf(artifact.id) === null && !artifact.teamspaceId);
+  const unfiled = useMemo(
+    () => mine.filter((artifact) => folders.folderOf(artifact.id) === null && !artifact.teamspaceId),
+    [mine, folders.folderOf],
+  );
   const trimmed = query.trim().toLowerCase();
   const visible = trimmed
     ? unfiled.filter((artifact) => artifact.title.toLowerCase().includes(trimmed))
