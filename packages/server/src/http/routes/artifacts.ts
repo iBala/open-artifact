@@ -78,10 +78,11 @@ export function registerArtifactRoutes(app: Hono<AppEnv>, context: AppContext): 
     const artifact = artifacts.getBySlug(c.req.param('slug'));
     const owner = context.auth.findUserById(artifact.ownerId);
     const facts = readerFacts(c, context, artifact);
-    const principal = c.get('user') ?? null;
+    const caller = callerOf(c);
+    const principal = caller.user;
 
     try {
-      requireAccess(principal, facts, 'view');
+      requireAccess(caller, facts, 'view');
     } catch (error) {
       // A link that asks readers to verify: enough to draw the gate, and none of
       // the content. The title and owner are what the link already announces.
@@ -111,7 +112,7 @@ export function registerArtifactRoutes(app: Hono<AppEnv>, context: AppContext): 
     }
 
     // A read of a verified-only link counts toward the owner's readers log.
-    const readsAsPublic = accessReason(principal, facts) === 'public';
+    const readsAsPublic = accessReason(caller, facts) === 'public';
     const isReader = readsAsPublic && facts.requireVerification === true;
     if (isReader) {
       const email = facts.verifiedReaderEmail ?? principal?.email ?? null;
@@ -121,7 +122,7 @@ export function registerArtifactRoutes(app: Hono<AppEnv>, context: AppContext): 
     const metaOnly = c.req.query('fields') === 'meta';
     const artifactPayload = metaOnly
       ? withUrl(withoutContent(artifact), config.baseUrl)
-      : withUrl({ ...artifact, content: contentFor(artifact, canAccess(principal, facts, 'comment')) }, config.baseUrl);
+      : withUrl({ ...artifact, content: contentFor(artifact, canAccess(caller, facts, 'comment')) }, config.baseUrl);
 
     return c.json({
       ...artifactPayload,
@@ -140,9 +141,9 @@ export function registerArtifactRoutes(app: Hono<AppEnv>, context: AppContext): 
       // to work out. It cannot work it out: seeing who an artifact is shared
       // with is itself something only the owner may do.
       youMay: {
-        comment: canAccess(principal, facts, 'comment'),
-        edit: canAccess(principal, facts, 'edit'),
-        manage: canAccess(principal, facts, 'manage'),
+        comment: canAccess(caller, facts, 'comment'),
+        edit: canAccess(caller, facts, 'edit'),
+        manage: canAccess(caller, facts, 'manage'),
       },
     });
   });

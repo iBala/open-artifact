@@ -22,7 +22,7 @@ import {
   type JSONContent,
 } from '@open-artifact/doc';
 import { canAccess } from '../artifacts/access.js';
-import { requireScope } from '../auth/caller.js';
+import { requireScope, requireTypeGrant } from '../auth/caller.js';
 import { isValidEmail } from '../auth/email-address.js';
 import type { ArtifactDetail } from '../artifacts/service.js';
 import { artifactYdocs, artifacts as artifactsTable, commentThreads } from '../db/schema.js';
@@ -485,15 +485,27 @@ const fileArtifact: McpTool = {
     'or take it out with null. Placing an artifact into a Teamspace shares it with that Teamspace.',
   inputSchema: inputSchemaFor('file_artifact'),
   run(args, ctx) {
+    const caller = callerOfTool(ctx);
     const artifact = resolveArtifact(ctx, requireArgString(args, 'artifact_id'));
-    if (!canAccess(callerOfTool(ctx), ctx.sharing.accessFactsFor(artifact), 'view')) {
+    if (!canAccess(caller, ctx.sharing.accessFactsFor(artifact), 'view')) {
       throw new ApiError('not_found', 'No artifact you can open has that id or link.');
     }
     const server = app(ctx);
     if ('teamspace_id' in args && args.teamspace_id !== undefined) {
+      requireScope(caller, 'artifacts:write');
+      requireTypeGrant(caller, artifact.type, 'write');
       const teamspaceId = args.teamspace_id;
       if (teamspaceId !== null && typeof teamspaceId !== 'string') {
         throw new ApiError('validation_failed', 'teamspace_id must be a Teamspace id from list_folders, or null.');
+      }
+      if (teamspaceId !== null) {
+        const ts = server.teamspaces.get(teamspaceId);
+        if (caller.workspace && ts.workspaceId !== caller.workspace.id) {
+          throw new ApiError('not_found', 'No such teamspace.');
+        }
+        if (ts.autoJoinDomain) {
+          requireScope(caller, 'share:domain');
+        }
       }
       const folderId = args.folder_id === undefined ? null : args.folder_id;
       if (folderId !== null && typeof folderId !== 'string') {
@@ -544,6 +556,8 @@ const createTeamspaceFolder: McpTool = {
   inputSchema: inputSchemaFor('create_teamspace_folder'),
   run(args, ctx) {
     const server = app(ctx);
+    const caller = callerOfTool(ctx);
+    requireScope(caller, 'artifacts:write');
     const teamspaceId = requireArgString(args, 'teamspace_id');
     const name = requireArgString(args, 'name');
     const parentId =
@@ -554,7 +568,7 @@ const createTeamspaceFolder: McpTool = {
           : (() => {
               throw new ApiError('validation_failed', 'parent_id must be a folder id or null.');
             })();
-    const workspaceId = callerOfTool(ctx).workspace?.id;
+    const workspaceId = caller.workspace?.id;
     const ts = server.teamspaces.get(teamspaceId);
     if (workspaceId && ts.workspaceId !== workspaceId) {
       throw new ApiError('not_found', 'No such teamspace.');
@@ -587,11 +601,15 @@ const createTeamspace: McpTool = {
   run(args, ctx) {
     const server = app(ctx);
     const caller = callerOfTool(ctx);
+    requireScope(caller, 'artifacts:write');
     if (caller.via === 'host' || ctx.user.hostId) {
       throw new ApiError('forbidden', 'Host-managed accounts cannot create Teamspaces.');
     }
+    if (args.auto_join_domain !== undefined && args.auto_join_domain !== null && args.auto_join_domain !== '') {
+      requireScope(caller, 'share:domain');
+    }
     const name = requireArgString(args, 'name');
-    const isInstanceAdmin = server.config.adminEmails.includes(ctx.user.email.toLowerCase());
+    // Never elevate MCP tool callers to instance-admin bypass for auto-join domains.
     const created = server.teamspaces.create(
       ctx.user,
       {
@@ -602,7 +620,7 @@ const createTeamspace: McpTool = {
         allowPublic: args.allow_public,
       },
       caller.workspace?.id,
-      isInstanceAdmin,
+      false,
     );
     return textResult(
       JSON.stringify({

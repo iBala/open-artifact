@@ -886,6 +886,7 @@ export class TeamspaceService {
         )
         .all();
       const rootPosition = siblings.reduce((max, s) => Math.max(max, s.position), -1) + 1;
+      const isSourceAdmin = this.roleOf(source.id, actor) === 'admin';
       let movedArtifacts = 0;
 
       this.db.transaction((tx) => {
@@ -897,15 +898,44 @@ export class TeamspaceService {
           .set({ parentId: targetParentId, position: rootPosition, updatedAt: timestamp })
           .where(eq(teamspaceFolders.id, existing.id))
           .run();
-        const res = tx
-          .update(artifacts)
-          .set({
-            teamspaceId: dest.id,
-            ...(dest.allowPublic === 0 ? { isPublic: 0 } : {}),
-          })
-          .where(and(eq(artifacts.teamspaceId, source.id), inArray(artifacts.teamspaceFolderId, subtreeIds)))
-          .run();
-        movedArtifacts = res.changes;
+        if (isSourceAdmin) {
+          const res = tx
+            .update(artifacts)
+            .set({
+              teamspaceId: dest.id,
+              ...(dest.allowPublic === 0 ? { isPublic: 0 } : {}),
+            })
+            .where(and(eq(artifacts.teamspaceId, source.id), inArray(artifacts.teamspaceFolderId, subtreeIds)))
+            .run();
+          movedArtifacts = res.changes;
+        } else {
+          // Non-admin editors may only move their own artifacts into another Teamspace;
+          // other members' artifacts stay safely at the source Teamspace root.
+          const ownRes = tx
+            .update(artifacts)
+            .set({
+              teamspaceId: dest.id,
+              ...(dest.allowPublic === 0 ? { isPublic: 0 } : {}),
+            })
+            .where(
+              and(
+                eq(artifacts.teamspaceId, source.id),
+                eq(artifacts.ownerId, actor.id),
+                inArray(artifacts.teamspaceFolderId, subtreeIds),
+              ),
+            )
+            .run();
+          movedArtifacts = ownRes.changes;
+          tx.update(artifacts)
+            .set({ teamspaceFolderId: null })
+            .where(
+              and(
+                eq(artifacts.teamspaceId, source.id),
+                inArray(artifacts.teamspaceFolderId, subtreeIds),
+              ),
+            )
+            .run();
+        }
       });
 
       return { teamspaceId: dest.id, folderId: existing.id, movedArtifacts };

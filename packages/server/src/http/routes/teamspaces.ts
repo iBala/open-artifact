@@ -20,7 +20,7 @@ import type { AppContext, AppEnv } from '../app.js';
 import { ApiError, notFound } from '../../errors.js';
 import { readJsonObject } from '../body.js';
 import { currentCaller, requireUser } from '../session.js';
-import { requireScope, type Caller } from '../../auth/caller.js';
+import { requireScope, requireTypeGrant, type Caller } from '../../auth/caller.js';
 import { DEFAULT_WORKSPACE_ID } from '../../workspaces/service.js';
 import { teamspaceInviteEmail } from '../../mail/templates.js';
 
@@ -237,8 +237,12 @@ export function registerTeamspaceRoutes(app: Hono<AppEnv>, context: AppContext):
         : typeof body.parentFolderId === 'string'
           ? body.parentFolderId
           : null;
+    const destTs = teamspaces.find(body.teamspaceId.trim());
+    if (!destTs || destTs.workspaceId !== workspaceIdOf(caller)) {
+      throw notFound('teamspace');
+    }
     const moved = teamspaces.movePersonalFolderToTeamspace(c.req.param('id'), caller.user, {
-      teamspaceId: body.teamspaceId.trim(),
+      teamspaceId: destTs.id,
       parentFolderId,
     });
     context.realtime.revalidate();
@@ -268,7 +272,18 @@ export function registerTeamspaceRoutes(app: Hono<AppEnv>, context: AppContext):
         : typeof body.folderId === 'string'
           ? body.folderId
           : null;
-    const moved = teamspaces.moveArtifact(c.req.param('id'), caller.user, { teamspaceId, folderId });
+    const artifact = context.artifacts.get(c.req.param('id'));
+    if (caller.workspace && context.artifacts.workspaceOf(artifact.id) !== caller.workspace.id) {
+      throw notFound('artifact');
+    }
+    requireTypeGrant(caller, artifact.type, 'write');
+    if (teamspaceId !== null) {
+      const destTs = teamspaces.find(teamspaceId);
+      if (!destTs || destTs.workspaceId !== workspaceIdOf(caller)) {
+        throw notFound('teamspace');
+      }
+    }
+    const moved = teamspaces.moveArtifact(artifact.id, caller.user, { teamspaceId, folderId });
     context.realtime.revalidate();
     return c.json(moved);
   });
