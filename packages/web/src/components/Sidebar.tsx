@@ -116,11 +116,32 @@ function Sidebar({
   const { user } = useAccount();
   const stars = useStars();
   const folders = useFolders();
-  const newDoc = useNewDoc(data.refresh ?? noop);
-  const newDashboard = useNewDashboard(data.refresh ?? noop);
-  const newSheet = useNewSheet(data.refresh ?? noop);
+  const notifyArtifactsChanged = () => {
+    window.dispatchEvent(new CustomEvent('oa:artifacts-changed'));
+  };
+  const newDoc = useNewDoc(notifyArtifactsChanged);
+  const newDashboard = useNewDashboard(notifyArtifactsChanged);
+  const newSheet = useNewSheet(notifyArtifactsChanged);
   const [deleting, setDeleting] = useState<ArtifactSummary | null>(null);
   const [bellOpen, setBellOpen] = useState(false);
+  const [refreshVersion, setRefreshVersion] = useState(0);
+
+  // Single coalesced listener for sidebar-wide refreshes (shared folders,
+  // page tree, teamspaces) so mutations trigger 1 clean refresh and clicking
+  // between artifacts triggers 0 sidebar refetches.
+  useEffect(() => {
+    let queued = false;
+    const onArtifactsChanged = () => {
+      if (queued) return;
+      queued = true;
+      queueMicrotask(() => {
+        queued = false;
+        setRefreshVersion((v) => v + 1);
+      });
+    };
+    window.addEventListener('oa:artifacts-changed', onArtifactsChanged);
+    return () => window.removeEventListener('oa:artifacts-changed', onArtifactsChanged);
+  }, []);
   const openNotificationArtifact = (slug: string, threadId: string | null) => {
     navigate(threadId ? `/a/${slug}?thread=${threadId}` : `/a/${slug}`);
   };
@@ -155,7 +176,7 @@ function Sidebar({
 
   // Folders other people shared with you. What is in them lives there, not
   // also in "Shared with you" below.
-  const sharedFolders = useSharedFolders(`${path}:${data.shared.length}`);
+  const sharedFolders = useSharedFolders(String(refreshVersion));
   const inSharedFolder = new Set((sharedFolders?.items ?? []).map((item) => item.artifactId));
   for (const artifact of sharedFolders?.artifacts ?? []) {
     if (!known.has(artifact.id)) {
@@ -168,7 +189,7 @@ function Sidebar({
   const starred = [...known.values()].filter((entry) => stars.isStarred(entry.artifact.id));
 
   // Sub-pages sit under their doc, wherever that is.
-  const tree = usePageTree(`${path}:${data.mine.length}:${data.shared.length}`);
+  const tree = usePageTree(refreshVersion);
   const nested = nestedIds(tree);
 
   // A filed artifact lives in its folder or Teamspace; the lists below hold the rest.
@@ -226,7 +247,7 @@ function Sidebar({
           onNewDashboard={() => void newDashboard.create()}
           onNewDeck={() => requestNewDeck()}
           onNewSheet={() => void newSheet.create()}
-          onImport={() => requestNewDoc({ folderId: null, onCreated: data.refresh ?? noop, mode: 'import' })}
+          onImport={() => requestNewDoc({ folderId: null, onCreated: noop, mode: 'import' })}
         />
         {bellOpen && (
           <NotificationsPanel
@@ -312,7 +333,7 @@ function Sidebar({
             onNewDashboard={() => void newDashboard.create()}
             onNewDeck={() => requestNewDeck()}
             onNewSheet={() => void newSheet.create()}
-            onImport={() => requestNewDoc({ folderId: null, onCreated: data.refresh ?? noop, mode: 'import' })}
+            onImport={() => requestNewDoc({ folderId: null, onCreated: noop, mode: 'import' })}
           />
         </div>
         {(newDoc.error ?? newDashboard.error ?? newSheet.error) && (
@@ -333,11 +354,8 @@ function Sidebar({
         )}
 
         <TeamspacesSection
-          refreshKey={`${path}:${data.mine.length}:${data.shared.length}`}
-          onChanged={() => {
-            data.refresh?.();
-            window.dispatchEvent(new CustomEvent('oa:artifacts-changed'));
-          }}
+          refreshKey={String(refreshVersion)}
+          onChanged={notifyArtifactsChanged}
           renderArtifact={(artifact, depth) => row(artifact, { depth })}
         />
 
@@ -371,8 +389,7 @@ function Sidebar({
         onClose={() => setDeleting(null)}
         onDeleted={(removed) => {
           setDeleting(null);
-          data.refresh?.();
-          window.dispatchEvent(new CustomEvent('oa:artifacts-changed'));
+          notifyArtifactsChanged();
           if (path === `/a/${removed.slug}`) navigate('/');
         }}
       />

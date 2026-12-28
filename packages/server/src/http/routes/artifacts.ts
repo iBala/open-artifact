@@ -118,8 +118,13 @@ export function registerArtifactRoutes(app: Hono<AppEnv>, context: AppContext): 
       if (email) context.readers.recordOpen(artifact.id, email.toLowerCase());
     }
 
+    const metaOnly = c.req.query('fields') === 'meta';
+    const artifactPayload = metaOnly
+      ? withUrl(withoutContent(artifact), config.baseUrl)
+      : withUrl({ ...artifact, content: contentFor(artifact, canAccess(principal, facts, 'comment')) }, config.baseUrl);
+
     return c.json({
-      ...withUrl({ ...artifact, content: contentFor(artifact, canAccess(principal, facts, 'comment')) }, config.baseUrl),
+      ...artifactPayload,
       // How this reader should be shown it. Copy discouragement applies to
       // everybody but the owner and the people it is shared with.
       reading: {
@@ -248,6 +253,12 @@ function withUrl<T extends ArtifactSummary | ArtifactDetail>(
   baseUrl: string,
 ): T & { url: string } {
   return { ...artifact, url: `${baseUrl}/a/${artifact.slug}` };
+}
+
+function withoutContent(artifact: ArtifactDetail): ArtifactSummary {
+  const copy: Partial<ArtifactDetail> = { ...artifact };
+  delete copy.content;
+  return copy as ArtifactSummary;
 }
 
 function requireString(body: Record<string, unknown>, field: string): string {

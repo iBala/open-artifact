@@ -33,11 +33,28 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, resolve, extname, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { brotliCompress, gzip, constants as zlibConstants } from 'node:zlib';
 import type { Hono } from 'hono';
-import type { AppContext, AppEnv } from '../app.js';
+import { selectEncoding, type AppContext, type AppEnv } from '../app.js';
 import { previewFor, applyPreview } from '../link-preview.js';
 import { readSessionCookie } from '../cookies.js';
 import { nowIso } from '../../time.js';
+
+const brotliAsync = promisify(brotliCompress);
+const gzipAsync = promisify(gzip);
+
+const MAX_CACHED_ASSETS = 128;
+const ASSET_COMPRESS_MIN_BYTES = 1024;
+const COMPRESSIBLE_ASSET_EXTS = new Set(['.js', '.css', '.svg', '.json', '.map']);
+
+interface CachedAsset {
+  raw: Buffer;
+  contentType: string;
+  compressible: boolean;
+  br?: Buffer;
+  gzip?: Buffer;
+}
 
 const PUBLIC_DIR = resolve(fileURLToPath(new URL('../../../public', import.meta.url)));
 
@@ -125,6 +142,33 @@ export function registerWebAppRoutes(app: Hono<AppEnv>, context: AppContext): vo
   const shell = readFileSync(indexPath, 'utf8');
   const hashes = inlineScriptHashes(shell);
   const policy = policyFor(hashes);
+  // Pre-rendered shell cached in memory so HTML routes never touch disk per request.
+  const document = shellUnder(shell, basePath);
+  // Bounded LRU cache for content-hashed /assets/* files and their br/gzip buffers.
+  const immutableAssetCache = new Map<string, CachedAsset>();
+
+  const getCachedImmutableAsset = (requestPath: string): CachedAsset | null => {
+    const hit = immutableAssetCache.get(requestPath);
+    if (hit) {
+      // Refresh LRU recency.
+      immutableAssetCache.delete(requestPath);
+      immutableAssetCache.set(requestPath, hit);
+      return hit;
+    }
+    const loaded = readAsset(requestPath);
+    if (!loaded) return null;
+    const entry: CachedAsset = {
+      raw: loaded.body,
+      contentType: loaded.contentType,
+      compressible: COMPRESSIBLE_ASSET_EXTS.has(extname(requestPath)),
+    };
+    if (immutableAssetCache.size >= MAX_CACHED_ASSETS) {
+      const oldestKey = immutableAssetCache.keys().next().value;
+      if (oldestKey !== undefined) immutableAssetCache.delete(oldestKey);
+    }
+    immutableAssetCache.set(requestPath, entry);
+    return entry;
+  };
 
   app.get('*', async (c, next) => {
     const requestPath = new URL(c.req.url).pathname;
@@ -134,12 +178,50 @@ export function registerWebAppRoutes(app: Hono<AppEnv>, context: AppContext): vo
     // should be told so, not handed HTML to parse.
     if (requestPath.startsWith('/api/')) return next();
 
+    if (requestPath.startsWith('/assets/')) {
+      const entry = getCachedImmutableAsset(requestPath);
+      if (entry) {
+        // Built asset names contain a content hash, so a given URL never changes
+        // what it returns and can be cached hard, including compressed forms.
+        c.header('Cache-Control', 'public, max-age=31536000, immutable');
+        c.header('X-Content-Type-Options', 'nosniff');
+
+        if (entry.compressible && entry.raw.byteLength >= ASSET_COMPRESS_MIN_BYTES) {
+          c.header('Vary', 'Accept-Encoding');
+          const encoding = selectEncoding(c.req.header('Accept-Encoding'));
+          if (encoding === 'br') {
+            entry.br ??= await brotliAsync(entry.raw, {
+              params: {
+                [zlibConstants.BROTLI_PARAM_QUALITY]: 6,
+                [zlibConstants.BROTLI_PARAM_SIZE_HINT]: entry.raw.byteLength,
+              },
+            });
+            return c.body(new Uint8Array(entry.br), 200, {
+              'Content-Type': entry.contentType,
+              'Content-Encoding': 'br',
+              'Content-Length': String(entry.br.byteLength),
+            });
+          }
+          if (encoding === 'gzip') {
+            entry.gzip ??= await gzipAsync(entry.raw, { level: 6 });
+            return c.body(new Uint8Array(entry.gzip), 200, {
+              'Content-Type': entry.contentType,
+              'Content-Encoding': 'gzip',
+              'Content-Length': String(entry.gzip.byteLength),
+            });
+          }
+        }
+
+        return c.body(new Uint8Array(entry.raw), 200, {
+          'Content-Type': entry.contentType,
+          'Content-Length': String(entry.raw.byteLength),
+        });
+      }
+    }
+
     const asset = readAsset(requestPath);
     if (asset) {
-      // Built asset names contain a content hash, so a given URL never changes
-      // what it returns and can be cached hard.
-      const immutable = requestPath.startsWith('/assets/');
-      c.header('Cache-Control', immutable ? 'public, max-age=31536000, immutable' : 'no-cache');
+      c.header('Cache-Control', 'no-cache');
       c.header('X-Content-Type-Options', 'nosniff');
       return c.body(new Uint8Array(asset.body), 200, { 'Content-Type': asset.contentType });
     }
@@ -148,8 +230,6 @@ export function registerWebAppRoutes(app: Hono<AppEnv>, context: AppContext): vo
     c.header('Cache-Control', 'no-cache');
     c.header('X-Content-Type-Options', 'nosniff');
     c.header('Content-Security-Policy', policy);
-
-    const document = shellUnder(readFileSync(indexPath, 'utf8'), basePath);
 
     // The embed view: the same app, framed by a host. Who may frame it, and
     // whom it may talk to over postMessage, are the registered origins of the
