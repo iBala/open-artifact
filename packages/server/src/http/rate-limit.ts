@@ -40,6 +40,8 @@ export interface RateLimit {
  * twice its allowance once in a while. That is not a problem worth the extra
  * moving parts, and the limits below are set with it in mind.
  */
+const MAX_WINDOWS_KEYS = 100_000;
+
 class Windows {
   private readonly counts = new Map<string, { count: number; resetsAt: number }>();
   private lastSweep = 0;
@@ -50,6 +52,13 @@ class Windows {
 
     const existing = this.counts.get(key);
     if (!existing || existing.resetsAt <= now) {
+      if (!existing && this.counts.size >= MAX_WINDOWS_KEYS) {
+        this.sweep(now, true);
+        if (this.counts.size >= MAX_WINDOWS_KEYS) {
+          const oldest = this.counts.keys().next().value;
+          if (oldest !== undefined) this.counts.delete(oldest);
+        }
+      }
       this.counts.set(key, { count: 1, resetsAt: now + limit.windowSeconds * 1000 });
       return null;
     }
@@ -69,8 +78,8 @@ class Windows {
    * ever tried. Sweeping on a timer would keep the process awake; sweeping on
    * use costs nothing when nothing is happening.
    */
-  private sweep(now: number): void {
-    if (now - this.lastSweep < 60_000) return;
+  private sweep(now: number, force = false): void {
+    if (!force && now - this.lastSweep < 60_000) return;
     this.lastSweep = now;
 
     for (const [key, entry] of this.counts) {
@@ -138,18 +147,43 @@ export interface RateLimitOptions extends RateLimit {
   bucket: string;
 }
 
+function trustedProxyHops(): number {
+  const raw = process.env.TRUST_PROXY?.trim().toLowerCase();
+  if (!raw || raw === 'false' || raw === '0') return 0;
+  if (raw === 'true') return 1;
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : 0;
+}
+
 /**
  * Who a request came from.
  *
- * Behind a reverse proxy the socket address is always the proxy, so the
- * forwarded header is what identifies the caller. That header is trivially
- * forged by anybody talking to this server directly, which is why it is only
- * ever used for rate limiting and never for anything that grants access.
+ * Uses the socket peer address by default so clients cannot bypass rate limits
+ * by forging X-Forwarded-For. When TRUST_PROXY is enabled (e.g. "true", "1",
+ * or a hop count behind reverse proxies), uses the rightmost untrusted hop in
+ * X-Forwarded-For (or X-Real-IP), never the client-spoofable leftmost entry.
  */
-export function addressOf(c: { req: { header: (name: string) => string | undefined } }): string {
-  const forwarded = c.req.header('x-forwarded-for');
-  if (forwarded) return forwarded.split(',')[0]?.trim() ?? 'unknown';
-  return c.req.header('x-real-ip') ?? 'unknown';
+export function addressOf(c: {
+  req: { header: (name: string) => string | undefined };
+  env?: unknown;
+}): string {
+  const hops = trustedProxyHops();
+  if (hops > 0) {
+    const forwarded = c.req.header('x-forwarded-for');
+    if (forwarded) {
+      const parts = forwarded
+        .split(',')
+        .map((part) => part.trim())
+        .filter((part) => part.length > 0);
+      if (parts.length > 0) {
+        return parts[Math.max(0, parts.length - hops)] ?? 'unknown';
+      }
+    }
+    const realIp = c.req.header('x-real-ip')?.trim();
+    if (realIp) return realIp;
+  }
+  const incoming = (c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined)?.incoming;
+  return incoming?.socket?.remoteAddress ?? 'unknown';
 }
 
 function describe(seconds: number): string {

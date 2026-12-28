@@ -109,7 +109,7 @@ export function applyPreview(shell: string, copy: PreviewCopy, canonicalUrl: str
   const title = escapeHtml(copy.title);
   const description = escapeHtml(copy.description);
 
-  let html = shell.replace(/<title>[\s\S]*?<\/title>/i, `<title>${title}</title>`);
+  let html = shell.replace(/<title>[\s\S]*?<\/title>/i, () => `<title>${title}</title>`);
   html = replaceMeta(html, 'name', 'description', description);
   html = replaceMeta(html, 'property', 'og:title', title);
   html = replaceMeta(html, 'property', 'og:description', description);
@@ -125,7 +125,7 @@ function replaceMeta(html: string, attribute: 'name' | 'property', key: string, 
   // cross newlines. Anchored on the attribute pair so it can only ever match the
   // one tag it was asked for.
   const pattern = new RegExp(`<meta\\s+${attribute}="${escapeRegExp(key)}"[\\s\\S]*?/>`, 'i');
-  return html.replace(pattern, `<meta ${attribute}="${key}" content="${value}" />`);
+  return html.replace(pattern, () => `<meta ${attribute}="${key}" content="${value}" />`);
 }
 
 function escapeRegExp(text: string): string {
