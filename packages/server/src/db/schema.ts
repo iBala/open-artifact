@@ -9,6 +9,7 @@
  * - Booleans are INTEGER 0/1, which is what SQLite actually stores.
  */
 
+import { sql } from 'drizzle-orm';
 import {
   sqliteTable,
   text,
@@ -344,6 +345,8 @@ export const artifacts = sqliteTable(
      */
     titleIsExplicit: integer('title_is_explicit').notNull().default(0),
     content: text('content').notNull(),
+    /** UTF-8 byte length of `content`, maintained on write so quota checks avoid reading blobs (0033). */
+    contentBytes: integer('content_bytes').notNull().default(0),
     /** Matches the highest version number in artifact_versions. Used for conflict detection. */
     currentVersion: integer('current_version').notNull().default(1),
     /**
@@ -404,6 +407,42 @@ export const artifacts = sqliteTable(
     index('artifacts_parent_idx').on(table.parentId),
     index('artifacts_workspace_idx').on(table.workspaceId, table.ownerId),
     index('artifacts_teamspace_idx').on(table.teamspaceId, table.teamspaceFolderId),
+    index('artifacts_list_covering_idx').on(
+      table.workspaceId,
+      table.ownerId,
+      table.updatedAt,
+      table.id,
+      table.slug,
+      table.isPublic,
+      table.expiresAt,
+      table.type,
+      table.title,
+      table.currentVersion,
+      table.createdAt,
+      table.teamspaceId,
+      table.teamspaceFolderId,
+    ),
+    index('artifacts_subpages_covering_idx')
+      .on(
+        table.workspaceId,
+        table.createdAt,
+        table.parentId,
+        table.updatedAt,
+        table.id,
+        table.slug,
+        table.ownerId,
+        table.type,
+        table.title,
+        table.isPublic,
+        table.expiresAt,
+        table.icon,
+        table.requireVerification,
+        table.verifyDomains,
+        table.workspaceRole,
+        table.teamspaceId,
+      )
+      .where(sql`${table.parentId} IS NOT NULL`),
+    index('artifacts_owner_usage_idx').on(table.ownerId, table.contentBytes, table.id),
   ],
 );
 
@@ -498,7 +537,10 @@ export const artifactDomainShares = sqliteTable(
       onDelete: 'set null',
     }),
   },
-  (table) => [index('artifact_domain_shares_artifact_idx').on(table.artifactId)],
+  (table) => [
+    index('artifact_domain_shares_artifact_idx').on(table.artifactId),
+    index('artifact_domain_shares_domain_idx').on(table.domain, table.artifactId),
+  ],
 );
 
 /**
