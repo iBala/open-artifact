@@ -188,12 +188,6 @@ export function TeamspacesSection({
     load();
   }, [load, refreshKey]);
 
-  useEffect(() => {
-    const onExternal = () => load();
-    window.addEventListener('oa:artifacts-changed', onExternal);
-    return () => window.removeEventListener('oa:artifacts-changed', onExternal);
-  }, [load]);
-
   const showToast = (msg: string) => {
     setToast(msg);
     setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3200);
@@ -236,7 +230,6 @@ export function TeamspacesSection({
       });
       ensureOpen(teamspaceId);
       if (folderId) ensureOpen(folderId);
-      load();
       onChanged();
       navigate(`/a/${created.slug}`);
     } catch (err) {
@@ -309,7 +302,6 @@ export function TeamspacesSection({
           await endpoints.updateTeamspaceFolder(ts.id, f.id, { position: i });
         }
       }
-      load();
       onChanged();
     } catch (err) {
       showToast(err instanceof ApiError ? err.message : 'Could not reorder folder.');
@@ -333,7 +325,6 @@ export function TeamspacesSection({
         await endpoints.moveArtifactToTeamspace(artifactId, teamspace.id, targetFolder?.id ?? null);
         ensureOpen(teamspace.id);
         if (targetFolder) ensureOpen(targetFolder.id);
-        load();
         onChanged();
         showToast(`Moved to ${teamspace.name} — shared with team`);
       } catch (err) {
@@ -351,7 +342,6 @@ export function TeamspacesSection({
         await endpoints.movePersonalFolderToTeamspace(personalFolderId, teamspace.id, targetParentId);
         ensureOpen(teamspace.id);
         if (targetFolder) ensureOpen(targetFolder.id);
-        load();
         onChanged();
         window.dispatchEvent(new Event('oa:folders-changed'));
         showToast(`Moved folder to ${teamspace.name} — shared with team`);
@@ -386,7 +376,6 @@ export function TeamspacesSection({
         });
         ensureOpen(teamspace.id);
         if (targetFolder) ensureOpen(targetFolder.id);
-        load();
         onChanged();
       } catch (err) {
         showToast(err instanceof ApiError ? err.message : 'Could not move folder.');
@@ -404,7 +393,6 @@ export function TeamspacesSection({
       );
       ensureOpen(teamspace.id);
       if (targetFolder) ensureOpen(targetFolder.id);
-      load();
       onChanged();
       showToast(`Moved folder to ${teamspace.name}`);
     } catch (err) {
@@ -493,7 +481,6 @@ export function TeamspacesSection({
                         close();
                         try {
                           await endpoints.deleteTeamspaceFolder(ts.id, folder.id);
-                          load();
                           onChanged();
                         } catch (err) {
                           showToast(err instanceof ApiError ? err.message : 'Could not delete folder.');
@@ -636,7 +623,6 @@ export function TeamspacesSection({
           onCreated={(created) => {
             setCreating(false);
             ensureOpen(created.id);
-            load();
             onChanged();
           }}
         />
@@ -648,12 +634,10 @@ export function TeamspacesSection({
           defaultOrgDomain={orgDomainOf(user.email)}
           onClose={() => setManaging(null)}
           onUpdated={() => {
-            load();
             onChanged();
           }}
           onDeleted={() => {
             setManaging(null);
-            load();
             onChanged();
           }}
         />

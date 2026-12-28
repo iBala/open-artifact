@@ -748,7 +748,7 @@ export const endpoints = {
   /** One artifact by id, for a link card in a doc. */
   artifactById: (id: string) => api<ArtifactDetail>(`/api/artifacts/${id}`),
   artifactBySlug: (slug: string) =>
-    api<SharedArtifact>(`/api/artifacts/by-slug/${encodeURIComponent(slug)}`),
+    api<SharedArtifact>(`/api/artifacts/by-slug/${encodeURIComponent(slug)}?fields=meta`),
 
   deleteArtifact: (id: string) =>
     api<void>(`/api/artifacts/${id}?confirm=true`, { method: 'DELETE' }),

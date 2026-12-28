@@ -8,6 +8,8 @@
 
 import { Hono, type Context, type Next } from 'hono';
 import { randomUUID } from 'node:crypto';
+import { promisify } from 'node:util';
+import { brotliCompress, gzip, constants as zlibConstants } from 'node:zlib';
 import type { Config } from '../config.js';
 import type { DatabaseHandle } from '../db/index.js';
 import { ArtifactService } from '../artifacts/service.js';
@@ -407,6 +409,11 @@ export function createApp({
     });
   });
 
+  // Compress text/JSON/SVG responses >= 1 KB when the client accepts br or gzip.
+  // Registered before denyForeignFrames so its post-next() phase runs after
+  // security headers are attached and preserves them on the compressed response.
+  app.use('*', compressResponses);
+
   // Clickjacking: no page of this instance may be framed by another site. The
   // embed view (/embed/:id) is the one exception and names its hosts itself.
   app.use('*', denyForeignFrames);
@@ -571,5 +578,132 @@ export async function denyForeignFrames(c: Context<AppEnv>, next: Next): Promise
     headers.set('Content-Security-Policy', framed);
   }
   if (!headers.has('X-Frame-Options')) headers.set('X-Frame-Options', 'SAMEORIGIN');
+}
+
+const brotliAsync = promisify(brotliCompress);
+const gzipAsync = promisify(gzip);
+const COMPRESS_MIN_BYTES = 1024;
+
+/**
+ * Picks the best supported encoding (`br` preferred over `gzip` on equal q)
+ * from an Accept-Encoding header, respecting explicit `q=0` refusals.
+ */
+export function selectEncoding(acceptEncoding: string | undefined): 'br' | 'gzip' | null {
+  if (!acceptEncoding) return null;
+  let brQ = 0;
+  let gzipQ = 0;
+
+  for (const part of acceptEncoding.split(',')) {
+    const [rawName, ...params] = part.trim().toLowerCase().split(';');
+    const name = rawName?.trim();
+    if (name !== 'br' && name !== 'gzip') continue;
+    let q = 1;
+    for (const param of params) {
+      const [k, v] = param.trim().split('=');
+      if (k?.trim() === 'q' && v !== undefined) {
+        const parsed = Number.parseFloat(v.trim());
+        if (!Number.isNaN(parsed)) q = parsed;
+      }
+    }
+    if (name === 'br') brQ = Math.max(brQ, q);
+    else gzipQ = Math.max(gzipQ, q);
+  }
+
+  if (brQ <= 0 && gzipQ <= 0) return null;
+  return brQ >= gzipQ ? 'br' : 'gzip';
+}
+
+function isCompressibleContentType(contentType: string | null): boolean {
+  if (!contentType) return false;
+  const mediaType = (contentType.split(';')[0] ?? '').trim().toLowerCase();
+  if (!mediaType || mediaType === 'text/event-stream') return false;
+  if (mediaType.startsWith('text/')) return true;
+  if (mediaType === 'application/json' || mediaType.endsWith('+json')) return true;
+  if (mediaType === 'application/javascript' || mediaType === 'application/ecmascript') return true;
+  if (mediaType === 'application/xml' || mediaType.endsWith('+xml')) return true;
+  if (mediaType === 'image/svg+xml') return true;
+  return false;
+}
+
+function appendVary(headers: Headers, token: string): void {
+  const existing = headers.get('Vary');
+  if (!existing) {
+    headers.set('Vary', token);
+    return;
+  }
+  const tokens = existing.split(',').map((t) => t.trim().toLowerCase());
+  if (tokens.includes('*') || tokens.includes(token.toLowerCase())) return;
+  headers.set('Vary', `${existing}, ${token}`);
+}
+
+/**
+ * Compresses eligible responses (>= 1 KB, text/JSON/SVG, not already encoded,
+ * not SSE or no-transform) using Brotli or Gzip based on Accept-Encoding.
+ */
+export async function compressResponses(c: Context<AppEnv>, next: Next): Promise<void> {
+  await next();
+  if (c.req.method === 'HEAD' || c.req.method === 'OPTIONS') return;
+  if (!c.res || !c.res.body) return;
+  if (c.res.status < 200 || c.res.status === 204 || c.res.status === 206 || c.res.status === 304) return;
+  if (c.res.headers.has('Content-Encoding') || c.res.headers.has('Content-Range')) return;
+  if (/\bno-transform\b/i.test(c.res.headers.get('Cache-Control') ?? '')) return;
+  if (!isCompressibleContentType(c.res.headers.get('Content-Type'))) return;
+
+  const declaredLength = c.res.headers.get('Content-Length');
+  const parsedLength = declaredLength !== null ? Number.parseInt(declaredLength, 10) : Number.NaN;
+  if (Number.isFinite(parsedLength) && (parsedLength < COMPRESS_MIN_BYTES || parsedLength > 10 * 1024 * 1024)) {
+    try {
+      appendVary(c.res.headers, 'Accept-Encoding');
+    } catch {
+      const headers = new Headers(c.res.headers);
+      appendVary(headers, 'Accept-Encoding');
+      c.res = new Response(c.res.body, { status: c.res.status, statusText: c.res.statusText, headers });
+    }
+    return;
+  }
+
+  const encoding = selectEncoding(c.req.header('Accept-Encoding'));
+  if (!encoding) {
+    try {
+      appendVary(c.res.headers, 'Accept-Encoding');
+    } catch {
+      const headers = new Headers(c.res.headers);
+      appendVary(headers, 'Accept-Encoding');
+      c.res = new Response(c.res.body, { status: c.res.status, statusText: c.res.statusText, headers });
+    }
+    return;
+  }
+
+  const raw = Buffer.from(await c.res.arrayBuffer());
+  const headers = new Headers(c.res.headers);
+  appendVary(headers, 'Accept-Encoding');
+
+  if (raw.byteLength < COMPRESS_MIN_BYTES) {
+    c.res = new Response(raw, { status: c.res.status, statusText: c.res.statusText, headers });
+    return;
+  }
+
+  const compressed =
+    encoding === 'br'
+      ? await brotliAsync(raw, {
+          params: {
+            [zlibConstants.BROTLI_PARAM_QUALITY]: 4,
+            [zlibConstants.BROTLI_PARAM_SIZE_HINT]: raw.byteLength,
+          },
+        })
+      : await gzipAsync(raw, { level: 6 });
+
+  if (compressed.byteLength >= raw.byteLength) {
+    c.res = new Response(raw, { status: c.res.status, statusText: c.res.statusText, headers });
+    return;
+  }
+
+  headers.set('Content-Encoding', encoding);
+  headers.set('Content-Length', String(compressed.byteLength));
+  c.res = new Response(new Uint8Array(compressed), {
+    status: c.res.status,
+    statusText: c.res.statusText,
+    headers,
+  });
 }
 

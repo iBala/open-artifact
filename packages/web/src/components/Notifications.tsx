@@ -173,6 +173,7 @@ export function useNotificationPolling(
     let alive = true;
 
     const check = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       endpoints
         .notifications()
         .then((response) => {
@@ -221,11 +222,17 @@ export function useNotificationPolling(
         .catch(() => undefined);
     };
 
+    const onVisibilityChange = () => {
+      if (!document.hidden) check();
+    };
+
     check();
     const timer = setInterval(check, 30_000);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       alive = false;
       clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [refreshTrigger]);
 
