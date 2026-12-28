@@ -12,7 +12,7 @@ import type { EditorView } from '@tiptap/pm/view';
 import Collaboration from '@tiptap/extension-collaboration';
 import CollaborationCaret from '@tiptap/extension-collaboration-caret';
 import { Placeholder } from '@tiptap/extensions';
-import { docExtensions, markdownToDoc } from '@open-artifact/doc';
+import { docExtensions, markdownToDoc, sanitizeDoc, yUndoPluginKey } from '@open-artifact/doc';
 import { endpoints, ApiError } from '../api';
 import { useLiveDoc, caretColorFor, type LiveStatus } from './live';
 import { slashQueryAt, emojiQueryAt, type SlashQuery } from './slash';
@@ -190,13 +190,26 @@ function LiveEditor({
           const files = filesIn(event.clipboardData);
           if (files.length > 0) {
             if (refuseFiles()) return true;
+            stopUndoCapture(view);
             uploadRef.current(files);
             return true;
           }
           // Suggesting proposes words: pasted text goes through as typing does,
           // so it is marked as a suggestion, not turned into blocks here.
           if (!formattingRef.current) return false;
-          return pasteText(view, event);
+          // Close the current Yjs undo group before paste so prior edits stay
+          // their own undo step, and close again right after so subsequent edits
+          // do not merge into the paste.
+          stopUndoCapture(view);
+          const handled = pasteText(view, event);
+          if (handled) {
+            stopUndoCapture(view);
+            return true;
+          }
+          queueMicrotask(() => {
+            if (!view.isDestroyed) stopUndoCapture(view);
+          });
+          return false;
         },
         handleKeyDown: (view, event) => {
           const mod = event.metaKey || event.ctrlKey;
@@ -251,6 +264,14 @@ function LiveEditor({
     return true;
   }
 
+  /** Close the active Yjs UndoManager capture group so paste is its own undo step. */
+  function stopUndoCapture(view: EditorView): void {
+    const undoState = yUndoPluginKey.getState(view.state) as
+      | { undoManager?: { stopCapturing?: () => void } }
+      | undefined;
+    undoState?.undoManager?.stopCapturing?.();
+  }
+
   /** Markdown or a pasted table becomes blocks; everything else pastes as usual. */
   function pasteText(view: EditorView, event: ClipboardEvent): boolean {
     const data = event.clipboardData;
@@ -265,7 +286,7 @@ function LiveEditor({
       return true;
     }
     if (!data.types.includes('text/html') && looksLikeMarkdown(text)) {
-      const doc = markdownToDoc(text);
+      const { doc } = sanitizeDoc(markdownToDoc(text));
       current.chain().focus().insertContent(doc.content ?? []).run();
       return true;
     }

@@ -67,8 +67,8 @@ const NEEDS_CONTENT = new Set(['callout', 'toggle', 'column', 'blockquote', 'lis
 
 /** Artifact ids as the server makes them. */
 export const ARTIFACT_ID_PATTERN = /^art_[A-Za-z0-9_-]{4,40}$/;
-const SLUG_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
-const EMAIL_PATTERN = /^[^\s@()<>]{1,64}@[^\s@()<>]{1,190}\.[^\s@()<>]{2,}$/;
+export const SLUG_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
+export const EMAIL_PATTERN = /^[^\s@()<>]{1,64}@[^\s@()<>]{1,190}\.[^\s@()<>]{2,}$/;
 
 const isHttpUrl = (url: unknown): url is string => {
   if (typeof url !== 'string') return false;
