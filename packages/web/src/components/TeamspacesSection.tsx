@@ -21,6 +21,8 @@ import {
 } from '../api.js';
 import { useAccount } from '../App.jsx';
 import { useRouter } from '../router.jsx';
+import { pdfApi } from '../pdf/api.js';
+import { extractPdfFiles, isExternalFileDrag } from './folders/new-pdf.js';
 import {
   ARTIFACT_DRAG,
   FOLDER_DRAG,
@@ -317,6 +319,37 @@ export function TeamspacesSection({
     event.preventDefault();
     event.stopPropagation();
 
+    // 0. External PDF file(s) dropped from OS
+    if (isExternalFileDrag(event)) {
+      const pdfs = extractPdfFiles(event);
+      if (pdfs.length === 0) {
+        showToast('Only PDF files (.pdf) can be dropped here.');
+        return;
+      }
+      try {
+        let lastSlug: string | null = null;
+        for (const file of pdfs) {
+          const uploaded = await pdfApi.upload(file, {
+            teamspaceId: teamspace.id,
+            teamspaceFolderId: targetFolder?.id ?? null,
+          });
+          lastSlug = uploaded.slug;
+        }
+        ensureOpen(teamspace.id);
+        if (targetFolder) ensureOpen(targetFolder.id);
+        onChanged();
+        showToast(
+          pdfs.length === 1
+            ? `Uploaded PDF to ${targetFolder ? targetFolder.name : teamspace.name}`
+            : `Uploaded ${pdfs.length} PDFs to ${targetFolder ? targetFolder.name : teamspace.name}`,
+        );
+        if (lastSlug) navigate(`/a/${lastSlug}`);
+      } catch (err) {
+        showToast(err instanceof ApiError ? err.message : 'Could not upload PDF into Teamspace.');
+      }
+      return;
+    }
+
     // 1. Artifact dropped
     if (isArtifactDrag(event)) {
       const artifactId = event.dataTransfer.getData(ARTIFACT_DRAG);
@@ -435,7 +468,7 @@ export function TeamspacesSection({
             onDragEnd={clearFolderDrag}
             resolveZone={(e) => {
               if (!canEdit) return null;
-              if (isArtifactDrag(e) || isFolderDrag(e)) return 'inside';
+              if (isExternalFileDrag(e) || isArtifactDrag(e) || isFolderDrag(e)) return 'inside';
               if (isTeamspaceFolderDrag(e)) {
                 const dragged = getActiveFolderDrag();
                 if (!dragged || dragged.kind !== 'teamspace') return 'inside';
@@ -469,6 +502,39 @@ export function TeamspacesSection({
                     </MenuItem>
                     <MenuItem icon="dashboard" onSelect={() => { close(); void createInTeamspace(ts.id, folder.id, 'dashboard'); }}>
                       New dashboard
+                    </MenuItem>
+                    <MenuItem
+                      icon="doc"
+                      onSelect={() => {
+                        close();
+                        const input = document.createElement('input');
+                        input.type = 'file';
+                        input.accept = '.pdf,application/pdf';
+                        input.multiple = true;
+                        input.onchange = async () => {
+                          const files = Array.from(input.files ?? []);
+                          if (files.length === 0) return;
+                          try {
+                            let lastSlug: string | null = null;
+                            for (const file of files) {
+                              const uploaded = await pdfApi.upload(file, {
+                                teamspaceId: ts.id,
+                                teamspaceFolderId: folder.id,
+                              });
+                              lastSlug = uploaded.slug;
+                            }
+                            ensureOpen(ts.id);
+                            ensureOpen(folder.id);
+                            onChanged();
+                            if (lastSlug) navigate(`/a/${lastSlug}`);
+                          } catch (err) {
+                            showToast(err instanceof ApiError ? err.message : 'Could not upload PDF.');
+                          }
+                        };
+                        input.click();
+                      }}
+                    >
+                      Upload PDF
                     </MenuItem>
                     <MenuItem icon="subfolder" onSelect={() => { close(); setNewFolderTarget({ teamspaceId: ts.id, parentId: folder.id }); }}>
                       New subfolder
@@ -555,7 +621,7 @@ export function TeamspacesSection({
                   canDrop={canEdit}
                   resolveZone={(e) => {
                     if (!canEdit) return null;
-                    if (isArtifactDrag(e) || isFolderDrag(e) || isTeamspaceFolderDrag(e)) return 'inside';
+                    if (isExternalFileDrag(e) || isArtifactDrag(e) || isFolderDrag(e) || isTeamspaceFolderDrag(e)) return 'inside';
                     return null;
                   }}
                   onDrop={(e, zone) => void handleDropOnTeamspace(e, ts, null, zone)}
@@ -715,7 +781,7 @@ function TeamspaceDropRow({
         if (!nextZone) return;
         e.preventDefault();
         e.stopPropagation();
-        e.dataTransfer.dropEffect = 'move';
+        e.dataTransfer.dropEffect = isExternalFileDrag(e) ? 'copy' : 'move';
         setZone(nextZone);
       }}
       onDragLeave={() => setZone(null)}

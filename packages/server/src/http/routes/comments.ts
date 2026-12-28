@@ -364,6 +364,56 @@ function readPosition(body: Record<string, unknown>): CommentPosition | undefine
 
   const value = position as Record<string, unknown>;
 
+  if ('pdfPage' in value) {
+    const page = value.pdfPage;
+    if (typeof page !== 'number' || !Number.isInteger(page) || page < 1 || page > 10000) {
+      throw new ApiError('validation_failed', 'position.pdfPage must be a positive page number.');
+    }
+    const mode = value.mode === 'area' ? 'area' : value.mode === 'text' ? 'text' : null;
+    if (!mode) {
+      throw new ApiError('validation_failed', 'position.mode must be "text" or "area".');
+    }
+    if (!Array.isArray(value.rects) || value.rects.length === 0 || value.rects.length > 200) {
+      throw new ApiError('validation_failed', 'position.rects must be a non-empty array of up to 200 rectangles.');
+    }
+    const rects: { x: number; y: number; w: number; h: number }[] = [];
+    for (const raw of value.rects) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw new ApiError('validation_failed', 'Each entry in position.rects must be an object with x, y, w, h.');
+      }
+      const r = raw as Record<string, unknown>;
+      const x = r.x;
+      const y = r.y;
+      const w = r.w;
+      const h = r.h;
+      if (
+        typeof x !== 'number' ||
+        typeof y !== 'number' ||
+        typeof w !== 'number' ||
+        typeof h !== 'number' ||
+        !Number.isFinite(x) ||
+        !Number.isFinite(y) ||
+        !Number.isFinite(w) ||
+        !Number.isFinite(h) ||
+        x < 0 ||
+        x > 1 ||
+        y < 0 ||
+        y > 1 ||
+        w < 0 ||
+        w > 1 ||
+        h < 0 ||
+        h > 1
+      ) {
+        throw new ApiError('validation_failed', 'position.rects coordinates must be normalized numbers between 0 and 1.');
+      }
+      rects.push({ x, y, w, h });
+    }
+    const snippet = typeof value.snippet === 'string' ? value.snippet : null;
+    const prefix = typeof value.prefix === 'string' ? value.prefix : null;
+    const suffix = typeof value.suffix === 'string' ? value.suffix : null;
+    return { pdfPage: page, mode, rects, snippet, prefix, suffix };
+  }
+
   if ('slideId' in value) {
     if (typeof value.slideId !== 'string' || !value.slideId) throw new ApiError('validation_failed', 'position.slideId must be the id of a slide.');
     const elementId = value.elementId;

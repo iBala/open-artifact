@@ -34,6 +34,7 @@ import { Glyph } from './folders/icons.js';
 import { useNewDoc, requestNewDoc } from './folders/new-doc.js';
 import { useNewDashboard } from './folders/new-dashboard.js';
 import { useNewSheet } from './folders/new-sheet.js';
+import { useUploadPdf, isExternalFileDrag } from './folders/new-pdf.js';
 import { requestNewDeck } from './folders/new-deck.js';
 import { SearchPalette, openSearch } from './SearchPalette.js';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher.js';
@@ -122,6 +123,7 @@ function Sidebar({
   const newDoc = useNewDoc(notifyArtifactsChanged);
   const newDashboard = useNewDashboard(notifyArtifactsChanged);
   const newSheet = useNewSheet(notifyArtifactsChanged);
+  const uploadPdf = useUploadPdf(notifyArtifactsChanged);
   const [deleting, setDeleting] = useState<ArtifactSummary | null>(null);
   const [bellOpen, setBellOpen] = useState(false);
   const [refreshVersion, setRefreshVersion] = useState(0);
@@ -242,11 +244,22 @@ function Sidebar({
         />
         <NewMenuButton
           compact
-          busyLabel={newDoc.busy ? 'Making a doc…' : newDashboard.busy ? 'Making a dashboard…' : newSheet.busy ? 'Making a spreadsheet…' : null}
+          busyLabel={
+            newDoc.busy
+              ? 'Making a doc…'
+              : newDashboard.busy
+                ? 'Making a dashboard…'
+                : newSheet.busy
+                  ? 'Making a spreadsheet…'
+                  : uploadPdf.busy
+                    ? 'Uploading PDF…'
+                    : null
+          }
           onNewDoc={() => void newDoc.create()}
           onNewDashboard={() => void newDashboard.create()}
           onNewDeck={() => requestNewDeck()}
           onNewSheet={() => void newSheet.create()}
+          onUploadPdf={() => uploadPdf.pickAndUpload()}
           onImport={() => requestNewDoc({ folderId: null, onCreated: noop, mode: 'import' })}
         />
         {bellOpen && (
@@ -326,19 +339,34 @@ function Sidebar({
             <span className="flex-1">Search</span>
             <kbd className="rounded border border-line px-1 text-[10.5px] text-ink-3">⌘K</kbd>
           </button>
-          <UnfiledNavRow count={mine.length} active={path === '/unfiled'} />
+          <UnfiledNavRow
+            count={mine.length}
+            active={path === '/unfiled'}
+            onDropPdfFiles={(files) => void uploadPdf.uploadFiles(files)}
+          />
           <NewMenuButton
-            busyLabel={newDoc.busy ? 'Making a doc…' : newDashboard.busy ? 'Making a dashboard…' : newSheet.busy ? 'Making a spreadsheet…' : null}
+            busyLabel={
+              newDoc.busy
+                ? 'Making a doc…'
+                : newDashboard.busy
+                  ? 'Making a dashboard…'
+                  : newSheet.busy
+                    ? 'Making a spreadsheet…'
+                    : uploadPdf.busy
+                      ? 'Uploading PDF…'
+                      : null
+            }
             onNewDoc={() => void newDoc.create()}
             onNewDashboard={() => void newDashboard.create()}
             onNewDeck={() => requestNewDeck()}
             onNewSheet={() => void newSheet.create()}
+            onUploadPdf={() => uploadPdf.pickAndUpload()}
             onImport={() => requestNewDoc({ folderId: null, onCreated: noop, mode: 'import' })}
           />
         </div>
-        {(newDoc.error ?? newDashboard.error ?? newSheet.error) && (
+        {(newDoc.error ?? newDashboard.error ?? newSheet.error ?? uploadPdf.error) && (
           <p role="alert" className="mx-1 mt-1 rounded-[--radius-sm] bg-danger-wash px-2 py-1.5 text-[12px] text-danger">
-            {newDoc.error ?? newDashboard.error ?? newSheet.error}
+            {newDoc.error ?? newDashboard.error ?? newSheet.error ?? uploadPdf.error}
           </p>
         )}
 
@@ -364,6 +392,8 @@ function Sidebar({
           onNewDoc={(folderId) => void newDoc.create(folderId)}
           onNewDashboard={(folderId) => void newDashboard.create(folderId)}
           onNewDeck={(folderId) => requestNewDeck(folderId)}
+          onUploadPdf={(folderId) => uploadPdf.pickAndUpload({ folderId })}
+          onDropPdfFiles={(files, folderId) => void uploadPdf.uploadFiles(files, { folderId })}
           renderArtifact={(artifactId, depth) => {
             const entry = known.get(artifactId);
             return entry ? row(entry.artifact, { subtitle: entry.subtitle, depth }) : null;
@@ -406,6 +436,7 @@ function NewMenuButton({
   onNewDashboard,
   onNewDeck,
   onNewSheet,
+  onUploadPdf,
   onImport,
 }: {
   compact?: boolean;
@@ -414,6 +445,7 @@ function NewMenuButton({
   onNewDashboard: () => void;
   onNewDeck: () => void;
   onNewSheet: () => void;
+  onUploadPdf?: () => void;
   onImport: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -479,6 +511,11 @@ function NewMenuButton({
         <MenuItem iconNode={<SheetGlyph />} disabled={busy} onSelect={choose(onNewSheet)}>
           New spreadsheet
         </MenuItem>
+        {onUploadPdf && (
+          <MenuItem iconNode={<PdfGlyph />} disabled={busy} onSelect={choose(onUploadPdf)}>
+            Upload PDF
+          </MenuItem>
+        )}
         <MenuSeparator />
         <MenuItem iconNode={<ImportGlyph />} disabled={busy} onSelect={choose(onImport)}>
           Import
@@ -505,20 +542,44 @@ function SheetGlyph() {
   );
 }
 
-function UnfiledNavRow({ count, active }: { count: number; active: boolean }) {
+function PdfGlyph() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0 opacity-80">
+      <path d="M4 2h5.5L13 5.5V13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z" />
+      <path d="M9.5 2v3.5H13" />
+    </svg>
+  );
+}
+
+function UnfiledNavRow({
+  count,
+  active,
+  onDropPdfFiles,
+}: {
+  count: number;
+  active: boolean;
+  onDropPdfFiles?: (files: File[]) => void;
+}) {
   const folders = useFolders();
   const [dropping, setDropping] = useState(false);
 
   return (
     <div
       onDragOver={(event) => {
-        if (!isArtifactDrag(event)) return;
+        if (!isArtifactDrag(event) && !(onDropPdfFiles && isExternalFileDrag(event))) return;
         event.preventDefault();
+        event.dataTransfer.dropEffect = isExternalFileDrag(event) ? 'copy' : 'move';
         setDropping(true);
       }}
       onDragLeave={() => setDropping(false)}
       onDrop={(event) => {
         setDropping(false);
+        if (onDropPdfFiles && isExternalFileDrag(event)) {
+          event.preventDefault();
+          const files = Array.from(event.dataTransfer.files ?? []);
+          if (files.length > 0) onDropPdfFiles(files);
+          return;
+        }
         const artifactId = event.dataTransfer.getData(ARTIFACT_DRAG);
         if (artifactId) folders.fileArtifact(artifactId, null);
       }}

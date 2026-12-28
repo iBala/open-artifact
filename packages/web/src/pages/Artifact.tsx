@@ -24,6 +24,7 @@
 
 import { appFetch } from '../transport';
 import { sheetApi } from '../sheet/api';
+import { pdfApi } from '../pdf/api';
 import { MoveToFolderButton } from '../components/MoveToFolderButton';
 import { instanceUrl, withBase } from '../base-path';
 import { contentFormatOf } from '@open-artifact/shared';
@@ -107,6 +108,7 @@ export function Artifact({ slug }: { slug: string }) {
 
   const isOwner = artifact.ownerId === user.id;
   const canRenameSheet = artifact.type === 'sheet' && Boolean(isOwner || artifact.youMay?.edit);
+  const canRenamePdf = artifact.type === 'pdf' && Boolean(isOwner || artifact.youMay?.edit);
   // Only nudge a reader who has not connected an assistant yet. Somebody already
   // set up does not need to be told how, on every document they open.
   const invitePublish = !isOwner && user.connectedApps.length === 0;
@@ -125,7 +127,15 @@ export function Artifact({ slug }: { slug: string }) {
                 await sheetApi.ops(artifact.id, [{ op: 'rename_workbook', title: clean }]);
                 window.dispatchEvent(new CustomEvent('oa:artifacts-changed'));
               }
-            : undefined
+            : canRenamePdf
+              ? async (nextTitle) => {
+                  const clean = nextTitle.trim();
+                  if (!clean || clean === artifact.title) return;
+                  setArtifact((current) => (current ? { ...current, title: clean } : current));
+                  await pdfApi.rename(artifact.id, clean);
+                  window.dispatchEvent(new CustomEvent('oa:artifacts-changed'));
+                }
+              : undefined
         }
       >
         {/* A reader has the sidebar collapsed and the footer a scroll away, so

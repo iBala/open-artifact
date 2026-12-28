@@ -796,7 +796,13 @@ const emailOf = (option: MentionOption) =>
  */
 /** What a positioned thread quotes: its passage, or for a data point, the widget and the point. */
 function quoteOf(anchor: Exclude<CommentThread['anchor'], { kind: 'document' }>): string {
-  return anchor.kind === 'datum' ? `${anchor.snippet}: ${anchor.key}` : anchor.snippet;
+  if (anchor.kind === 'datum') return `${anchor.snippet}: ${anchor.key}`;
+  if (anchor.kind === 'pdf') {
+    const prefix = `Page ${anchor.page}`;
+    if (!anchor.snippet || anchor.snippet === prefix) return prefix;
+    return anchor.snippet.startsWith(prefix) ? anchor.snippet : `${prefix} · ${anchor.snippet}`;
+  }
+  return anchor.snippet;
 }
 
 export function mentionNoteFor(outcome: MentionOutcome | undefined): string | null {

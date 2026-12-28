@@ -13,7 +13,7 @@
  * versioned dataset blobs, and `content` holds a Markdown snapshot. 'deck' is
  * slides, edited live the same way.
  */
-export const ARTIFACT_TYPES = ['markdown', 'html', 'doc', 'dashboard', 'deck', 'sheet'] as const;
+export const ARTIFACT_TYPES = ['markdown', 'html', 'doc', 'dashboard', 'deck', 'sheet', 'pdf'] as const;
 export type ArtifactType = (typeof ARTIFACT_TYPES)[number];
 
 /** Types a publisher can send as a file or a string. A doc is created empty or from Markdown. */
@@ -36,6 +36,7 @@ export function contentFormatOf(type: ArtifactType): ContentFormat {
     case 'dashboard':
     case 'deck':
     case 'sheet':
+    case 'pdf':
       return 'markdown';
   }
 }
@@ -75,6 +76,7 @@ export function artifactTypeForExtension(extension: string): ArtifactType | null
   const normalised = extension.toLowerCase().replace(/^\./, '');
   if (normalised === 'md' || normalised === 'markdown') return 'markdown';
   if (normalised === 'html' || normalised === 'htm') return 'html';
+  if (normalised === 'pdf') return 'pdf';
   return null;
 }
 

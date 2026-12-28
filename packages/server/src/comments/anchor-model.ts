@@ -20,8 +20,9 @@
 
 import { relocate, type Anchor, type TextAnchor } from './anchors.js';
 import { relocateElement, type ElementAnchor } from './html-source.js';
+import type { PdfAnchor, PdfAnchorRect } from '@open-artifact/shared';
 
-export const ANCHOR_KINDS = ['document', 'heading', 'element', 'block', 'widget', 'datum', 'slide'] as const;
+export const ANCHOR_KINDS = ['document', 'heading', 'element', 'block', 'widget', 'datum', 'slide', 'pdf'] as const;
 export type AnchorKind = (typeof ANCHOR_KINDS)[number];
 
 export interface StoredAnchor {
@@ -54,7 +55,7 @@ export interface SlideAnchor {
 }
 
 /** Every anchor the API can answer with. */
-export type AnyAnchor = Anchor | WidgetAnchor | DatumAnchor | SlideAnchor;
+export type AnyAnchor = Anchor | WidgetAnchor | DatumAnchor | SlideAnchor | PdfAnchor;
 
 /** How a type's driver treats comment anchors. */
 export interface AnchorResolver {
@@ -108,6 +109,19 @@ export function toStored(anchor: AnyAnchor): StoredAnchor {
     case 'slide':
       // Hung on the object when there is one, so the thread is lost only with it.
       return { kind: 'slide', target: anchor.elementId ?? anchor.slideId, data: { slideId: anchor.slideId, snippet: anchor.snippet } };
+    case 'pdf':
+      return {
+        kind: 'pdf',
+        target: String(anchor.page),
+        data: {
+          page: anchor.page,
+          mode: anchor.mode,
+          rects: anchor.rects,
+          snippet: anchor.snippet,
+          ...(anchor.prefix ? { prefix: anchor.prefix } : {}),
+          ...(anchor.suffix ? { suffix: anchor.suffix } : {}),
+        },
+      };
     default:
       return DOCUMENT_STORED;
   }
@@ -148,6 +162,34 @@ export function fromStored(stored: StoredAnchor): AnyAnchor {
     case 'slide': {
       const slideId = str(data.slideId) || stored.target;
       return { kind: 'slide', slideId, elementId: stored.target === slideId ? null : stored.target, snippet: str(data.snippet) };
+    }
+    case 'pdf': {
+      const page = numOrNull(data.page) ?? (Number.parseInt(stored.target, 10) || 1);
+      const mode = data.mode === 'area' ? 'area' : 'text';
+      const rawRects = Array.isArray(data.rects) ? data.rects : [];
+      const rects: PdfAnchorRect[] = [];
+      for (const r of rawRects) {
+        if (!r || typeof r !== 'object') continue;
+        const rect = r as Record<string, unknown>;
+        const x = numOrNull(rect.x);
+        const y = numOrNull(rect.y);
+        const w = numOrNull(rect.w);
+        const h = numOrNull(rect.h);
+        if (x !== null && y !== null && w !== null && h !== null) {
+          rects.push({ x, y, w, h });
+        }
+      }
+      const prefix = str(data.prefix);
+      const suffix = str(data.suffix);
+      return {
+        kind: 'pdf',
+        page,
+        mode,
+        rects,
+        snippet: str(data.snippet),
+        ...(prefix ? { prefix } : {}),
+        ...(suffix ? { suffix } : {}),
+      };
     }
     default:
       return { kind: 'document' };

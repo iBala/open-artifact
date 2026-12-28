@@ -216,7 +216,16 @@ export type CommentPositionInput =
   /** A dashboard: a widget, and optionally one data point of it by its key. */
   | { widgetId: string; key?: string }
   /** A deck: a slide, and optionally one object on it. */
-  | { slideId: string; elementId?: string };
+  | { slideId: string; elementId?: string }
+  /** A PDF: a 1-indexed page with normalized highlight or area-pin rects. */
+  | {
+      pdfPage: number;
+      mode: 'text' | 'area';
+      rects: { x: number; y: number; w: number; h: number }[];
+      snippet?: string;
+      prefix?: string;
+      suffix?: string;
+    };
 
 export interface AiStatus {
   available: boolean;
