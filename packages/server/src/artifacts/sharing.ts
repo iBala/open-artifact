@@ -7,7 +7,7 @@
  * their account, and they find the artifact already there.
  */
 
-import { eq, and, isNull, inArray, isNotNull } from 'drizzle-orm';
+import { eq, ne, and, isNull, inArray, isNotNull } from 'drizzle-orm';
 import { WorkspaceService } from '../workspaces/service.js';
 import { TeamspaceService, type TeamspaceRole } from '../teamspaces/service.js';
 import type { Db } from '../db/index.js';
@@ -47,6 +47,21 @@ export interface PersonShare {
   pending: boolean;
   role: ShareRole;
   createdAt: string;
+}
+
+export interface SharedArtifactSummary {
+  id: string;
+  slug: string;
+  ownerId: string;
+  ownerName: string | null;
+  ownerEmail: string | null;
+  type: string;
+  title: string;
+  currentVersion: number;
+  expiresAt: string | null;
+  workspaceId: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface SharingState {
@@ -746,26 +761,35 @@ export class SharingService {
    * with them, their domain, or (given a workspace) the whole workspace. With
    * a workspace, only what is in it.
    */
-  sharedWith(user: { id: string; email: string; emailVerified: number }, workspaceId?: string | null) {
+  sharedWith(
+    user: { id: string; email: string; emailVerified: number },
+    workspaceId?: string | null,
+  ): SharedArtifactSummary[] {
     if (user.emailVerified !== 1) return [];
     const inWorkspace = workspaceId
       ? this.db
           .select({ id: artifacts.id })
           .from(artifacts)
-          .where(and(eq(artifacts.workspaceId, workspaceId), isNotNull(artifacts.workspaceRole)))
+          .where(
+            and(
+              eq(artifacts.workspaceId, workspaceId),
+              isNotNull(artifacts.workspaceRole),
+              ne(artifacts.ownerId, user.id),
+            ),
+          )
           .all()
           .map((row) => row.id)
       : [];
 
     const byEmail = this.db
-      .select()
+      .select({ artifactId: artifactShares.artifactId })
       .from(artifactShares)
       .where(eq(artifactShares.email, normaliseEmail(user.email)))
       .all()
       .map((share) => share.artifactId);
 
     const byDomain = this.db
-      .select()
+      .select({ artifactId: artifactDomainShares.artifactId })
       .from(artifactDomainShares)
       .where(eq(artifactDomainShares.domain, domainOf(user.email)))
       .all()
@@ -774,15 +798,39 @@ export class SharingService {
     const ids = [...new Set([...byEmail, ...byDomain, ...inWorkspace])];
     if (ids.length === 0) return [];
 
-    return this.db
-      .select()
-      .from(artifacts)
-      .where(inArray(artifacts.id, ids))
-      .all()
-      .filter((artifact) => !workspaceId || artifact.workspaceId === workspaceId)
-      // Not artifacts they own: those are in the other list on the dashboard.
-      .filter((artifact) => artifact.ownerId !== user.id)
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const rows: SharedArtifactSummary[] = [];
+    const CHUNK = 500;
+    for (let i = 0; i < ids.length; i += CHUNK) {
+      const chunk = ids.slice(i, i + CHUNK);
+      const batch = this.db
+        .select({
+          id: artifacts.id,
+          slug: artifacts.slug,
+          ownerId: artifacts.ownerId,
+          ownerName: users.displayName,
+          ownerEmail: users.email,
+          type: artifacts.type,
+          title: artifacts.title,
+          currentVersion: artifacts.currentVersion,
+          expiresAt: artifacts.expiresAt,
+          workspaceId: artifacts.workspaceId,
+          createdAt: artifacts.createdAt,
+          updatedAt: artifacts.updatedAt,
+        })
+        .from(artifacts)
+        .leftJoin(users, eq(artifacts.ownerId, users.id))
+        .where(
+          and(
+            inArray(artifacts.id, chunk),
+            ne(artifacts.ownerId, user.id),
+            workspaceId ? eq(artifacts.workspaceId, workspaceId) : undefined,
+          ),
+        )
+        .all();
+      rows.push(...batch);
+    }
+
+    return rows.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
   /**

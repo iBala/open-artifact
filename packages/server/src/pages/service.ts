@@ -9,11 +9,27 @@
 import { driverFor, findDriver, readableText } from '../types/registry.js';
 import { and, desc, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import { linkedIdsOf, markdownToDoc } from '@open-artifact/doc';
+import { strongerRole, type ShareRole } from '@open-artifact/shared';
 import type { Db } from '../db/index.js';
-import { artifacts, docLinks, users, type ArtifactRow, type UserRow } from '../db/schema.js';
+import {
+  artifacts,
+  artifactShares,
+  artifactDomainShares,
+  docLinks,
+  folderItems,
+  folders,
+  folderShares,
+  folderDomainShares,
+  users,
+  type ArtifactRow,
+  type FolderRow,
+  type UserRow,
+} from '../db/schema.js';
 import type { ArtifactService } from '../artifacts/service.js';
-import type { SharingService } from '../artifacts/sharing.js';
-import { canAccess } from '../artifacts/access.js';
+import { parseDomains, roleOf, type SharingService } from '../artifacts/sharing.js';
+import { canAccess, type ArtifactAccessFacts } from '../artifacts/access.js';
+import { isFolderExpired } from '../folders/grants.js';
+import type { TeamspaceRole } from '../teamspaces/service.js';
 import { ApiError } from '../errors.js';
 import type { EventActor } from '../events/bus.js';
 import { nowIso } from '../time.js';
@@ -225,25 +241,320 @@ export class PageService {
   /**
    * Sub-pages the person can open, grouped by parent, for nesting in the
    * sidebar. Only parents the person can open are listed.
+   *
+   * Filters by workspace in SQL, projects summary columns only (covered by
+   * artifacts_subpages_covering_idx with zero content blob reads), and
+   * batch-loads ancestors, shares, folders, workspace & teamspace access in a
+   * small constant number of queries instead of N+1 per row.
    */
   tree(viewer: UserRow, workspaceId?: string | null): Record<string, PageRef[]> {
+    if (viewer.deletedAt) return {};
+
     const children = this.db
-      .select()
+      .select(TREE_ARTIFACT_COLUMNS)
       .from(artifacts)
-      .where(isNotNull(artifacts.parentId))
+      .where(
+        workspaceId
+          ? and(isNotNull(artifacts.parentId), eq(artifacts.workspaceId, workspaceId))
+          : isNotNull(artifacts.parentId),
+      )
       .orderBy(artifacts.createdAt)
       .limit(5000)
       .all();
+
+    if (children.length === 0) return {};
+
+    // 1. Collect all subpages and their ancestor chains (up to MAX_PAGE_DEPTH)
+    //    in batched summary-column queries.
+    const artifactMap = new Map<string, TreeArtifactRow>();
+    for (const child of children) artifactMap.set(child.id, child);
+
+    let frontier = [...new Set(children.map((c) => c.parentId!).filter((id) => !artifactMap.has(id)))];
+    for (let depth = 0; depth < MAX_PAGE_DEPTH && frontier.length > 0; depth += 1) {
+      const fetched = chunkedQuery(frontier, (chunk) =>
+        this.db.select(TREE_ARTIFACT_COLUMNS).from(artifacts).where(inArray(artifacts.id, chunk)).all(),
+      );
+      const nextFrontier: string[] = [];
+      for (const row of fetched) {
+        artifactMap.set(row.id, row);
+        if (row.parentId && !artifactMap.has(row.parentId)) {
+          nextFrontier.push(row.parentId);
+        }
+      }
+      frontier = [...new Set(nextFrontier)];
+    }
+
+    const allIds = [...artifactMap.keys()];
+
+    // 2. Batch-load direct person and domain shares for all involved artifacts.
+    const sharesByArtifact = new Map<string, { email: string; role: string }[]>();
+    for (const row of chunkedQuery(allIds, (chunk) =>
+      this.db
+        .select({ artifactId: artifactShares.artifactId, email: artifactShares.email, role: artifactShares.role })
+        .from(artifactShares)
+        .where(inArray(artifactShares.artifactId, chunk))
+        .all(),
+    )) {
+      const list = sharesByArtifact.get(row.artifactId);
+      if (list) list.push(row);
+      else sharesByArtifact.set(row.artifactId, [row]);
+    }
+
+    const domainSharesByArtifact = new Map<string, { domain: string; role: string }[]>();
+    for (const row of chunkedQuery(allIds, (chunk) =>
+      this.db
+        .select({
+          artifactId: artifactDomainShares.artifactId,
+          domain: artifactDomainShares.domain,
+          role: artifactDomainShares.role,
+        })
+        .from(artifactDomainShares)
+        .where(inArray(artifactDomainShares.artifactId, chunk))
+        .all(),
+    )) {
+      const list = domainSharesByArtifact.get(row.artifactId);
+      if (list) list.push(row);
+      else domainSharesByArtifact.set(row.artifactId, [row]);
+    }
+
+    // 3. Batch-load cross-owner parent emails (for parent-owner edit inheritance).
+    const crossOwnerIds = new Set<string>();
+    for (const art of artifactMap.values()) {
+      let cur = art;
+      const seen = new Set([art.id]);
+      for (let d = 0; d < MAX_PAGE_DEPTH && cur.parentId; d += 1) {
+        if (seen.has(cur.parentId)) break;
+        seen.add(cur.parentId);
+        const parent = artifactMap.get(cur.parentId);
+        if (!parent) break;
+        if (parent.ownerId !== art.ownerId) crossOwnerIds.add(parent.ownerId);
+        cur = parent;
+      }
+    }
+    const ownerEmailById = new Map<string, string>();
+    if (crossOwnerIds.size > 0) {
+      for (const u of chunkedQuery([...crossOwnerIds], (chunk) =>
+        this.db.select({ id: users.id, email: users.email }).from(users).where(inArray(users.id, chunk)).all(),
+      )) {
+        ownerEmailById.set(u.id, u.email.toLowerCase());
+      }
+    }
+
+    // 4. Batch-load owner folder placements and folder share chains (only if any).
+    const ownerFolderByArtifact = new Map<string, string>();
+    const folderItemsRows = chunkedQuery(allIds, (chunk) =>
+      this.db
+        .select({
+          artifactId: folderItems.artifactId,
+          userId: folderItems.userId,
+          folderId: folderItems.folderId,
+        })
+        .from(folderItems)
+        .where(inArray(folderItems.artifactId, chunk))
+        .all(),
+    );
+    for (const item of folderItemsRows) {
+      const art = artifactMap.get(item.artifactId);
+      if (art && art.ownerId === item.userId) {
+        ownerFolderByArtifact.set(item.artifactId, item.folderId);
+      }
+    }
+
+    const folderMap = new Map<string, FolderRow>();
+    const folderPeopleById = new Map<string, { email: string; role: string }[]>();
+    const folderDomainsById = new Map<string, { domain: string; role: string }[]>();
+    if (ownerFolderByArtifact.size > 0) {
+      let folderFrontier = [...new Set(ownerFolderByArtifact.values())];
+      for (let depth = 0; depth < 12 && folderFrontier.length > 0; depth += 1) {
+        const fetched = chunkedQuery(folderFrontier, (chunk) =>
+          this.db.select().from(folders).where(inArray(folders.id, chunk)).all(),
+        );
+        const next: string[] = [];
+        for (const f of fetched) {
+          folderMap.set(f.id, f);
+          if (f.parentId && !folderMap.has(f.parentId)) next.push(f.parentId);
+        }
+        folderFrontier = [...new Set(next)];
+      }
+      const allFolderIds = [...folderMap.keys()];
+      if (allFolderIds.length > 0) {
+        for (const s of chunkedQuery(allFolderIds, (chunk) =>
+          this.db
+            .select({ folderId: folderShares.folderId, email: folderShares.email, role: folderShares.role })
+            .from(folderShares)
+            .where(inArray(folderShares.folderId, chunk))
+            .all(),
+        )) {
+          const list = folderPeopleById.get(s.folderId);
+          if (list) list.push(s);
+          else folderPeopleById.set(s.folderId, [s]);
+        }
+        for (const s of chunkedQuery(allFolderIds, (chunk) =>
+          this.db
+            .select({
+              folderId: folderDomainShares.folderId,
+              domain: folderDomainShares.domain,
+              role: folderDomainShares.role,
+            })
+            .from(folderDomainShares)
+            .where(inArray(folderDomainShares.folderId, chunk))
+            .all(),
+        )) {
+          const list = folderDomainsById.get(s.folderId);
+          if (list) list.push(s);
+          else folderDomainsById.set(s.folderId, [s]);
+        }
+      }
+    }
+
+    // 5. Cache workspace membership and teamspace roles for the viewer.
+    const wsMemberCache = new Map<string, boolean>();
+    const isWsMember = (wsId: string): boolean => {
+      const cached = wsMemberCache.get(wsId);
+      if (cached !== undefined) return cached;
+      const ans = this.sharing.workspaces.isMemberById(wsId, viewer.id);
+      wsMemberCache.set(wsId, ans);
+      return ans;
+    };
+
+    const tsCache = new Map<string, { id: string; allowPublic: boolean; role: TeamspaceRole | null } | null>();
+    const teamspaceFor = (tsId: string) => {
+      const cached = tsCache.get(tsId);
+      if (cached !== undefined) return cached;
+      const ts = this.sharing.teamspaces.find(tsId);
+      if (!ts) {
+        tsCache.set(tsId, null);
+        return null;
+      }
+      const entry = {
+        id: ts.id,
+        allowPublic: ts.allowPublic === 1,
+        role: this.sharing.teamspaces.roleOfById(ts.id, viewer.id),
+      };
+      tsCache.set(tsId, entry);
+      return entry;
+    };
+
+    const now = nowIso();
+    const applyFolderGrants = (artifactId: string, ownerId: string, facts: ArtifactAccessFacts) => {
+      const startFolderId = ownerFolderByArtifact.get(artifactId);
+      if (!startFolderId) return;
+      const emails = facts.roles!.emails!;
+      const domainRoles = facts.roles!.domains!;
+      const seen = new Set<string>();
+      let cursor: string | null = startFolderId;
+      for (let d = 0; d < 12 && cursor && !seen.has(cursor); d += 1) {
+        seen.add(cursor);
+        const folder = folderMap.get(cursor);
+        if (!folder) break;
+        if (folder.userId === ownerId && !isFolderExpired(folder)) {
+          const people = folderPeopleById.get(folder.id) ?? [];
+          const domains = folderDomainsById.get(folder.id) ?? [];
+          if (people.length > 0 || domains.length > 0 || folder.isPublic === 1 || folder.workspaceRole) {
+            if (folder.isPublic === 1) facts.isPublic = true;
+            for (const s of people) grantAccessRole(emails, facts.sharedEmails, s.email, roleOf(s.role));
+            for (const s of domains) grantAccessRole(domainRoles, facts.sharedDomains, s.domain, roleOf(s.role));
+            if (folder.workspaceRole && facts.workspace && folder.workspaceId === facts.workspace.id) {
+              facts.workspace.role = strongerRole(facts.workspace.role, roleOf(folder.workspaceRole));
+            }
+          }
+        }
+        cursor = folder.parentId;
+      }
+    };
+
+    const visibility = new Map<string, boolean>();
+    const isVisible = (artifactId: string): boolean => {
+      const cached = visibility.get(artifactId);
+      if (cached !== undefined) return cached;
+      const art = artifactMap.get(artifactId);
+      if (!art) {
+        visibility.set(artifactId, false);
+        return false;
+      }
+
+      const people = sharesByArtifact.get(art.id) ?? [];
+      const domains = domainSharesByArtifact.get(art.id) ?? [];
+      const emails: Record<string, ShareRole> = {};
+      const sharedEmails: string[] = [];
+      for (const s of people) grantAccessRole(emails, sharedEmails, s.email, roleOf(s.role));
+      const domainRoles: Record<string, ShareRole> = {};
+      const sharedDomains: string[] = [];
+      for (const s of domains) grantAccessRole(domainRoles, sharedDomains, s.domain, roleOf(s.role));
+
+      const wsId = art.workspaceId;
+      const facts: ArtifactAccessFacts = {
+        ownerId: art.ownerId,
+        isPublic: art.isPublic === 1,
+        expiresAt: art.expiresAt,
+        requireVerification: art.requireVerification === 1,
+        verifyDomains: parseDomains(art.verifyDomains),
+        sharedEmails,
+        sharedDomains,
+        roles: { emails, domains: domainRoles },
+        type: art.type,
+        workspace: {
+          id: wsId,
+          isMember: () => isWsMember(wsId),
+          role: art.workspaceRole ? roleOf(art.workspaceRole) : null,
+        },
+      };
+
+      if (art.teamspaceId) {
+        const ts = teamspaceFor(art.teamspaceId);
+        if (ts) {
+          facts.teamspace = {
+            id: ts.id,
+            allowPublic: ts.allowPublic,
+            roleFor: () => ts.role,
+          };
+        }
+      }
+
+      // Inherit from parent chain (same rules as SharingService.inheritFromParents).
+      const seen = new Set([art.id]);
+      let parentId = art.parentId;
+      for (let depth = 0; depth < MAX_PAGE_DEPTH && parentId; depth += 1) {
+        if (seen.has(parentId)) break;
+        seen.add(parentId);
+        const parent = artifactMap.get(parentId);
+        if (!parent) break;
+        const expired = parent.expiresAt !== null && parent.expiresAt <= now;
+        if (!expired) {
+          if (parent.isPublic === 1 && parent.requireVerification !== 1) facts.isPublic = true;
+          if (parent.ownerId !== art.ownerId) {
+            const ownerEmail = ownerEmailById.get(parent.ownerId);
+            if (ownerEmail) grantAccessRole(emails, facts.sharedEmails, ownerEmail, 'editor');
+          }
+          for (const s of sharesByArtifact.get(parent.id) ?? []) {
+            grantAccessRole(emails, facts.sharedEmails, s.email, roleOf(s.role));
+          }
+          for (const s of domainSharesByArtifact.get(parent.id) ?? []) {
+            grantAccessRole(domainRoles, facts.sharedDomains, s.domain, roleOf(s.role));
+          }
+          if (parent.workspaceRole && facts.workspace && parent.workspaceId === facts.workspace.id) {
+            facts.workspace.role = strongerRole(facts.workspace.role, roleOf(parent.workspaceRole));
+          }
+          applyFolderGrants(parent.id, parent.ownerId, facts);
+        }
+        parentId = parent.parentId;
+      }
+
+      applyFolderGrants(art.id, art.ownerId, facts);
+
+      if (facts.isPublic && ((facts.teamspace && !facts.teamspace.allowPublic) || this.sharing.publicRefusal?.(art.id))) {
+        facts.isPublic = false;
+      }
+
+      const allowed = canAccess(viewer, facts, 'view');
+      visibility.set(artifactId, allowed);
+      return allowed;
+    };
+
     const byParent: Record<string, PageRef[]> = {};
-    const parentVisible = new Map<string, boolean>();
     for (const child of children) {
       const parentId = child.parentId!;
-      if (workspaceId && child.workspaceId !== workspaceId) continue;
-      if (!parentVisible.has(parentId)) {
-        const parent = this.db.select().from(artifacts).where(eq(artifacts.id, parentId)).get();
-        parentVisible.set(parentId, parent ? this.canView(parent, viewer) : false);
-      }
-      if (!parentVisible.get(parentId) || !this.canView(child, viewer)) continue;
+      if (!isVisible(parentId) || !isVisible(child.id)) continue;
       (byParent[parentId] ??= []).push(toRef(child));
     }
     return byParent;
@@ -354,7 +665,59 @@ export function parseSettings(stored: string | null): PageSettings {
   }
 }
 
-function toRef(row: ArtifactRow): PageRef {
+const TREE_ARTIFACT_COLUMNS = {
+  id: artifacts.id,
+  slug: artifacts.slug,
+  title: artifacts.title,
+  type: artifacts.type,
+  icon: artifacts.icon,
+  ownerId: artifacts.ownerId,
+  parentId: artifacts.parentId,
+  workspaceId: artifacts.workspaceId,
+  workspaceRole: artifacts.workspaceRole,
+  teamspaceId: artifacts.teamspaceId,
+  isPublic: artifacts.isPublic,
+  expiresAt: artifacts.expiresAt,
+  requireVerification: artifacts.requireVerification,
+  verifyDomains: artifacts.verifyDomains,
+  createdAt: artifacts.createdAt,
+};
+
+type TreeArtifactRow = Pick<
+  ArtifactRow,
+  | 'id'
+  | 'slug'
+  | 'title'
+  | 'type'
+  | 'icon'
+  | 'ownerId'
+  | 'parentId'
+  | 'workspaceId'
+  | 'workspaceRole'
+  | 'teamspaceId'
+  | 'isPublic'
+  | 'expiresAt'
+  | 'requireVerification'
+  | 'verifyDomains'
+  | 'createdAt'
+>;
+
+function chunkedQuery<T>(ids: string[], run: (chunk: string[]) => T[]): T[] {
+  if (ids.length === 0) return [];
+  if (ids.length <= 500) return run(ids);
+  const out: T[] = [];
+  for (let i = 0; i < ids.length; i += 500) {
+    out.push(...run(ids.slice(i, i + 500)));
+  }
+  return out;
+}
+
+function grantAccessRole(map: Record<string, ShareRole>, list: string[], key: string, role: ShareRole): void {
+  if (!(key in map)) list.push(key);
+  map[key] = key in map ? (strongerRole(map[key]!, role) ?? role) : role;
+}
+
+function toRef(row: Pick<ArtifactRow, 'id' | 'slug' | 'title' | 'type' | 'icon'>): PageRef {
   return { id: row.id, slug: row.slug, title: row.title, type: row.type, icon: row.icon };
 }
 

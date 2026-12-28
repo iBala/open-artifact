@@ -232,6 +232,13 @@
       "when": 1798170000000,
       "tag": "0032_data_connections",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1798171000000,
+      "tag": "0033_perf_indexes",
+      "breakpoints": true
     }
   ]
 }

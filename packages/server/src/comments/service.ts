@@ -270,7 +270,7 @@ export class CommentService {
 
   /** Threads on an artifact queued for this person's agent, oldest first. */
   waitingForAgent(artifactId: string, userId: string): ThreadView[] {
-    return this.db
+    const rows = this.db
       .select()
       .from(commentThreads)
       .where(
@@ -281,8 +281,8 @@ export class CommentService {
         ),
       )
       .orderBy(asc(commentThreads.createdAt))
-      .all()
-      .map((row) => this.threadViewFrom(row));
+      .all();
+    return this.threadViewsFrom(rows);
   }
 
   // ---------------------------------------------------------------------------
@@ -517,13 +517,11 @@ export class CommentService {
       .orderBy(desc(commentThreads.createdAt))
       .all();
 
-    return rows
-      .map((row) => this.threadViewFrom(row))
-      .filter((thread) => {
-        if (since === null) return true;
-        const newest = thread.comments.at(-1)?.createdAt ?? thread.createdAt;
-        return newest > since;
-      });
+    return this.threadViewsFrom(rows).filter((thread) => {
+      if (since === null) return true;
+      const newest = thread.comments.at(-1)?.createdAt ?? thread.createdAt;
+      return newest > since;
+    });
   }
 
   threadView(threadId: string): ThreadView {
@@ -696,64 +694,111 @@ export class CommentService {
   }
 
   private threadViewFrom(row: CommentThreadRow): ThreadView {
-    const onThread = this.commentsOn(row.id);
-    const authors = this.authorsOf(onThread);
-    const reactions = this.reactionsFor(onThread.map((comment) => comment.id));
-    const waiting = row.aiForUserId
-      ? this.db.select().from(users).where(eq(users.id, row.aiForUserId)).get()
-      : undefined;
+    return this.threadViewsFrom([row])[0]!;
+  }
 
-    return {
-      id: row.id,
-      artifactId: row.artifactId,
-      status: row.status as ThreadStatus,
-      anchor: fromStored(storedOf(row)),
-      anchorLost: row.anchorLost === 1,
-      anchorDrifted: row.anchorDrifted === 1,
-      createdAt: row.createdAt,
-      resolvedAt: row.resolvedAt,
-      startedBy: row.createdByUserId,
-      ai: {
-        state: (row.aiState as AiState) ?? 'none',
-        waitingFor: waiting ? (waiting.displayName ?? waiting.email) : null,
-        waitingForUserId: row.aiForUserId,
-      },
-      comments: onThread.map((comment) =>
-        this.commentView(
-          comment,
-          comment.authorId ? authors.get(comment.authorId) : undefined,
-          reactions.get(comment.id) ?? [],
+  /**
+   * Hydrates a batch of threads with their comments, authors, waiting-agent
+   * users and reactions using batched IN queries rather than 3N+1 per thread.
+   */
+  private threadViewsFrom(rows: CommentThreadRow[]): ThreadView[] {
+    if (rows.length === 0) return [];
+
+    const threadIds = rows.map((row) => row.id);
+    const allComments: CommentRow[] = [];
+    for (let i = 0; i < threadIds.length; i += 500) {
+      const chunk = threadIds.slice(i, i + 500);
+      allComments.push(
+        ...this.db
+          .select()
+          .from(comments)
+          .where(inArray(comments.threadId, chunk))
+          .orderBy(asc(comments.createdAt))
+          .all(),
+      );
+    }
+
+    const commentsByThread = new Map<string, CommentRow[]>();
+    for (const comment of allComments) {
+      const list = commentsByThread.get(comment.threadId);
+      if (list) list.push(comment);
+      else commentsByThread.set(comment.threadId, [comment]);
+    }
+
+    const userIds = [
+      ...new Set([
+        ...allComments.map((comment) => comment.authorId).filter(isString),
+        ...rows.map((row) => row.aiForUserId).filter(isString),
+      ]),
+    ];
+    const usersById = new Map<string, UserRow>();
+    for (let i = 0; i < userIds.length; i += 500) {
+      const chunk = userIds.slice(i, i + 500);
+      for (const user of this.db.select().from(users).where(inArray(users.id, chunk)).all()) {
+        usersById.set(user.id, user);
+      }
+    }
+
+    const reactions = this.reactionsFor(allComments.map((comment) => comment.id));
+
+    return rows.map((row) => {
+      const onThread = commentsByThread.get(row.id) ?? [];
+      const waiting = row.aiForUserId ? usersById.get(row.aiForUserId) : undefined;
+      return {
+        id: row.id,
+        artifactId: row.artifactId,
+        status: row.status as ThreadStatus,
+        anchor: fromStored(storedOf(row)),
+        anchorLost: row.anchorLost === 1,
+        anchorDrifted: row.anchorDrifted === 1,
+        createdAt: row.createdAt,
+        resolvedAt: row.resolvedAt,
+        startedBy: row.createdByUserId,
+        ai: {
+          state: (row.aiState as AiState) ?? 'none',
+          waitingFor: waiting ? (waiting.displayName ?? waiting.email) : null,
+          waitingForUserId: row.aiForUserId,
+        },
+        comments: onThread.map((comment) =>
+          this.commentView(
+            comment,
+            comment.authorId ? usersById.get(comment.authorId) : undefined,
+            reactions.get(comment.id) ?? [],
+          ),
         ),
-      ),
-    };
+      };
+    });
   }
 
   /** Reactions on these comments, grouped by emoji, in the order first used. */
   private reactionsFor(commentIds: string[]): Map<string, ReactionView[]> {
     const result = new Map<string, ReactionView[]>();
     if (commentIds.length === 0) return result;
-    const rows = this.db
-      .select({
-        commentId: commentReactions.commentId,
-        emoji: commentReactions.emoji,
-        userId: commentReactions.userId,
-        email: users.email,
-        displayName: users.displayName,
-      })
-      .from(commentReactions)
-      .innerJoin(users, eq(users.id, commentReactions.userId))
-      .where(inArray(commentReactions.commentId, commentIds))
-      .orderBy(asc(commentReactions.createdAt))
-      .all();
-    for (const row of rows) {
-      const list = result.get(row.commentId) ?? [];
-      let group = list.find((entry) => entry.emoji === row.emoji);
-      if (!group) {
-        group = { emoji: row.emoji, users: [] };
-        list.push(group);
+    for (let i = 0; i < commentIds.length; i += 500) {
+      const chunk = commentIds.slice(i, i + 500);
+      const rows = this.db
+        .select({
+          commentId: commentReactions.commentId,
+          emoji: commentReactions.emoji,
+          userId: commentReactions.userId,
+          email: users.email,
+          displayName: users.displayName,
+        })
+        .from(commentReactions)
+        .innerJoin(users, eq(users.id, commentReactions.userId))
+        .where(inArray(commentReactions.commentId, chunk))
+        .orderBy(asc(commentReactions.createdAt))
+        .all();
+      for (const row of rows) {
+        const list = result.get(row.commentId) ?? [];
+        let group = list.find((entry) => entry.emoji === row.emoji);
+        if (!group) {
+          group = { emoji: row.emoji, users: [] };
+          list.push(group);
+        }
+        group.users.push({ id: row.userId, name: row.displayName ?? row.email });
+        result.set(row.commentId, list);
       }
-      group.users.push({ id: row.userId, name: row.displayName ?? row.email });
-      result.set(row.commentId, list);
     }
     return result;
   }

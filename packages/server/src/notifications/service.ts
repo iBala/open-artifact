@@ -21,7 +21,7 @@
  * somebody just wrote.
  */
 
-import { eq, and, isNull, desc, inArray, sql } from 'drizzle-orm';
+import { eq, and, or, isNull, desc, inArray, sql } from 'drizzle-orm';
 import type { Db } from '../db/index.js';
 import {
   notifications,
@@ -31,7 +31,6 @@ import {
   artifacts,
   comments,
   commentThreads,
-  type NotificationRow,
   type UserRow,
 } from '../db/schema.js';
 import { newId } from '../ids.js';
@@ -595,15 +594,59 @@ export class NotificationService {
 
   /** Somebody's notifications, newest first. Held ones are not theirs to see yet. */
   list(userId: string, limit = 50, workspaceId?: string | null): NotificationView[] {
+    const workspaceFilter = workspaceId
+      ? or(isNull(notifications.artifactId), eq(artifacts.workspaceId, workspaceId))
+      : undefined;
+
     const rows = this.db
-      .select()
+      .select({
+        id: notifications.id,
+        type: notifications.type,
+        detail: notifications.detail,
+        threadId: notifications.threadId,
+        commentId: notifications.commentId,
+        createdAt: notifications.createdAt,
+        readAt: notifications.readAt,
+        actorEmail: users.email,
+        actorDisplayName: users.displayName,
+        actorDeletedAt: users.deletedAt,
+        artifactId: artifacts.id,
+        artifactSlug: artifacts.slug,
+        artifactTitle: artifacts.title,
+      })
       .from(notifications)
-      .where(and(eq(notifications.userId, userId), eq(notifications.held, 0), inWorkspace(workspaceId)))
+      .leftJoin(users, eq(notifications.actorUserId, users.id))
+      .leftJoin(artifacts, eq(notifications.artifactId, artifacts.id))
+      .where(and(eq(notifications.userId, userId), eq(notifications.held, 0), workspaceFilter))
       .orderBy(desc(notifications.createdAt))
       .limit(limit)
       .all();
 
-    return rows.map((row) => this.view(row));
+    return rows.map((row) => {
+      const parsed = parseDetail(row.detail);
+      const actor =
+        row.actorEmail !== null && row.actorDeletedAt === null
+          ? { email: row.actorEmail, displayName: row.actorDisplayName }
+          : null;
+      const artifact =
+        row.artifactId !== null && row.artifactSlug !== null && row.artifactTitle !== null
+          ? { id: row.artifactId, slug: row.artifactSlug, title: row.artifactTitle }
+          : null;
+      const who = actor ? (actor.displayName ?? actor.email) : 'Somebody';
+      const what = artifact?.title ?? parsed.title ?? parsed.targetName ?? 'an artifact';
+
+      return {
+        id: row.id,
+        type: row.type as NotificationType,
+        createdAt: row.createdAt,
+        read: row.readAt !== null,
+        actor,
+        artifact,
+        threadId: row.threadId,
+        commentId: row.commentId,
+        summary: summarise(row.type as NotificationType, who, what),
+      };
+    });
   }
 
   unreadCount(userId: string, workspaceId?: string | null): number {
@@ -682,36 +725,6 @@ export class NotificationService {
         held: input.held ? 1 : 0,
       })
       .run();
-  }
-
-  private view(row: NotificationRow): NotificationView {
-    const actor = row.actorUserId
-      ? this.db.select().from(users).where(eq(users.id, row.actorUserId)).get()
-      : undefined;
-    const artifact = row.artifactId
-      ? this.db.select().from(artifacts).where(eq(artifacts.id, row.artifactId)).get()
-      : undefined;
-
-    const parsed = parseDetail(row.detail);
-    const who = actor && !actor.deletedAt ? (actor.displayName ?? actor.email) : 'Somebody';
-    const what = artifact?.title ?? parsed.title ?? parsed.targetName ?? 'an artifact';
-
-    return {
-      id: row.id,
-      type: row.type as NotificationType,
-      createdAt: row.createdAt,
-      read: row.readAt !== null,
-      actor:
-        actor && !actor.deletedAt
-          ? { email: actor.email, displayName: actor.displayName }
-          : null,
-      artifact: artifact
-        ? { id: artifact.id, slug: artifact.slug, title: artifact.title }
-        : null,
-      threadId: row.threadId,
-      commentId: row.commentId,
-      summary: summarise(row.type as NotificationType, who, what),
-    };
   }
 }
 

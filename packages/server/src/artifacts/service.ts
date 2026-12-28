@@ -12,7 +12,7 @@
  *    a realistic accident, and silently keeping only the last one loses work.
  */
 
-import { eq, and, desc, inArray } from 'drizzle-orm';
+import { eq, and, desc, sql } from 'drizzle-orm';
 import type { ArtifactType, ShareRole } from '@open-artifact/shared';
 import { isArtifactType } from '@open-artifact/shared';
 import type { Db } from '../db/index.js';
@@ -148,27 +148,34 @@ export class ArtifactService {
    * somebody's quota for.
    */
   usageOf(ownerId: string): { artifacts: number; bytes: number } {
-    const rows = this.db
-      .select()
+    const artifactStats = this.db
+      .select({
+        count: sql<number>`count(*)`,
+        bytes: sql<number>`coalesce(sum(${artifacts.contentBytes}), 0)`,
+      })
       .from(artifacts)
       .where(eq(artifacts.ownerId, ownerId))
-      .all();
+      .get();
 
-    const ids = rows.map((row) => row.id);
+    const artifactCount = Number(artifactStats?.count ?? 0);
+    const contentBytes = Number(artifactStats?.bytes ?? 0);
+    if (artifactCount === 0) {
+      return { artifacts: 0, bytes: 0 };
+    }
+
     // Uploaded files count too: a person's storage is everything they keep here.
-    const fileBytes =
-      ids.length === 0
-        ? 0
-        : this.db
-            .select()
-            .from(assets)
-            .where(inArray(assets.artifactId, ids))
-            .all()
-            .reduce((total, row) => total + row.bytes, 0);
+    const fileStats = this.db
+      .select({
+        bytes: sql<number>`coalesce(sum(${assets.bytes}), 0)`,
+      })
+      .from(assets)
+      .innerJoin(artifacts, eq(assets.artifactId, artifacts.id))
+      .where(eq(artifacts.ownerId, ownerId))
+      .get();
 
     return {
-      artifacts: rows.length,
-      bytes: rows.reduce((total, row) => total + Buffer.byteLength(row.content, 'utf8'), 0) + fileBytes,
+      artifacts: artifactCount,
+      bytes: contentBytes + Number(fileStats?.bytes ?? 0),
     };
   }
 
@@ -210,7 +217,8 @@ export class ArtifactService {
     // A new doc may start blank; text types need something to show.
     const content = this.requireContent(input.content, { allowEmpty: driverFor(type).allowsEmptyContent });
     const explicitTitle = normaliseGivenTitle(input.title);
-    this.requireRoom(input.ownerId, Buffer.byteLength(content, 'utf8'));
+    const contentBytes = Buffer.byteLength(content, 'utf8');
+    this.requireRoom(input.ownerId, contentBytes);
 
     const timestamp = nowIso();
     const workspaceId = input.workspaceId ?? this.workspaceFor?.(input.ownerId) ?? 'wsp_default';
@@ -225,6 +233,7 @@ export class ArtifactService {
       title: explicitTitle ?? deriveTitle(type, content),
       titleIsExplicit: explicitTitle === null ? 0 : 1,
       content,
+      contentBytes,
       currentVersion: 1,
       isPublic: 0,
       // Nobody else can reach it yet, so there is nothing to expire. The
@@ -299,12 +308,14 @@ export class ArtifactService {
 
     const version = existing.currentVersion + 1;
     const timestamp = nowIso();
+    const contentBytes = Buffer.byteLength(content, 'utf8');
 
     const event = this.db.transaction((tx) => {
       tx.update(artifacts)
         .set({
           type,
           content,
+          contentBytes,
           title,
           titleIsExplicit: titleIsExplicit ? 1 : 0,
           currentVersion: version,
@@ -382,10 +393,11 @@ export class ArtifactService {
 
     const timestamp = nowIso();
     const version = versionDue ? existing.currentVersion + 1 : existing.currentVersion;
+    const contentBytes = Buffer.byteLength(content, 'utf8');
 
     const event = this.db.transaction((tx) => {
       tx.update(artifacts)
-        .set({ content, title, currentVersion: version, updatedAt: unchanged ? existing.updatedAt : timestamp })
+        .set({ content, contentBytes, title, currentVersion: version, updatedAt: unchanged ? existing.updatedAt : timestamp })
         .where(eq(artifacts.id, id))
         .run();
       if (version !== existing.currentVersion) {
@@ -440,9 +452,9 @@ export class ArtifactService {
   /** Everything this person published, newest change first; in one workspace when given. */
   listOwnedBy(ownerId: string, workspaceId?: string | null): ArtifactSummary[] {
     return this.db
-      .select()
+      .select(ARTIFACT_SUMMARY_COLUMNS)
       .from(artifacts)
-      .where(workspaceId ? and(eq(artifacts.ownerId, ownerId), eq(artifacts.workspaceId, workspaceId)) : eq(artifacts.ownerId, ownerId))
+      .where(workspaceId ? and(eq(artifacts.workspaceId, workspaceId), eq(artifacts.ownerId, ownerId)) : eq(artifacts.ownerId, ownerId))
       .orderBy(desc(artifacts.updatedAt))
       .all()
       .map(toSummary);
@@ -456,7 +468,7 @@ export class ArtifactService {
   /** Everything one MCP connection published, newest change first. */
   listByConnection(connectionId: string, limit?: number): ArtifactSummary[] {
     const query = this.db
-      .select()
+      .select(ARTIFACT_SUMMARY_COLUMNS)
       .from(artifacts)
       .where(eq(artifacts.connectionId, connectionId))
       .orderBy(desc(artifacts.updatedAt));
@@ -612,7 +624,38 @@ function normaliseGivenTitle(title: string | undefined): string | null {
   return trimmed.slice(0, 200);
 }
 
-function toSummary(row: ArtifactRow): ArtifactSummary {
+const ARTIFACT_SUMMARY_COLUMNS = {
+  id: artifacts.id,
+  slug: artifacts.slug,
+  ownerId: artifacts.ownerId,
+  isPublic: artifacts.isPublic,
+  expiresAt: artifacts.expiresAt,
+  type: artifacts.type,
+  title: artifacts.title,
+  currentVersion: artifacts.currentVersion,
+  createdAt: artifacts.createdAt,
+  updatedAt: artifacts.updatedAt,
+  teamspaceId: artifacts.teamspaceId,
+  teamspaceFolderId: artifacts.teamspaceFolderId,
+};
+
+type ArtifactSummaryRow = Pick<
+  ArtifactRow,
+  | 'id'
+  | 'slug'
+  | 'ownerId'
+  | 'isPublic'
+  | 'expiresAt'
+  | 'type'
+  | 'title'
+  | 'currentVersion'
+  | 'createdAt'
+  | 'updatedAt'
+  | 'teamspaceId'
+  | 'teamspaceFolderId'
+>;
+
+function toSummary(row: ArtifactSummaryRow): ArtifactSummary {
   return {
     id: row.id,
     slug: row.slug,
