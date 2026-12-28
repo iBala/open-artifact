@@ -91,6 +91,11 @@ export function isArtifactDrag(event: React.DragEvent): boolean {
   return event.dataTransfer.types.includes(ARTIFACT_DRAG);
 }
 
+function isExternalFileDrop(event: React.DragEvent): boolean {
+  if (isArtifactDrag(event) || isFolderDrag(event) || isTeamspaceFolderDrag(event)) return false;
+  return Array.from(event.dataTransfer.types).includes('Files');
+}
+
 export type DropZone = 'before' | 'inside' | 'after';
 
 export function computeDropZone(event: React.DragEvent, allowInside: boolean): DropZone {
@@ -119,6 +124,8 @@ export function FoldersSection({
   onNewDoc,
   onNewDashboard,
   onNewDeck,
+  onUploadPdf,
+  onDropPdfFiles,
   children,
 }: {
   title?: string;
@@ -127,6 +134,8 @@ export function FoldersSection({
   onNewDoc: (folderId: string) => void;
   onNewDashboard?: (folderId: string) => void;
   onNewDeck?: (folderId: string) => void;
+  onUploadPdf?: (folderId: string) => void;
+  onDropPdfFiles?: (files: File[], folderId: string | null) => void;
   /** Root-level unfiled documents owned by this user, shown inside the root folder. */
   children?: React.ReactNode;
 }) {
@@ -227,6 +236,8 @@ export function FoldersSection({
             onNewDoc={onNewDoc}
             onNewDashboard={onNewDashboard}
             onNewDeck={onNewDeck}
+            onUploadPdf={onUploadPdf}
+            onDropPdfFiles={onDropPdfFiles}
             renderArtifact={renderArtifact}
           />
         ))}
@@ -263,6 +274,8 @@ function FolderRow({
   onNewDoc,
   onNewDashboard,
   onNewDeck,
+  onUploadPdf,
+  onDropPdfFiles,
   renderArtifact,
 }: {
   node: FolderNode;
@@ -276,6 +289,8 @@ function FolderRow({
   onNewDoc: (folderId: string) => void;
   onNewDashboard?: (folderId: string) => void;
   onNewDeck?: (folderId: string) => void;
+  onUploadPdf?: (folderId: string) => void;
+  onDropPdfFiles?: (files: File[], folderId: string | null) => void;
   renderArtifact: (artifactId: string, depth: number) => React.ReactNode;
 }) {
   const folders = useFolders();
@@ -286,9 +301,18 @@ function FolderRow({
   const [dropZone, setDropZone] = useState<DropZone | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
+  const hoverExpandTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pending = folder.id.startsWith('pending_');
 
+  const clearHoverExpand = () => {
+    if (hoverExpandTimer.current) {
+      clearTimeout(hoverExpandTimer.current);
+      hoverExpandTimer.current = null;
+    }
+  };
+
   const resolveDropZone = (event: React.DragEvent): DropZone | null => {
+    if (onDropPdfFiles && isExternalFileDrop(event)) return 'inside';
     if (isArtifactDrag(event) || isTeamspaceFolderDrag(event)) return 'inside';
     if (isFolderDrag(event)) {
       const dragged = getActiveFolderDrag();
@@ -316,15 +340,34 @@ function FolderRow({
           if (!zone) return;
           event.preventDefault();
           event.stopPropagation();
-          event.dataTransfer.dropEffect = 'move';
+          const externalFile = isExternalFileDrop(event);
+          event.dataTransfer.dropEffect = externalFile ? 'copy' : 'move';
           setDropZone(zone);
+          if (externalFile && !open && !hoverExpandTimer.current) {
+            hoverExpandTimer.current = setTimeout(() => {
+              hoverExpandTimer.current = null;
+              setOpen(folder.id, true);
+            }, 600);
+          }
         }}
-        onDragLeave={() => setDropZone(null)}
+        onDragLeave={() => {
+          clearHoverExpand();
+          setDropZone(null);
+        }}
         onDrop={(event) => {
+          clearHoverExpand();
           const zone = resolveDropZone(event);
           setDropZone(null);
           event.preventDefault();
           event.stopPropagation();
+          if (onDropPdfFiles && isExternalFileDrop(event)) {
+            const files = Array.from(event.dataTransfer.files ?? []);
+            if (files.length > 0) {
+              setOpen(folder.id, true);
+              onDropPdfFiles(files, folder.id);
+            }
+            return;
+          }
           const artifactId = event.dataTransfer.getData(ARTIFACT_DRAG);
           if (artifactId) {
             folders.fileArtifact(artifactId, folder.id);
@@ -432,6 +475,7 @@ function FolderRow({
           onNewDoc={() => onNewDoc(folder.id)}
           onNewDashboard={onNewDashboard ? () => onNewDashboard(folder.id) : undefined}
           onNewDeck={onNewDeck ? () => onNewDeck(folder.id) : undefined}
+          onUploadPdf={onUploadPdf ? () => onUploadPdf(folder.id) : undefined}
           onDelete={() => onDelete(folder)}
           onShare={() => onShare(folder)}
         />
@@ -453,6 +497,8 @@ function FolderRow({
               onNewDoc={onNewDoc}
               onNewDashboard={onNewDashboard}
               onNewDeck={onNewDeck}
+              onUploadPdf={onUploadPdf}
+              onDropPdfFiles={onDropPdfFiles}
               renderArtifact={renderArtifact}
             />
           ))}
@@ -516,6 +562,7 @@ function FolderMenu({
   onNewDoc,
   onNewDashboard,
   onNewDeck,
+  onUploadPdf,
   onDelete,
   onShare,
 }: {
@@ -528,6 +575,7 @@ function FolderMenu({
   onNewDoc: () => void;
   onNewDashboard?: () => void;
   onNewDeck?: () => void;
+  onUploadPdf?: () => void;
   onDelete: () => void;
   onShare: () => void;
 }) {
@@ -554,6 +602,7 @@ function FolderMenu({
           <MenuItem icon="doc" onSelect={run(onNewDoc)}>New doc in folder</MenuItem>
           {onNewDashboard && <MenuItem icon="dashboard" onSelect={run(onNewDashboard)}>New dashboard in folder</MenuItem>}
           {onNewDeck && <MenuItem icon="deck" onSelect={run(onNewDeck)}>New deck in folder</MenuItem>}
+          {onUploadPdf && <MenuItem icon="doc" onSelect={run(onUploadPdf)}>Upload PDF to folder</MenuItem>}
           <MenuItem icon="subfolder" onSelect={run(onNewSubfolder)}>New subfolder</MenuItem>
           <MenuSeparator />
           <MenuItem icon="trash" tone="danger" onSelect={run(onDelete)}>Delete folder</MenuItem>

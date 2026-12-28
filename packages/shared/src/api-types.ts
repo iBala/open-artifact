@@ -367,7 +367,47 @@ export interface SlideAnchor {
   snippet: string;
 }
 
-export type CommentAnchor = DocumentAnchor | TextAnchor | ElementAnchor | BlockAnchor | WidgetAnchor | DatumAnchor | SlideAnchor;
+export interface PdfPageInfo {
+  page: number;
+  width: number;
+  height: number;
+}
+
+export interface PdfManifest {
+  schema: 1;
+  blobSha256: string;
+  filename: string;
+  sizeBytes: number;
+  pageCount: number;
+  hasTextLayer: boolean;
+  pages: PdfPageInfo[];
+  /** Bounded plain text extracted on upload for search and previews. */
+  textPreview?: string;
+}
+
+export interface PdfAnchorRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** A comment anchored to a text selection or an area/pin on a specific PDF page. */
+export interface PdfAnchor {
+  kind: 'pdf';
+  /** 1-indexed page number. */
+  page: number;
+  /** 'text' for highlighted text selection, 'area' for a dropped pin or box. */
+  mode: 'text' | 'area';
+  /** Normalized 0..1 coordinates relative to the page width and height. */
+  rects: PdfAnchorRect[];
+  /** Highlighted quote, or a short label such as "Page 3 area". */
+  snippet: string;
+  prefix?: string;
+  suffix?: string;
+}
+
+export type CommentAnchor = DocumentAnchor | TextAnchor | ElementAnchor | BlockAnchor | WidgetAnchor | DatumAnchor | SlideAnchor | PdfAnchor;
 
 /** Who wrote a comment: a person, the server's AI, or a person's connected agent. */
 export type CommentAuthorKind = 'user' | 'ai' | 'agent';

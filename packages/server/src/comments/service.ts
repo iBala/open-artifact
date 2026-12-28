@@ -74,7 +74,16 @@ export type CommentPosition =
   /** A dashboard: the widget, by id, and optionally one data point of it by its key. */
   | { widgetId: string; key?: string | null }
   /** A deck: the slide, by id, and optionally one object on it. */
-  | { slideId: string; elementId?: string | null };
+  | { slideId: string; elementId?: string | null }
+  /** A PDF: a 1-indexed page number with normalized rects for a text highlight or area pin. */
+  | {
+      pdfPage: number;
+      mode: 'text' | 'area';
+      rects: { x: number; y: number; w: number; h: number }[];
+      snippet?: string | null;
+      prefix?: string | null;
+      suffix?: string | null;
+    };
 
 /** Where AI is in a thread. */
 export type AiState = 'none' | 'asked' | 'waiting_agent' | 'answered';
@@ -187,8 +196,10 @@ export class CommentService {
   }): ThreadView {
     const body = requireBody(input.body);
     const anchor =
-      input.position && 'slideId' in input.position
-        ? resolveSlideAnchor(input.artifact.type, input.slides, input.position)
+      input.position && 'pdfPage' in input.position
+        ? resolvePdfAnchor(input.artifact, input.position)
+        : input.position && 'slideId' in input.position
+          ? resolveSlideAnchor(input.artifact.type, input.slides, input.position)
         : input.position && 'widgetId' in input.position
         ? resolveWidgetAnchor(input.artifact.type, input.widgets, input.position)
         : input.position && 'blockId' in input.position
@@ -861,6 +872,45 @@ function resolveSlideAnchor(artifactType: string, targets: SlideTargets | undefi
   const label = element?.label ?? targets?.slides.get(slideId);
   if (label === undefined) throw new ApiError('validation_failed', 'That slide is not in the deck as it stands now. It may have been deleted.');
   return { kind: 'slide', slideId, elementId: position.elementId ?? null, snippet: label.replace(/\s+/g, ' ').trim().slice(0, 280) };
+}
+
+/** Builds a PDF page highlight or area-pin anchor. */
+function resolvePdfAnchor(
+  artifact: { type: string; content: string },
+  position: {
+    pdfPage: number;
+    mode: 'text' | 'area';
+    rects: { x: number; y: number; w: number; h: number }[];
+    snippet?: string | null;
+    prefix?: string | null;
+    suffix?: string | null;
+  },
+): AnyAnchor {
+  if (!findDriver(artifact.type)?.anchors.kinds.includes('pdf')) {
+    throw new ApiError('validation_failed', 'Only a PDF has pages to comment on.');
+  }
+  let pageCount = 0;
+  try {
+    const parsed = JSON.parse(artifact.content) as { pageCount?: unknown };
+    if (typeof parsed.pageCount === 'number') pageCount = parsed.pageCount;
+  } catch {
+    // ignore malformed manifest
+  }
+  if (pageCount > 0 && (position.pdfPage < 1 || position.pdfPage > pageCount)) {
+    throw new ApiError('validation_failed', `Page ${position.pdfPage} is out of range for this PDF.`);
+  }
+  const cleanSnippet = (position.snippet ?? '').replace(/\s+/g, ' ').trim().slice(0, 280) || `Page ${position.pdfPage}`;
+  const cleanPrefix = (position.prefix ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  const cleanSuffix = (position.suffix ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  return {
+    kind: 'pdf',
+    page: position.pdfPage,
+    mode: position.mode,
+    rects: position.rects,
+    snippet: cleanSnippet,
+    ...(cleanPrefix ? { prefix: cleanPrefix } : {}),
+    ...(cleanSuffix ? { suffix: cleanSuffix } : {}),
+  };
 }
 
 /** Builds a widget (or data point) anchor against the dashboard's widgets as they stand now. */

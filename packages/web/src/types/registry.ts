@@ -183,3 +183,19 @@ registerView({
   Editor: lazy(() => import('../sheet/SheetPage')),
   Reader: lazy(() => import('../sheet/SheetReader')),
 });
+
+registerView({
+  type: 'pdf',
+  letter: 'P',
+  icon: '◫',
+  label: 'PDF',
+  live: false,
+  sourceEditing: false,
+  exports: false,
+  templates: false,
+  ai: false,
+  publicDiscussion: false,
+  embeddable: false,
+  Editor: lazy(() => import('../pdf/PdfPage')),
+  Reader: lazy(() => import('../pdf/PdfReader')),
+});

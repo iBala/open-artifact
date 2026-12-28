@@ -17,9 +17,9 @@
     "@milkdown/kit": "^7.22.1",
     "@open-artifact/dashboard": "workspace:*",
     "@open-artifact/deck": "workspace:*",
-    "@open-artifact/sheet": "workspace:*",
     "@open-artifact/doc": "workspace:*",
     "@open-artifact/shared": "workspace:*",
+    "@open-artifact/sheet": "workspace:*",
     "@tiptap/core": "3.35.2",
     "@tiptap/extension-collaboration": "3.35.2",
     "@tiptap/extension-collaboration-caret": "3.35.2",
@@ -34,6 +34,7 @@
     "diff": "^8.0.4",
     "katex": "^0.16.47",
     "mermaid": "^11.17.2",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "yjs": "^13.6.33"
