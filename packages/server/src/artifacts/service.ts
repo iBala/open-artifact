@@ -216,7 +216,9 @@ export class ArtifactService {
     const type = asked === 'markdown' && this.markdownPublishesAsDoc ? 'doc' : asked;
     // A new doc may start blank; text types need something to show.
     const content = this.requireContent(input.content, { allowEmpty: driverFor(type).allowsEmptyContent });
+    const fallbackTitle = driverFor(type).fallbackTitle;
     const explicitTitle = normaliseGivenTitle(input.title);
+    const isFallbackPlaceholder = explicitTitle !== null && explicitTitle === fallbackTitle;
     const contentBytes = Buffer.byteLength(content, 'utf8');
     this.requireRoom(input.ownerId, contentBytes);
 
@@ -231,7 +233,7 @@ export class ArtifactService {
       connectionId: input.connectionId ?? null,
       type,
       title: explicitTitle ?? deriveTitle(type, content),
-      titleIsExplicit: explicitTitle === null ? 0 : 1,
+      titleIsExplicit: explicitTitle === null || isFallbackPlaceholder ? 0 : 1,
       content,
       contentBytes,
       currentVersion: 1,
@@ -377,7 +379,9 @@ export class ArtifactService {
     if (!driverFor(existing.type).live) {
       throw new ApiError('unsupported_type', 'Only a doc has a live snapshot.');
     }
-    const title = existing.titleIsExplicit === 1 ? existing.title : deriveTitle(existing.type as ArtifactType, content);
+    const fallbackTitle = driverFor(existing.type).fallbackTitle;
+    const lockedExplicit = existing.titleIsExplicit === 1 && existing.title !== fallbackTitle;
+    const title = lockedExplicit ? existing.title : deriveTitle(existing.type as ArtifactType, content);
     const unchanged = content === existing.content && title === existing.title;
 
     // A version is due when the text differs from the last one recorded, not
@@ -397,7 +401,14 @@ export class ArtifactService {
 
     const event = this.db.transaction((tx) => {
       tx.update(artifacts)
-        .set({ content, contentBytes, title, currentVersion: version, updatedAt: unchanged ? existing.updatedAt : timestamp })
+        .set({
+          content,
+          contentBytes,
+          title,
+          ...(lockedExplicit ? {} : { titleIsExplicit: 0 }),
+          currentVersion: version,
+          updatedAt: unchanged ? existing.updatedAt : timestamp,
+        })
         .where(eq(artifacts.id, id))
         .run();
       if (version !== existing.currentVersion) {
