@@ -70,6 +70,16 @@ export function SignIn({ redirectTo }: { redirectTo: string | null }) {
     }
   }
 
+  function safeRedirect(value: string | null | undefined): string | null {
+    if (!value || value.length > 2000) return null;
+    if (!value.startsWith('/') || value.startsWith('//')) return null;
+    for (let i = 0; i < value.length; i += 1) {
+      const code = value.charCodeAt(i);
+      if (code < 0x20 || code === 0x5c) return null;
+    }
+    return value;
+  }
+
   async function submitCode(code: string): Promise<void> {
     setProblem(null);
     setBusy(true);
@@ -78,7 +88,7 @@ export function SignIn({ redirectTo }: { redirectTo: string | null }) {
       const result = await endpoints.verifyCode(email.trim(), code);
       // A full load rather than a client-side route change: the session cookie
       // is new, and the artifact page is served by the server.
-      window.location.assign(withBase(result.redirectTo ?? redirectTo ?? '/'));
+      window.location.assign(withBase(safeRedirect(result.redirectTo) ?? safeRedirect(redirectTo) ?? '/'));
     } catch (error) {
       setProblem(
         error instanceof ApiError

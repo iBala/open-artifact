@@ -418,11 +418,52 @@ export function createApp({
   // embed view (/embed/:id) is the one exception and names its hosts itself.
   app.use('*', denyForeignFrames);
 
+  // Global security headers (nosniff, Referrer-Policy, Permissions-Policy, HSTS on HTTPS).
+  const isHttps = config.baseUrl.startsWith('https://');
+  app.use('*', async (c, next) => {
+    await next();
+    if (!c.res.headers.has('X-Content-Type-Options')) {
+      c.res.headers.set('X-Content-Type-Options', 'nosniff');
+    }
+    if (!c.res.headers.has('Referrer-Policy')) {
+      c.res.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+    }
+    if (!c.res.headers.has('Permissions-Policy')) {
+      c.res.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    }
+    if (isHttps && !c.res.headers.has('Strict-Transport-Security')) {
+      c.res.headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+  });
+
   // A host's registered origins may call the API with a bearer, never a cookie.
-  app.use('*', hostCors({ ownOrigin: new URL(config.baseUrl).origin, allowedOrigins: () => context.hosts.allAllowedOrigins() }));
+  const ownOrigin = new URL(config.baseUrl).origin;
+  app.use('*', hostCors({ ownOrigin, allowedOrigins: () => context.hosts.allAllowedOrigins() }));
 
   // Identify the caller before any route runs, so every handler can just ask.
   app.use('*', attachUser(context.auth, { workspaces, hosts: context.hosts }));
+
+  // CSRF defense for cookie-authenticated mutations: reject cross-origin/cross-site
+  // state-changing requests that rely on the session cookie (Bearer callers are exempt).
+  app.use('*', async (c, next) => {
+    const method = c.req.method;
+    if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+      const hasBearer = Boolean(c.req.header('authorization'));
+      const hasCookie = Boolean(c.req.header('cookie'));
+      const pathname = new URL(c.req.url).pathname;
+      if (!hasBearer && hasCookie && pathname !== '/auth/host/launch') {
+        const origin = c.req.header('origin');
+        if (origin && origin !== ownOrigin) {
+          throw new ApiError('forbidden', 'Cross-origin cookie requests are not allowed.');
+        }
+        const fetchSite = c.req.header('sec-fetch-site');
+        if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+          throw new ApiError('forbidden', 'Cross-site cookie requests are not allowed.');
+        }
+      }
+    }
+    await next();
+  });
 
   // The written-down API. Served so anybody can build their own client, and
   // checked against the registered routes by a test so it cannot quietly go stale.

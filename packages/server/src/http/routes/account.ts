@@ -8,7 +8,8 @@
 import type { Hono } from 'hono';
 import type { AppContext, AppEnv } from '../app.js';
 import { ApiError } from '../../errors.js';
-import { requireUser, currentUser } from '../session.js';
+import { requireUser, currentUser, currentCaller } from '../session.js';
+import { requireScope } from '../../auth/caller.js';
 import { clearSessionCookie } from '../cookies.js';
 import { deleteAccount } from '../../auth/account-deletion.js';
 
@@ -23,6 +24,7 @@ export function registerAccountRoutes(app: Hono<AppEnv>, context: AppContext): v
    * reach it by getting a URL slightly wrong.
    */
   app.delete('/api/auth/account', requireUser, (c) => {
+    requireScope(currentCaller(c), 'account:manage');
     if (c.req.query('confirm') !== 'true') {
       throw new ApiError(
         'validation_failed',
