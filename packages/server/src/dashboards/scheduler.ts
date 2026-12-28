@@ -7,7 +7,7 @@
  * cannot be overwhelmed by scheduled refreshes.
  */
 
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray, like } from 'drizzle-orm';
 import { isConnectionDataSource, type DatasetSchedule } from '@open-artifact/dashboard';
 import type { AppContext } from '../http/app.js';
 import { artifacts } from '../db/schema.js';
@@ -82,11 +82,27 @@ export class DashboardScheduler {
 
     try {
       this.context.connections.recoverStaleRuns();
-      const dashRows = this.context.database.db
+      const openIds = [...this.context.realtime.hocuspocus.documents.keys()];
+      const scheduledRows = this.context.database.db
         .select({ id: artifacts.id, ownerId: artifacts.ownerId })
         .from(artifacts)
-        .where(eq(artifacts.type, 'dashboard'))
+        .where(and(eq(artifacts.type, 'dashboard'), like(artifacts.content, '%"schedule"%')))
         .all();
+
+      const dashRows = [...scheduledRows];
+      if (openIds.length > 0) {
+        const seen = new Set(scheduledRows.map((row) => row.id));
+        const missingOpen = openIds.filter((id) => !seen.has(id));
+        for (let i = 0; i < missingOpen.length; i += 500) {
+          const chunk = missingOpen.slice(i, i + 500);
+          const openRows = this.context.database.db
+            .select({ id: artifacts.id, ownerId: artifacts.ownerId })
+            .from(artifacts)
+            .where(and(eq(artifacts.type, 'dashboard'), inArray(artifacts.id, chunk)))
+            .all();
+          dashRows.push(...openRows);
+        }
+      }
 
       const dashboards = dashboardsOf(this.context);
       const pull = pullOf(this.context);
