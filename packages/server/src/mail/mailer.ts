@@ -15,7 +15,7 @@
  * a reason to lose the share too.
  */
 
-import nodemailer from 'nodemailer';
+import type { Transporter } from 'nodemailer';
 import type { SmtpConfig } from '../config.js';
 import type { Logger } from '../logging.js';
 
@@ -35,17 +35,22 @@ export interface Mailer {
 }
 
 export function createSmtpMailer(smtp: SmtpConfig, logger: Logger): Mailer {
-  const transport = nodemailer.createTransport({
-    host: smtp.host,
-    port: smtp.port,
-    secure: smtp.secure,
-    auth: smtp.user ? { user: smtp.user, pass: smtp.password ?? '' } : undefined,
-  });
+  let transportPromise: Promise<Transporter> | null = null;
+  const getTransport = (): Promise<Transporter> =>
+    (transportPromise ??= import('nodemailer').then(({ default: nodemailer }) =>
+      nodemailer.createTransport({
+        host: smtp.host,
+        port: smtp.port,
+        secure: smtp.secure,
+        auth: smtp.user ? { user: smtp.user, pass: smtp.password ?? '' } : undefined,
+      }),
+    ));
 
   return {
     description: `SMTP at ${smtp.host}:${smtp.port}`,
     async send(email) {
       try {
+        const transport = await getTransport();
         await transport.sendMail({
           from: smtp.from,
           to: email.to,

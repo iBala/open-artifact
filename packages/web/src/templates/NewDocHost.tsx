@@ -7,16 +7,17 @@
  * for a new doc goes through requestNewDoc in new-doc.ts.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { endpoints } from '../api.js';
 import { useRouter } from '../router.jsx';
 import { useFolders } from '../components/folders/FoldersProvider.js';
 import { NEW_DOC_EVENT, newDocHost, type NewDocRequest } from '../components/folders/new-doc.js';
-import { ImportDialog } from '../import/ImportDialog.js';
 import { Modal } from './Modal.js';
-import { Gallery } from './Gallery.js';
-import { FillStep } from './FillStep.js';
 import { templateApi, messageOf, type TemplateGallery, type TemplateSummary } from './api.js';
+
+const ImportDialog = lazy(() => import('../import/ImportDialog.js').then((m) => ({ default: m.ImportDialog })));
+const Gallery = lazy(() => import('./Gallery.js').then((m) => ({ default: m.Gallery })));
+const FillStep = lazy(() => import('./FillStep.js').then((m) => ({ default: m.FillStep })));
 
 type Step =
   | { kind: 'closed' }
@@ -180,8 +181,9 @@ export function NewDocHost() {
         width={step.kind === 'fill' ? 1180 : 1100}
         height={step.kind === 'fill' ? 820 : 740}
       >
-        {step.kind === 'gallery' && (
-          <Gallery
+        <Suspense fallback={null}>
+          {step.kind === 'gallery' && (
+            <Gallery
             gallery={gallery}
             busy={busy}
             error={error}
@@ -210,25 +212,28 @@ export function NewDocHost() {
             onClose={close}
           />
         )}
+        </Suspense>
       </Modal>
 
       <Modal open={step.kind === 'import'} onClose={close} label="Import" width={640}>
-        {step.kind === 'import' && (
-          <ImportDialog
-            folderId={request?.folderId ?? null}
-            initialFiles={step.files}
-            initialAs={step.as ?? 'doc'}
-            onClose={close}
-            onImported={(result, folderId) => {
-              if (folderId) folders.fileArtifact(result.artifact.id, folderId);
-              window.dispatchEvent(new CustomEvent('oa:artifacts-changed'));
-            }}
-            onOpen={(slug) => {
-              close();
-              navigate(`/a/${slug}`);
-            }}
-          />
-        )}
+        <Suspense fallback={null}>
+          {step.kind === 'import' && (
+            <ImportDialog
+              folderId={request?.folderId ?? null}
+              initialFiles={step.files}
+              initialAs={step.as ?? 'doc'}
+              onClose={close}
+              onImported={(result, folderId) => {
+                if (folderId) folders.fileArtifact(result.artifact.id, folderId);
+                window.dispatchEvent(new CustomEvent('oa:artifacts-changed'));
+              }}
+              onOpen={(slug) => {
+                close();
+                navigate(`/a/${slug}`);
+              }}
+            />
+          )}
+        </Suspense>
       </Modal>
     </>
   );

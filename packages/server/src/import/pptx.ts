@@ -8,8 +8,8 @@
  * is validated by the deck schema before it is kept.
  */
 
-import JSZip from 'jszip';
-import { DOMParser } from '@xmldom/xmldom';
+import type JSZip from 'jszip';
+import type { DOMParser } from '@xmldom/xmldom';
 import {
   Element as DeckElement,
   LIMITS,
@@ -89,6 +89,7 @@ class Package {
     if (!(bytes[0] === 0x50 && bytes[1] === 0x4b)) throw new ApiError('validation_failed', 'That file is not a PowerPoint presentation (.pptx), or it is damaged.');
     checkOfficeArchive(bytes, 'PowerPoint file');
     try {
+      const { default: JSZip } = await import('jszip');
       return new Package(await JSZip.loadAsync(bytes));
     } catch {
       throw new ApiError('validation_failed', 'That PowerPoint file could not be read. It may be damaged or password-protected.');
@@ -99,6 +100,7 @@ class Package {
     const file = this.zip.file(path);
     if (!file) return null;
     try {
+      const { DOMParser } = await import('@xmldom/xmldom');
       return new DOMParser({ errorHandler: { warning: () => undefined, error: refuse, fatalError: refuse } }).parseFromString(await file.async('string'), 'text/xml').documentElement;
     } catch {
       return null;

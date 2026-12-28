@@ -7,7 +7,7 @@
  * a doc must never make the server fetch an address on its behalf.
  */
 
-import { chromium, type Browser } from 'playwright-core';
+import type { Browser } from 'playwright-core';
 import { ApiError } from '../errors.js';
 import { createLimiter } from '../import/limit.js';
 import type { PageSize } from './html.js';
@@ -22,8 +22,8 @@ let browser: Promise<Browser> | null = null;
 
 function launch(executablePath: string): Promise<Browser> {
   if (browser) return browser;
-  const current: Promise<Browser> = chromium
-    .launch({ executablePath, args: ['--no-sandbox', '--disable-dev-shm-usage'] })
+  const current: Promise<Browser> = import('playwright-core')
+    .then(({ chromium }) => chromium.launch({ executablePath, args: ['--no-sandbox', '--disable-dev-shm-usage'] }))
     .then(
       (instance) => {
         // A browser that crashed or was closed is never handed out again: the

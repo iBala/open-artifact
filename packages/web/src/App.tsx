@@ -21,21 +21,22 @@ import {
   type ExpiredLink,
 } from './api.js';
 import { Router, useRouter } from './router.jsx';
-import { SignIn } from './pages/SignIn.jsx';
 import { Artifact, PublicArtifact, ExpiredArtifact } from './pages/Artifact.jsx';
-import { ReaderGate } from './components/share/ReaderGate.js';
 import type { ReaderGate as ReaderGateInfo } from './api.js';
 import { Home } from './pages/Home.jsx';
-import { Unfiled } from './pages/Unfiled.jsx';
-import { Sessions } from './pages/Sessions.jsx';
-import { Brands } from './pages/Brands.jsx';
-import { NotFound } from './pages/NotFound.jsx';
 import { AppFrame } from './components/Sidebar.jsx';
 import { StarsProvider, useStars } from './stars.jsx';
 import { FoldersProvider } from './components/folders/FoldersProvider.jsx';
 import { NewDocHost } from './templates/NewDocHost.js';
 import { NewDeckHost } from './components/folders/new-deck.js';
 import { safeDecode } from './doc/safe-urls';
+
+const SignIn = lazy(() => import('./pages/SignIn.jsx').then((m) => ({ default: m.SignIn })));
+const Unfiled = lazy(() => import('./pages/Unfiled.jsx').then((m) => ({ default: m.Unfiled })));
+const Sessions = lazy(() => import('./pages/Sessions.jsx').then((m) => ({ default: m.Sessions })));
+const Brands = lazy(() => import('./pages/Brands.jsx').then((m) => ({ default: m.Brands })));
+const NotFound = lazy(() => import('./pages/NotFound.jsx').then((m) => ({ default: m.NotFound })));
+const ReaderGate = lazy(() => import('./components/share/ReaderGate.js').then((m) => ({ default: m.ReaderGate })));
 
 interface Account {
   user: CurrentUser;
@@ -174,19 +175,21 @@ function SignedIn({ path }: { path: string }) {
 
   return (
     <AppFrame data={{ mine, shared, loading, refresh: load }} focusMode={artifactSlug !== null}>
-      {artifactSlug !== null ? (
-        <Artifact slug={artifactSlug} />
-      ) : path === '/' || path === '/login' ? (
-        <Home mine={mine} shared={shared} loading={loading} failed={failed} onRetry={load} />
-      ) : path === '/unfiled' ? (
-        <Unfiled mine={mine} loading={loading} onRefresh={load} />
-      ) : path === '/settings/sessions' ? (
-        <Sessions />
-      ) : path === '/settings/brands' ? (
-        <Brands />
-      ) : (
-        <NotFound />
-      )}
+      <Suspense fallback={null}>
+        {artifactSlug !== null ? (
+          <Artifact slug={artifactSlug} />
+        ) : path === '/' || path === '/login' ? (
+          <Home mine={mine} shared={shared} loading={loading} failed={failed} onRetry={load} />
+        ) : path === '/unfiled' ? (
+          <Unfiled mine={mine} loading={loading} onRefresh={load} />
+        ) : path === '/settings/sessions' ? (
+          <Sessions />
+        ) : path === '/settings/brands' ? (
+          <Brands />
+        ) : (
+          <NotFound />
+        )}
+      </Suspense>
     </AppFrame>
   );
 }
@@ -260,14 +263,16 @@ function SignedOut({ path, redirectTo }: { path: string; redirectTo: string | nu
 
   if (gate && slug && !wantsToSignIn) {
     return (
-      <ReaderGate
-        slug={slug}
-        gate={gate}
-        onVerified={() => {
-          setGate(null);
-          setAttempt((n) => n + 1);
-        }}
-      />
+      <Suspense fallback={<div className="min-h-dvh" />}>
+        <ReaderGate
+          slug={slug}
+          gate={gate}
+          onVerified={() => {
+            setGate(null);
+            setAttempt((n) => n + 1);
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -277,5 +282,9 @@ function SignedOut({ path, redirectTo }: { path: string; redirectTo: string | nu
     );
   }
 
-  return <SignIn redirectTo={redirectTo} />;
+  return (
+    <Suspense fallback={<div className="min-h-dvh" />}>
+      <SignIn redirectTo={redirectTo} />
+    </Suspense>
+  );
 }
