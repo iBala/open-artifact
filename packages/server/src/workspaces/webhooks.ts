@@ -18,6 +18,8 @@
  * a host granted `webhooks:sensitive`.
  */
 
+import { isIP } from 'node:net';
+import { isBlockedAddress } from '../hosts/data-call.js';
 import { randomBytes } from 'node:crypto';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import type { Db } from '../db/index.js';
@@ -126,7 +128,7 @@ export class WorkspaceWebhooks implements WebhookEndpointSource {
       events: JSON.stringify(input.events === undefined ? ['*'] : requireEvents(input.events)),
       active: input.active === false ? 0 : 1,
       description: optionalText(input.description),
-      hostId: this.optionalHost(input.hostId),
+      hostId: this.optionalHost(input.hostId, workspaceId),
       createdByUserId: createdBy,
       createdAt: timestamp,
       updatedAt: timestamp,
@@ -149,7 +151,7 @@ export class WorkspaceWebhooks implements WebhookEndpointSource {
       set.active = input.active ? 1 : 0;
     }
     if (input.description !== undefined) set.description = optionalText(input.description);
-    if (input.hostId !== undefined) set.hostId = this.optionalHost(input.hostId);
+    if (input.hostId !== undefined) set.hostId = this.optionalHost(input.hostId, workspaceId);
     this.db.update(webhookEndpoints).set(set).where(eq(webhookEndpoints.id, row.id)).run();
     return viewOf({ ...row, ...set });
   }
@@ -220,13 +222,21 @@ export class WorkspaceWebhooks implements WebhookEndpointSource {
     const insecureOk = this.options.allowInsecureUrls && url.protocol === 'http:';
     if (url.protocol !== 'https:' && !insecureOk) throw new ApiError('validation_failed', 'url must be an https URL.');
     if (url.username || url.password) throw new ApiError('validation_failed', 'url must not carry credentials.');
+    const hostname = url.hostname.replace(/^\[|\]$/g, '');
+    if (!this.options.allowInsecureUrls && isIP(hostname) && isBlockedAddress(hostname)) {
+      throw new ApiError('validation_failed', 'url must not point to a private, loopback, or reserved IP address.');
+    }
     return url.toString();
   }
 
-  private optionalHost(value: unknown): string | null {
+  private optionalHost(value: unknown, workspaceId: string): string | null {
     if (value === undefined || value === null || value === '') return null;
-    if (typeof value !== 'string' || !this.db.select().from(hostApps).where(eq(hostApps.id, value)).get()) {
+    if (typeof value !== 'string') {
       throw new ApiError('validation_failed', `There is no host app "${String(value)}".`);
+    }
+    const host = this.db.select().from(hostApps).where(eq(hostApps.id, value)).get();
+    if (!host || host.disabledAt !== null || !hostAllowsWorkspace(host.allowedWorkspaces, workspaceId)) {
+      throw new ApiError('validation_failed', `Host app "${value}" is not enabled for this workspace.`);
     }
     return value;
   }
@@ -266,7 +276,7 @@ export class WorkspaceWebhooks implements WebhookEndpointSource {
           .get()
       : undefined;
     const sensitive = artifactId ? this.sensitiveOf(artifactId) : false;
-    const mayQuote = !sensitive || this.hostMayQuote(row?.hostId ?? null);
+    const mayQuote = !sensitive || this.hostMayQuote(row?.hostId ?? null, event.workspaceId ?? null);
 
     const body: Record<string, unknown> = { ...data };
     if (typeof data.threadId === 'string' && (event.type === 'comment.created' || event.type === 'comment.mentioned')) {
@@ -300,10 +310,18 @@ export class WorkspaceWebhooks implements WebhookEndpointSource {
     };
   }
 
-  private hostMayQuote(hostId: string | null): boolean {
-    if (!hostId) return false;
-    const host = this.db.select({ scopes: hostApps.scopes }).from(hostApps).where(eq(hostApps.id, hostId)).get();
-    if (!host) return false;
+  private hostMayQuote(hostId: string | null, workspaceId: string | null): boolean {
+    if (!hostId || !workspaceId) return false;
+    const host = this.db
+      .select({
+        scopes: hostApps.scopes,
+        disabledAt: hostApps.disabledAt,
+        allowedWorkspaces: hostApps.allowedWorkspaces,
+      })
+      .from(hostApps)
+      .where(eq(hostApps.id, hostId))
+      .get();
+    if (!host || host.disabledAt !== null || !hostAllowsWorkspace(host.allowedWorkspaces, workspaceId)) return false;
     try {
       const scopes = JSON.parse(host.scopes) as unknown;
       return Array.isArray(scopes) && scopes.includes('webhooks:sensitive');
@@ -368,6 +386,15 @@ function quoteOf(stored: string): string | null {
 
 function newSecret(): string {
   return `whsec_${randomBytes(24).toString('base64url')}`;
+}
+
+function hostAllowsWorkspace(stored: string, workspaceId: string): boolean {
+  try {
+    const parsed = JSON.parse(stored) as unknown;
+    return Array.isArray(parsed) && parsed.some((entry) => entry === workspaceId || entry === '*');
+  } catch {
+    return false;
+  }
 }
 
 function viewOf(row: WebhookEndpointRow): WebhookEndpointView {
