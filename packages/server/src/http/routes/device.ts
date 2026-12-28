@@ -7,7 +7,9 @@ import { publicPath } from '../base-path.js';
 import type { Hono } from 'hono';
 import type { AppContext, AppEnv } from '../app.js';
 import { ApiError } from '../../errors.js';
-import { requireUser, currentUser } from '../session.js';
+import { requireUser, currentUser, currentCaller } from '../session.js';
+import { requireScope } from '../../auth/caller.js';
+import { readJsonObject } from '../body.js';
 import { escapeHtml } from '../../render/escape.js';
 
 export function registerDeviceRoutes(app: Hono<AppEnv>, context: AppContext): void {
@@ -64,6 +66,7 @@ export function registerDeviceRoutes(app: Hono<AppEnv>, context: AppContext): vo
 
   /** The page the person opens to approve. */
   app.get('/auth/device', (c) => {
+    c.header('Referrer-Policy', 'no-referrer');
     const code = c.req.query('code') ?? '';
     const user = c.get('user');
 
@@ -93,6 +96,11 @@ export function registerDeviceRoutes(app: Hono<AppEnv>, context: AppContext): vo
 
   /** Approving or refusing, from that page. */
   app.post('/api/auth/device/approve', requireUser, async (c) => {
+    const caller = currentCaller(c);
+    requireScope(caller, 'account:manage');
+    if (caller.via !== 'session') {
+      throw new ApiError('forbidden', 'Device approvals must come from an interactive browser session.');
+    }
     const body = await readOptionalJson(c.req.raw);
     if (typeof body.userCode !== 'string') {
       throw new ApiError('validation_failed', 'userCode is required.');
@@ -109,11 +117,12 @@ export function registerDeviceRoutes(app: Hono<AppEnv>, context: AppContext): vo
 }
 
 async function readOptionalJson(request: Request): Promise<Record<string, unknown>> {
+  const length = request.headers.get('content-length');
+  if (length === '0') return {};
   try {
-    const parsed: unknown = await request.json();
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    return parsed as Record<string, unknown>;
-  } catch {
+    return await readJsonObject(request, 16 * 1024);
+  } catch (err) {
+    if (err instanceof ApiError && err.code === 'payload_too_large') throw err;
     return {};
   }
 }

@@ -24,7 +24,9 @@ import { SIGN_IN_CODE_MINUTES } from '../../auth/service.js';
 import { buildAuthorisationUrl, signState, verifyState } from '../../auth/google.js';
 import { signInCodeEmail } from '../../mail/templates.js';
 import { setSessionCookie, clearSessionCookie, readSessionCookie } from '../cookies.js';
-import { requireUser, currentUser } from '../session.js';
+import { requireUser, currentUser, currentCaller } from '../session.js';
+import { requireScope } from '../../auth/caller.js';
+import { readJsonObject } from '../body.js';
 
 import { escapeHtml } from '../../render/escape.js';
 import type { GoogleConfig } from '../../config.js';
@@ -260,6 +262,7 @@ export function registerAuthRoutes(app: Hono<AppEnv>, context: AppContext): void
    * missing or an agent is set up somewhere it should not have been.
    */
   app.get('/api/auth/sessions', requireUser, (c) => {
+    requireScope(currentCaller(c), 'account:manage');
     const user = currentUser(c);
     const currentSessionToken = readSessionCookie(c);
 
@@ -309,6 +312,7 @@ export function registerAuthRoutes(app: Hono<AppEnv>, context: AppContext): void
    * would be, because only its hash is kept.
    */
   app.post('/api/auth/mcp-tokens', requireUser, async (c) => {
+    requireScope(currentCaller(c), 'account:manage');
     const user = currentUser(c);
     const body = await readJson(c.req.raw);
     const label = typeof body.label === 'string' ? body.label.trim() : '';
@@ -336,6 +340,7 @@ export function registerAuthRoutes(app: Hono<AppEnv>, context: AppContext): void
 
   /** Disconnect a hosted assistant. Its tokens stop working with it. */
   app.delete('/api/auth/mcp-connections/:id', requireUser, (c) => {
+    requireScope(currentCaller(c), 'account:manage');
     if (!auth.revokeMcpConnection(currentUser(c).id, c.req.param('id'))) {
       throw new ApiError('not_found', 'No such connection.');
     }
@@ -344,6 +349,7 @@ export function registerAuthRoutes(app: Hono<AppEnv>, context: AppContext): void
 
   /** Sign a browser out, from another browser. */
   app.delete('/api/auth/sessions/:id', requireUser, (c) => {
+    requireScope(currentCaller(c), 'account:manage');
     if (!auth.revokeSessionById(currentUser(c).id, c.req.param('id'))) {
       throw new ApiError('not_found', 'No such session.');
     }
@@ -354,6 +360,7 @@ export function registerAuthRoutes(app: Hono<AppEnv>, context: AppContext): void
 
   /** Take a command line's access away. */
   app.delete('/api/auth/tokens/:id', requireUser, (c) => {
+    requireScope(currentCaller(c), 'account:manage');
     if (!auth.revokeApiTokenById(currentUser(c).id, c.req.param('id'))) {
       throw new ApiError('not_found', 'No such token.');
     }
@@ -381,9 +388,25 @@ function requireGoogleConfigured(context: AppContext): GoogleConfig {
  * someone start a sign-in that drops the person on a page they control once it
  * finishes, wearing our domain in the address bar on the way.
  */
+function hasControlOrBackslash(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x5c) return true;
+  }
+  return false;
+}
+
 function safeRedirect(value: unknown): string | null {
-  if (typeof value !== 'string' || value.length === 0) return null;
-  if (!value.startsWith('/') || value.startsWith('//')) return null;
+  if (typeof value !== 'string' || value.length === 0 || value.length > 2000) return null;
+  if (!value.startsWith('/') || value.startsWith('//') || hasControlOrBackslash(value)) {
+    return null;
+  }
+  try {
+    const parsed = new URL(value, 'https://oa.invalid');
+    if (parsed.origin !== 'https://oa.invalid') return null;
+  } catch {
+    return null;
+  }
   return value;
 }
 
@@ -419,15 +442,7 @@ export function instanceNameFrom(baseUrl: string): string {
 }
 
 async function readJson(request: Request): Promise<Record<string, unknown>> {
-  try {
-    const parsed: unknown = await request.json();
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new Error('not an object');
-    }
-    return parsed as Record<string, unknown>;
-  } catch {
-    throw new ApiError('validation_failed', 'The request body must be a JSON object.');
-  }
+  return readJsonObject(request, 16 * 1024);
 }
 
 /** Used by the sign-in pages that the server renders before the web app exists. */

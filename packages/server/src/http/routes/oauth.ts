@@ -170,10 +170,15 @@ export function registerOAuthRoutes(app: Hono<AppEnv>, context: AppContext): voi
 
     // Consent needs a signed-in person. Bounce to sign-in and come straight back
     // with the whole request intact, the same mechanism the device page uses.
+    c.header('Referrer-Policy', 'no-referrer');
     const user = c.get('user');
+    const caller = c.get('caller');
     if (!user) {
       const back = `/oauth/authorize?${params.toString()}`;
       return c.redirect(publicPath(config.basePath, `/login?redirectTo=${encodeURIComponent(back)}`), 302);
+    }
+    if (!caller || caller.via !== 'session' || !caller.scopes.has('account:manage')) {
+      return c.html(errorPage('OAuth consent requires an interactive browser session.'), 403);
     }
 
     const csrf = consentToken(c, config.sessionSecret, auth);
@@ -206,9 +211,14 @@ export function registerOAuthRoutes(app: Hono<AppEnv>, context: AppContext): voi
       resource: form.get('resource'),
     };
 
+    c.header('Referrer-Policy', 'no-referrer');
     const user = c.get('user');
+    const caller = c.get('caller');
     if (!user) {
       return c.html(errorPage('You are not signed in. Sign in and start the connection again.'), 401);
+    }
+    if (!caller || caller.via !== 'session' || !caller.scopes.has('account:manage')) {
+      return c.html(errorPage('OAuth consent requires an interactive browser session.'), 403);
     }
 
     // CSRF: the hidden token is HMAC(secret, session). A forged cross-site post
