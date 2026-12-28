@@ -167,8 +167,22 @@ function SignedIn({ path }: { path: string }) {
 
   // A doc made by a template or an import, from anywhere, shows up in the lists.
   useEffect(() => {
+    const onTitle = (event: Event) => {
+      const detail = (event as CustomEvent<{ id: string; title: string }>).detail;
+      if (!detail?.id || !detail.title) return;
+      const patch = <T extends { id: string; title: string }>(list: T[]) =>
+        list.some((item) => item.id === detail.id && item.title !== detail.title)
+          ? list.map((item) => (item.id === detail.id ? { ...item, title: detail.title } : item))
+          : list;
+      setMine(patch);
+      setShared(patch);
+    };
     window.addEventListener('oa:artifacts-changed', load);
-    return () => window.removeEventListener('oa:artifacts-changed', load);
+    window.addEventListener('oa:artifact-title', onTitle);
+    return () => {
+      window.removeEventListener('oa:artifacts-changed', load);
+      window.removeEventListener('oa:artifact-title', onTitle);
+    };
   }, [load]);
 
   const artifactSlug = path.startsWith('/a/') ? safeDecode(path.slice(3)) : null;

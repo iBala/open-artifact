@@ -173,6 +173,23 @@ export function TeamspacesSection({
   const [creating, setCreating] = useState(false);
   const [managing, setManaging] = useState<TeamspaceView | null>(null);
   const [newFolderTarget, setNewFolderTarget] = useState<{ teamspaceId: string; parentId: string | null } | null>(null);
+
+  useEffect(() => {
+    const onTitle = (event: Event) => {
+      const detail = (event as CustomEvent<{ id: string; title: string }>).detail;
+      if (!detail?.id || !detail.title) return;
+      setListing((current) =>
+        current.artifacts.some((a) => a.id === detail.id && a.title !== detail.title)
+          ? {
+              ...current,
+              artifacts: current.artifacts.map((a) => (a.id === detail.id ? { ...a, title: detail.title } : a)),
+            }
+          : current,
+      );
+    };
+    window.addEventListener('oa:artifact-title', onTitle);
+    return () => window.removeEventListener('oa:artifact-title', onTitle);
+  }, []);
   const [renameTarget, setRenameTarget] = useState<TeamspaceFolderView | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -226,7 +243,7 @@ export function TeamspacesSection({
       const created = await endpoints.createArtifactInTeamspace({
         type,
         content: type === 'doc' ? '' : JSON.stringify({ version: 1, title: 'Untitled dashboard', widgets: [], filters: [], sections: [] }),
-        title: type === 'doc' ? 'Untitled' : 'Untitled dashboard',
+        ...(type === 'doc' ? {} : { title: 'Untitled dashboard' }),
         teamspaceId,
         teamspaceFolderId: folderId,
       });

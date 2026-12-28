@@ -213,7 +213,7 @@ export function Artifact({ slug }: { slug: string }) {
           onTitle={(title) =>
             setArtifact((current) => {
               if (!current || current.title === title) return current;
-              window.dispatchEvent(new CustomEvent('oa:artifacts-changed'));
+              window.dispatchEvent(new CustomEvent('oa:artifact-title', { detail: { id: current.id, title } }));
               return { ...current, title };
             })
           }
