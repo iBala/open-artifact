@@ -11,7 +11,7 @@ import { copyLogoToDoc } from '../../brands/service.js';
 import type { AppContext, AppEnv } from '../app.js';
 import { requireUser, currentUser, callerOf } from '../session.js';
 import { readJsonObject } from '../body.js';
-import { requireAccess } from '../../artifacts/access.js';
+import { canAccess, requireAccess } from '../../artifacts/access.js';
 import { ApiError, notFound } from '../../errors.js';
 import { renderMarkdown } from '../../render/markdown.js';
 import { toPlainMarkdown } from '../../export/markdown.js';
@@ -106,8 +106,13 @@ export function registerTemplateRoutes(app: Hono<AppEnv>, context: AppContext): 
   /** Save a doc you can open as a personal template. */
   app.post('/api/artifacts/:id/template', requireUser, async (c) => {
     const user = currentUser(c);
+    const caller = callerOf(c);
     const artifact = artifacts.get(c.req.param('id'));
-    requireAccess(callerOf(c), sharing.accessFactsFor(artifact), 'view');
+    const facts = sharing.accessFactsFor(artifact);
+    requireAccess(caller, facts, 'view');
+    if (sharing.state(artifact.id).verification.blockCopy && !canAccess(caller, facts, 'edit')) {
+      throw new ApiError('forbidden', 'Copy is disabled on this artifact.');
+    }
     const body = await readJsonObject(c.req.raw, BODY_CAP);
     return c.json(templates.saveFromDoc(user.id, artifact.id, body), 201);
   });

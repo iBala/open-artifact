@@ -23,6 +23,7 @@ import { Hocuspocus, type Connection } from '@hocuspocus/server';
 import { WebSocketServer } from 'ws';
 import * as Y from 'yjs';
 import { eq } from 'drizzle-orm';
+import { workbookFromSnapshot } from '@open-artifact/sheet';
 import {
   docToYDoc,
   markdownToDoc,
@@ -230,6 +231,12 @@ export function createRealtime(options: {
     // Enforced by the server: a read-only connection's updates are dropped.
     // A commenter may write suggestions only, checked update by update.
     const canEdit = canAccess(user, facts, 'edit');
+    // A sheet with show_formulas_to_viewers === false must not stream raw Yjs
+    // formula state to non-editors; they read the formula-stripped HTTP API.
+    if (artifact.type === 'sheet' && !canEdit) {
+      const wb = workbookFromSnapshot(artifact.content);
+      if (wb && !wb.settings.show_formulas_to_viewers) return null;
+    }
     const suggestOnly = !canEdit && canAccess(user, facts, 'comment');
     const locked = options.isLocked?.(artifact.id) ?? false;
     return { readOnly: locked || (!canEdit && !suggestOnly), suggestOnly: !locked && suggestOnly };
@@ -253,12 +260,28 @@ export function createRealtime(options: {
       if (!context) continue;
       // The session it opened with must still be good, and still be the same
       // person: signed out, revoked, expired or the account closed all end it.
-      const user = context.sessionToken ? auth.sessionUser(context.sessionToken) : null;
-      if (context.user && user?.id !== context.user.id) {
-        end(connection, 'signed_out');
-        continue;
+      let liveCaller = context.caller ?? context.user;
+      if (context.caller?.via === 'host') {
+        if (!context.sessionToken || !options.hosts) {
+          end(connection, 'signed_out');
+          continue;
+        }
+        const found = options.hosts.sessionByToken(context.sessionToken);
+        const refreshed = found ? options.hosts.callerForSession(found.session, found.user) : null;
+        if (!found || !refreshed || (context.user && found.user.id !== context.user.id)) {
+          end(connection, 'signed_out');
+          continue;
+        }
+        context.caller = refreshed;
+        liveCaller = refreshed;
+      } else {
+        const user = context.sessionToken ? auth.sessionUser(context.sessionToken) : null;
+        if (context.user && user?.id !== context.user.id) {
+          end(connection, 'signed_out');
+          continue;
+        }
       }
-      const now = accessFor(connection.document.name, context.caller ?? context.user, context.cookies);
+      const now = accessFor(connection.document.name, liveCaller, context.cookies);
       if (!now) {
         end(connection, 'no_access');
         continue;

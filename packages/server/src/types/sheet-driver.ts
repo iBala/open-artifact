@@ -58,7 +58,7 @@ export const sheetDriver: ArtifactTypeDriver<SheetOp> = {
   },
   readableText: (content) => {
     const wb = workbookFromSnapshot(content);
-    return wb ? workbookToMarkdown(wb) : content;
+    return wb ? workbookToMarkdown(viewerWorkbook(wb)) : content;
   },
   anchors: {
     kinds: ['document'],

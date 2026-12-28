@@ -561,18 +561,28 @@ function validateDeltaItem(
     if (!val.ok) return { ok: false, reason: `Invalid value in "${sub}" for "${key}".` };
 
     if (sub === 'cells') {
+      const pt = parseCellKey(key);
+      if (!pt || `${pt.row}:${pt.col}` !== key || pt.row < 0 || pt.row >= MAX_ROWS || pt.col < 0 || pt.col >= MAX_COLS) {
+        return { ok: false, reason: `Invalid cell coordinate "${key}".` };
+      }
       if (!CellRecord.safeParse(val.value).success) {
         return { ok: false, reason: `Invalid cell payload at "${key}".` };
       }
       return { ok: true };
     }
     if (sub === 'colWidths') {
+      if (!/^\d+$/.test(key) || Number(key) >= MAX_COLS) {
+        return { ok: false, reason: `Invalid colWidth index "${key}".` };
+      }
       if (typeof val.value !== 'number' || !Number.isInteger(val.value) || val.value < 32 || val.value > 800) {
         return { ok: false, reason: `Invalid colWidth at "${key}".` };
       }
       return { ok: true };
     }
     if (sub === 'rowHeights') {
+      if (!/^\d+$/.test(key) || Number(key) >= MAX_ROWS) {
+        return { ok: false, reason: `Invalid rowHeight index "${key}".` };
+      }
       if (typeof val.value !== 'number' || !Number.isInteger(val.value) || val.value < 18 || val.value > 400) {
         return { ok: false, reason: `Invalid rowHeight at "${key}".` };
       }
