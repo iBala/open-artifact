@@ -1,6 +1,8 @@
 import { Extension, type AnyExtension, type NodeViewRenderer, type JSONContent } from '@tiptap/core';
 import type { MarkdownParseHelpers, MarkdownToken } from '@tiptap/core';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { Fragment, Slice, type Node as PMNode, type Schema } from '@tiptap/pm/model';
+import { Mapping } from '@tiptap/pm/transform';
 import StarterKit from '@tiptap/starter-kit';
 import { TaskList, TaskItem } from '@tiptap/extension-list';
 import { TableKit } from '@tiptap/extension-table';
@@ -30,9 +32,16 @@ import {
 } from './blocks.js';
 import { formatAttrs, readLeaf, startOf, parseAttrs } from './directives.js';
 import { EmojiShortcodes } from './emoji.js';
-import { ySyncPluginKey } from '@tiptap/y-tiptap';
+import { ySyncPluginKey, yUndoPluginKey } from '@tiptap/y-tiptap';
 import { BLOCK_ID_PATTERN, newBlockId } from './ids.js';
-import { isSafeHref } from './safety.js';
+import {
+  ARTIFACT_ID_PATTERN,
+  EMAIL_PATTERN,
+  SLUG_PATTERN,
+  isSafeHref,
+  isSafeImageSrc,
+  isSafeMediaSrc,
+} from './safety.js';
 import { SuggestInsert, SuggestDelete } from './suggest/marks.js';
 
 /** Block types that carry a stable `blockId` when they sit at the top level. */
@@ -71,6 +80,118 @@ const blockIdKey = new PluginKey('blockId');
  * would otherwise share the id). Remote Yjs changes are left alone: the
  * client that made them already assigned ids.
  */
+const PASTE_NEEDS_CONTENT = new Set([
+  'callout',
+  'toggle',
+  'column',
+  'blockquote',
+  'listItem',
+  'taskItem',
+  'tableCell',
+  'tableHeader',
+]);
+
+function isHttpPasteUrl(url: unknown): url is string {
+  if (typeof url !== 'string') return false;
+  try {
+    const { protocol } = new URL(url);
+    return protocol === 'http:' || protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Strips copied `blockId`s and drops links/images/blocks that the server's
+ * `sanitizeDoc()` would later reject. Doing this at paste time prevents two
+ * Yjs undo bugs:
+ *  1) Pasted blocks stealing an existing block's `blockId` and mutating an
+ *     untouched block below.
+ *  2) The server's `settle()` pushing a remote `'server:sanitize'` rewrite
+ *     mid-edit, which scrambles the local Y.UndoManager stack.
+ */
+export function sanitizePastedSlice(slice: Slice, schema: Schema): Slice {
+  const walkNode = (node: PMNode): PMNode | null => {
+    const name = node.type.name;
+    const attrs = node.attrs as Record<string, unknown>;
+
+    if (name === 'image' && !isSafeImageSrc(attrs.src)) return null;
+    if ((name === 'video' || name === 'audio' || name === 'file' || name === 'pdf') && !isSafeMediaSrc(attrs.src)) {
+      return null;
+    }
+    if ((name === 'embed' || name === 'bookmark') && !isHttpPasteUrl(attrs.url)) return null;
+    if ((name === 'docLink' || name === 'subPage') && (typeof attrs.id !== 'string' || !ARTIFACT_ID_PATTERN.test(attrs.id))) {
+      return null;
+    }
+    if (name === 'artifactEmbed' && (typeof attrs.id !== 'string' || !ARTIFACT_ID_PATTERN.test(attrs.id))) {
+      return null;
+    }
+    if (name === 'date' && (typeof attrs.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(attrs.date))) {
+      return null;
+    }
+    if (name === 'mention' && (typeof attrs.email !== 'string' || !EMAIL_PATTERN.test(attrs.email))) {
+      const fallback = `@${String(attrs.name ?? attrs.email ?? '')}`;
+      return fallback.length > 1 ? schema.text(fallback) : null;
+    }
+
+    const nextMarks = node.marks.filter((mark) => mark.type.name !== 'link' || isSafeHref(mark.attrs?.href));
+    const marksChanged = nextMarks.length !== node.marks.length;
+
+    let nextAttrs = attrs;
+    let attrsChanged = false;
+    if ('blockId' in attrs && attrs.blockId !== null) {
+      nextAttrs = { ...nextAttrs, blockId: null };
+      attrsChanged = true;
+    }
+    if (
+      name === 'artifactEmbed' &&
+      attrs.slug !== null &&
+      attrs.slug !== undefined &&
+      (typeof attrs.slug !== 'string' || !SLUG_PATTERN.test(attrs.slug))
+    ) {
+      nextAttrs = { ...nextAttrs, slug: null };
+      attrsChanged = true;
+    }
+
+    if (node.isText) {
+      return marksChanged ? node.mark(nextMarks) : node;
+    }
+
+    let nextContent = node.content;
+    let contentChanged = false;
+    if (node.childCount > 0) {
+      const children: PMNode[] = [];
+      for (let i = 0; i < node.childCount; i += 1) {
+        const child = node.child(i);
+        const cleaned = walkNode(child);
+        if (cleaned !== child) contentChanged = true;
+        if (cleaned) children.push(cleaned);
+      }
+      if (children.length === 0 && PASTE_NEEDS_CONTENT.has(name) && schema.nodes.paragraph) {
+        children.push(schema.nodes.paragraph.create());
+        contentChanged = true;
+      }
+      if (contentChanged) {
+        nextContent = Fragment.fromArray(children);
+      }
+    }
+
+    if (!attrsChanged && !contentChanged && !marksChanged) return node;
+    return node.type.create(nextAttrs, nextContent, nextMarks);
+  };
+
+  let changed = false;
+  const top: PMNode[] = [];
+  for (let i = 0; i < slice.content.childCount; i += 1) {
+    const child = slice.content.child(i);
+    const cleaned = walkNode(child);
+    if (cleaned !== child) changed = true;
+    if (cleaned) top.push(cleaned);
+  }
+  if (!changed) return slice;
+  return new Slice(Fragment.fromArray(top), slice.openStart, slice.openEnd);
+}
+
 export const BlockId = Extension.create({
   name: 'blockId',
   addGlobalAttributes() {
@@ -92,15 +213,39 @@ export const BlockId = Extension.create({
     return [
       new Plugin({
         key: blockIdKey,
-        appendTransaction(transactions, _old, state) {
+        props: {
+          transformPasted(slice, view) {
+            return sanitizePastedSlice(slice, view.state.schema);
+          },
+        },
+        appendTransaction(transactions, oldState, state) {
           if (!transactions.some((tr) => tr.docChanged)) return null;
-          if (transactions.some((tr) => tr.getMeta(ySyncPluginKey))) return null;
+          if (transactions.some((tr) => tr.getMeta(ySyncPluginKey) || tr.getMeta(yUndoPluginKey))) return null;
+
+          // Reserve existing valid blockIds for blocks that survived from oldState,
+          // so inserting/pasting above an existing block never steals its id.
+          const combinedMapping = new Mapping();
+          for (const tr of transactions) combinedMapping.appendMapping(tr.mapping);
+          const reservedByOffset = new Map<number, string>();
           const seen = new Set<string>();
+          oldState.doc.forEach((oldNode, oldOffset) => {
+            const oldId = oldNode.attrs?.blockId as string | null | undefined;
+            if (!oldId || !BLOCK_ID_PATTERN.test(oldId) || seen.has(oldId)) return;
+            const mapped = combinedMapping.mapResult(oldOffset, 1);
+            if (mapped.deleted) return;
+            const candidate = state.doc.nodeAt(mapped.pos);
+            if (candidate && candidate.attrs?.blockId === oldId && !reservedByOffset.has(mapped.pos)) {
+              reservedByOffset.set(mapped.pos, oldId);
+              seen.add(oldId);
+            }
+          });
+
           let tr = state.tr;
           let changed = false;
           state.doc.forEach((node, offset) => {
             if (!node.type.spec.attrs || !('blockId' in node.type.spec.attrs)) return;
             const id = node.attrs.blockId as string | null;
+            if (reservedByOffset.get(offset) === id) return;
             if (id && BLOCK_ID_PATTERN.test(id) && !seen.has(id)) {
               seen.add(id);
               return;
