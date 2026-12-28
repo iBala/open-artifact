@@ -10,13 +10,16 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { endpoints, ApiError, type FolderListing, type FolderView, type FolderIcon, type FolderColor } from '../../api.js';
 import {
+  buildFolderIndex,
   nextPosition,
   withChanges,
   withFiled,
   withFolder,
   withoutFolder,
-  folderOf as folderOfIn,
+  type FolderNode,
 } from './tree.js';
+
+const EMPTY_IDS: string[] = [];
 
 export interface FoldersApi {
   listing: FolderListing;
@@ -25,6 +28,10 @@ export interface FoldersApi {
   error: string | null;
   dismissError: () => void;
   folderOf: (artifactId: string) => string | null;
+  artifactIdsIn: (folderId: string) => string[];
+  folderById: (folderId: string) => FolderView | undefined;
+  isFolderShared: (folderId: string) => boolean;
+  tree: FolderNode[];
   createFolder: (input: {
     name: string;
     parentId: string | null;
@@ -90,6 +97,27 @@ export function FoldersProvider({ children }: { children: React.ReactNode }) {
     [reload],
   );
 
+  const index = useMemo(() => buildFolderIndex(listing), [listing]);
+  const currentIndex = useRef(index);
+  currentIndex.current = index;
+
+  const folderOf = useCallback(
+    (artifactId: string) => index.folderByArtifactId.get(artifactId) ?? null,
+    [index],
+  );
+  const artifactIdsIn = useCallback(
+    (folderId: string) => index.artifactsByFolderId.get(folderId) ?? EMPTY_IDS,
+    [index],
+  );
+  const folderById = useCallback(
+    (folderId: string) => index.folderById.get(folderId),
+    [index],
+  );
+  const isFolderShared = useCallback(
+    (folderId: string) => index.sharedFolderIds.has(folderId),
+    [index],
+  );
+
   const api = useMemo<FoldersApi>(
     () => ({
       listing,
@@ -97,7 +125,11 @@ export function FoldersProvider({ children }: { children: React.ReactNode }) {
       error,
       dismissError: () => setError(null),
       reload,
-      folderOf: (artifactId) => folderOfIn(listing, artifactId),
+      folderOf,
+      artifactIdsIn,
+      folderById,
+      isFolderShared,
+      tree: index.tree,
 
       async createFolder({ name, parentId, icon = null, color = null }) {
         const placeholder: FolderView = {
@@ -198,13 +230,13 @@ export function FoldersProvider({ children }: { children: React.ReactNode }) {
       },
 
       fileArtifact(artifactId, folderId) {
-        if (folderOfIn(current.current, artifactId) === folderId) return;
+        if ((currentIndex.current.folderByArtifactId.get(artifactId) ?? null) === folderId) return;
         optimistic(withFiled(current.current, artifactId, folderId), () =>
           endpoints.fileArtifact(artifactId, folderId),
         );
       },
     }),
-    [listing, loaded, error, optimistic, reload],
+    [listing, loaded, error, optimistic, reload, folderOf, artifactIdsIn, folderById, isFolderShared, index.tree],
   );
 
   return <FoldersContext.Provider value={api}>{children}</FoldersContext.Provider>;

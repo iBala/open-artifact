@@ -18,6 +18,80 @@ export interface FolderNode {
   depth: number;
 }
 
+/** Pre-indexed O(1) lookup tables derived once per FolderListing change. */
+export interface FolderIndex {
+  folderByArtifactId: Map<string, string>;
+  artifactsByFolderId: Map<string, string[]>;
+  folderById: Map<string, FolderView>;
+  sharedFolderIds: Set<string>;
+  tree: FolderNode[];
+}
+
+export function buildFolderIndex(listing: FolderListing): FolderIndex {
+  const folderById = new Map<string, FolderView>();
+  for (const folder of listing.folders) {
+    folderById.set(folder.id, folder);
+  }
+
+  const folderByArtifactId = new Map<string, string>();
+  const itemsByFolder = new Map<string, FolderListing['items']>();
+  for (const item of listing.items) {
+    if (!folderByArtifactId.has(item.artifactId)) {
+      folderByArtifactId.set(item.artifactId, item.folderId);
+    }
+    let bucket = itemsByFolder.get(item.folderId);
+    if (!bucket) {
+      bucket = [];
+      itemsByFolder.set(item.folderId, bucket);
+    }
+    bucket.push(item);
+  }
+
+  const artifactsByFolderId = new Map<string, string[]>();
+  for (const [folderId, bucket] of itemsByFolder) {
+    bucket.sort((a, b) => a.position - b.position);
+    artifactsByFolderId.set(
+      folderId,
+      bucket.map((item) => item.artifactId),
+    );
+  }
+
+  // A folder is effectively shared when it or any ancestor folder is shared.
+  const sharedFolderIds = new Set<string>();
+  const sharedMemo = new Map<string, boolean>();
+  const isShared = (id: string, visiting: Set<string>): boolean => {
+    const cached = sharedMemo.get(id);
+    if (cached !== undefined) return cached;
+    if (visiting.has(id)) return false;
+    const folder = folderById.get(id);
+    if (!folder) return false;
+    if (folder.shared) {
+      sharedMemo.set(id, true);
+      return true;
+    }
+    visiting.add(id);
+    const result = folder.parentId ? isShared(folder.parentId, visiting) : false;
+    visiting.delete(id);
+    sharedMemo.set(id, result);
+    return result;
+  };
+  for (const folder of listing.folders) {
+    if (isShared(folder.id, new Set())) {
+      sharedFolderIds.add(folder.id);
+    }
+  }
+
+  const tree = buildTree(listing.folders);
+
+  return {
+    folderByArtifactId,
+    artifactsByFolderId,
+    folderById,
+    sharedFolderIds,
+    tree,
+  };
+}
+
 /** Siblings in their saved order; a tie (two made at once) falls back to the name. */
 function bySavedOrder(a: FolderView, b: FolderView): number {
   return a.position - b.position || a.name.localeCompare(b.name);

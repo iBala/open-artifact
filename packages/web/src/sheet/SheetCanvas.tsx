@@ -6,7 +6,7 @@
  * over the active cell when editing (preserving IME, spellcheck, copy/paste).
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   cellKey,
   colToLetters,
@@ -26,6 +26,133 @@ const ROW_HEADER_W = 46;
 const COL_HEADER_H = 26;
 const DEFAULT_COL_W = 110;
 const DEFAULT_ROW_H = 26;
+
+interface CanvasThemeColors {
+  bgCanvas: string;
+  bgSurface: string;
+  ink: string;
+  ink3: string;
+  line: string;
+  accent: string;
+}
+
+const DEFAULT_THEME_COLORS: CanvasThemeColors = {
+  bgCanvas: '#ffffff',
+  bgSurface: '#f8f9fa',
+  ink: '#111827',
+  ink3: '#6b7280',
+  line: '#e5e7eb',
+  accent: '#3141f5',
+};
+
+/** Prefix sums of column widths or row heights: offsets[i] is the pixel start of index i, offsets[count] is total size. */
+export function buildOffsets(count: number, overrides: Record<string, number>, defaultSize: number): Float64Array {
+  const offsets = new Float64Array(count + 1);
+  let acc = 0;
+  for (let i = 0; i < count; i += 1) {
+    offsets[i] = acc;
+    acc += overrides[String(i)] ?? defaultSize;
+  }
+  offsets[count] = acc;
+  return offsets;
+}
+
+/** O(log N) binary search for visible [start, end] index range given prefix-sum offsets. */
+export function findVisibleRange(
+  offsets: Float64Array,
+  count: number,
+  frozenCount: number,
+  scrollPos: number,
+  viewSize: number,
+): [number, number] {
+  let lo = frozenCount;
+  let hi = count;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (offsets[mid + 1]! < scrollPos) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  const start = lo;
+  if (start >= count - 1) return [start, start];
+
+  lo = start;
+  hi = count - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (offsets[mid]! - scrollPos < viewSize) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return [start, lo];
+}
+
+/** O(log N) binary search for the row/col index containing world pixel coordinate `pos`. */
+export function findIndexAtOffset(offsets: Float64Array, count: number, pos: number): number {
+  if (count <= 0) return 0;
+  let lo = 0;
+  let hi = count - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (offsets[mid + 1]! <= pos) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+/** O(log N) binary search for a column resize handle within ±5px of `px` in the column header. */
+export function findResizeCol(
+  colOffsets: Float64Array,
+  colCount: number,
+  frozenCols: number,
+  scrollX: number,
+  px: number,
+  rowHeaderW = ROW_HEADER_W,
+): number | null {
+  const frozenEnd = Math.min(frozenCols, colCount);
+  if (frozenEnd > 0) {
+    const target = px - rowHeaderW;
+    let lo = 0;
+    let hi = frozenEnd - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (colOffsets[mid + 1]! < target - 5) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    if (Math.abs(px - (rowHeaderW + colOffsets[lo + 1]!)) <= 5) {
+      return lo;
+    }
+  }
+
+  if (frozenEnd < colCount) {
+    const target = px - rowHeaderW + scrollX;
+    let lo = frozenEnd;
+    let hi = colCount - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (colOffsets[mid + 1]! < target - 5) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    if (Math.abs(px - (rowHeaderW - scrollX + colOffsets[lo + 1]!)) <= 5) {
+      return lo;
+    }
+  }
+
+  return null;
+}
 
 export interface SheetCanvasProps {
   workbook: SheetWorkbook;
@@ -129,29 +256,74 @@ export function SheetCanvas(props: SheetCanvasProps) {
     setFormulaRefRange(null);
   }, [editing?.draft, editing?.row, editing?.col, editing?.sheetId]);
 
-  const colWidth = useCallback((c: number) => sheet.colWidths[String(c)] ?? DEFAULT_COL_W, [sheet.colWidths]);
-  const rowHeight = useCallback((r: number) => sheet.rowHeights[String(r)] ?? DEFAULT_ROW_H, [sheet.rowHeights]);
+  const colOffsets = useMemo(
+    () => buildOffsets(sheet.colCount, sheet.colWidths, DEFAULT_COL_W),
+    [sheet.colWidths, sheet.colCount],
+  );
+  const rowOffsets = useMemo(
+    () => buildOffsets(sheet.rowCount, sheet.rowHeights, DEFAULT_ROW_H),
+    [sheet.rowHeights, sheet.rowCount],
+  );
+
+  const colWidth = useCallback(
+    (c: number) => (c >= 0 && c + 1 < colOffsets.length ? colOffsets[c + 1]! - colOffsets[c]! : DEFAULT_COL_W),
+    [colOffsets],
+  );
+  const rowHeight = useCallback(
+    (r: number) => (r >= 0 && r + 1 < rowOffsets.length ? rowOffsets[r + 1]! - rowOffsets[r]! : DEFAULT_ROW_H),
+    [rowOffsets],
+  );
 
   const colOffset = useCallback(
-    (col: number) => {
-      let x = 0;
-      for (let c = 0; c < col; c += 1) x += colWidth(c);
-      return x;
-    },
-    [colWidth],
+    (col: number) => (col <= 0 ? 0 : col < colOffsets.length ? colOffsets[col]! : colOffsets[colOffsets.length - 1]!),
+    [colOffsets],
   );
 
   const rowOffset = useCallback(
-    (row: number) => {
-      let y = 0;
-      for (let r = 0; r < row; r += 1) y += rowHeight(r);
-      return y;
-    },
-    [rowHeight],
+    (row: number) => (row <= 0 ? 0 : row < rowOffsets.length ? rowOffsets[row]! : rowOffsets[rowOffsets.length - 1]!),
+    [rowOffsets],
   );
 
   const frozenW = colOffset(sheet.frozenCols);
   const frozenH = rowOffset(sheet.frozenRows);
+
+  const [themeColors, setThemeColors] = useState<CanvasThemeColors>(DEFAULT_THEME_COLORS);
+
+  // Cache CSS theme variables outside the scroll draw loop, refreshing on mount and theme/class changes.
+  useEffect(() => {
+    const readTheme = () => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const cs = getComputedStyle(canvas);
+      const next: CanvasThemeColors = {
+        bgCanvas: cs.getPropertyValue('--color-canvas').trim() || DEFAULT_THEME_COLORS.bgCanvas,
+        bgSurface: cs.getPropertyValue('--color-surface').trim() || DEFAULT_THEME_COLORS.bgSurface,
+        ink: cs.getPropertyValue('--color-ink').trim() || DEFAULT_THEME_COLORS.ink,
+        ink3: cs.getPropertyValue('--color-ink-3').trim() || DEFAULT_THEME_COLORS.ink3,
+        line: cs.getPropertyValue('--color-line-2').trim() || DEFAULT_THEME_COLORS.line,
+        accent: cs.getPropertyValue('--color-accent').trim() || DEFAULT_THEME_COLORS.accent,
+      };
+      setThemeColors((prev) =>
+        prev.bgCanvas === next.bgCanvas &&
+        prev.bgSurface === next.bgSurface &&
+        prev.ink === next.ink &&
+        prev.ink3 === next.ink3 &&
+        prev.line === next.line &&
+        prev.accent === next.accent
+          ? prev
+          : next,
+      );
+    };
+
+    readTheme();
+    if (typeof MutationObserver === 'undefined') return;
+    const observer = new MutationObserver(readTheme);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class', 'data-theme', 'data-style', 'style'],
+    });
+    return () => observer.disconnect();
+  }, []);
 
   // Observe container size
   useEffect(() => {
@@ -238,16 +410,11 @@ export function SheetCanvas(props: SheetCanvasProps) {
       const px = clientX - rect.left;
       const py = clientY - rect.top;
 
-      // Check column resize handle in header
+      // Check column resize handle in header (O(log N) binary search)
       if (py >= 0 && py <= COL_HEADER_H && px >= ROW_HEADER_W) {
-        let acc = ROW_HEADER_W - scroll.x;
-        for (let c = 0; c < sheet.colCount; c += 1) {
-          const w = colWidth(c);
-          const rightEdge = c < sheet.frozenCols ? ROW_HEADER_W + colOffset(c) + w : acc + w;
-          if (Math.abs(px - rightEdge) <= 5) {
-            return { row: 0, col: c, inColHeader: true, resizeCol: c };
-          }
-          acc += w;
+        const resizeCol = findResizeCol(colOffsets, sheet.colCount, sheet.frozenCols, scroll.x, px, ROW_HEADER_W);
+        if (resizeCol !== null) {
+          return { row: 0, col: resizeCol, inColHeader: true, resizeCol };
         }
       }
 
@@ -256,33 +423,12 @@ export function SheetCanvas(props: SheetCanvasProps) {
       const worldX = px - ROW_HEADER_W < frozenW ? px - ROW_HEADER_W : px - ROW_HEADER_W + scroll.x;
       const worldY = py - COL_HEADER_H < frozenH ? py - COL_HEADER_H : py - COL_HEADER_H + scroll.y;
 
-      let col = 0;
-      let accX = 0;
-      for (let c = 0; c < sheet.colCount; c += 1) {
-        const w = colWidth(c);
-        if (worldX < accX + w) {
-          col = c;
-          break;
-        }
-        accX += w;
-        col = c;
-      }
-
-      let row = 0;
-      let accY = 0;
-      for (let r = 0; r < sheet.rowCount; r += 1) {
-        const h = rowHeight(r);
-        if (worldY < accY + h) {
-          row = r;
-          break;
-        }
-        accY += h;
-        row = r;
-      }
+      const col = findIndexAtOffset(colOffsets, sheet.colCount, worldX);
+      const row = findIndexAtOffset(rowOffsets, sheet.rowCount, worldY);
 
       return { row, col, inColHeader: false, resizeCol: null };
     },
-    [colWidth, rowHeight, colOffset, scroll.x, scroll.y, sheet.colCount, sheet.rowCount, sheet.frozenCols, frozenW, frozenH],
+    [colOffsets, rowOffsets, scroll.x, scroll.y, sheet.colCount, sheet.rowCount, sheet.frozenCols, frozenW, frozenH],
   );
 
   // Main Retina Canvas render loop
@@ -293,45 +439,34 @@ export function SheetCanvas(props: SheetCanvasProps) {
     if (!ctx) return;
 
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.floor(size.w * dpr);
-    canvas.height = Math.floor(size.h * dpr);
+    const targetW = Math.floor(size.w * dpr);
+    const targetH = Math.floor(size.h * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const cs = getComputedStyle(canvas);
-    const bgCanvas = cs.getPropertyValue('--color-canvas').trim() || '#ffffff';
-    const bgSurface = cs.getPropertyValue('--color-surface').trim() || '#f8f9fa';
-    const ink = cs.getPropertyValue('--color-ink').trim() || '#111827';
-    const ink3 = cs.getPropertyValue('--color-ink-3').trim() || '#6b7280';
-    const line = cs.getPropertyValue('--color-line-2').trim() || '#e5e7eb';
-    const accent = cs.getPropertyValue('--color-accent').trim() || '#3141f5';
+    const { bgCanvas, bgSurface, ink, ink3, line, accent } = themeColors;
 
     ctx.fillStyle = bgCanvas;
     ctx.fillRect(0, 0, size.w, size.h);
 
-    // Compute visible row/col ranges
-    let startCol = sheet.frozenCols;
-    let xAcc = frozenW;
-    while (startCol < sheet.colCount && xAcc + colWidth(startCol) < scroll.x) {
-      xAcc += colWidth(startCol);
-      startCol += 1;
-    }
-    let endCol = startCol;
-    while (endCol < sheet.colCount - 1 && xAcc - scroll.x < size.w - ROW_HEADER_W) {
-      xAcc += colWidth(endCol);
-      endCol += 1;
-    }
-
-    let startRow = sheet.frozenRows;
-    let yAcc = frozenH;
-    while (startRow < sheet.rowCount && yAcc + rowHeight(startRow) < scroll.y) {
-      yAcc += rowHeight(startRow);
-      startRow += 1;
-    }
-    let endRow = startRow;
-    while (endRow < sheet.rowCount - 1 && yAcc - scroll.y < size.h - COL_HEADER_H) {
-      yAcc += rowHeight(endRow);
-      endRow += 1;
-    }
+    // Compute visible row/col ranges via O(log N) binary search
+    const [startCol, endCol] = findVisibleRange(
+      colOffsets,
+      sheet.colCount,
+      sheet.frozenCols,
+      scroll.x,
+      size.w - ROW_HEADER_W,
+    );
+    const [startRow, endRow] = findVisibleRange(
+      rowOffsets,
+      sheet.rowCount,
+      sheet.frozenRows,
+      scroll.y,
+      size.h - COL_HEADER_H,
+    );
 
     const drawCell = (r: number, c: number, x: number, y: number, w: number, h: number) => {
       const k = cellKey(r, c);
@@ -414,12 +549,14 @@ export function SheetCanvas(props: SheetCanvasProps) {
     ctx.rect(ROW_HEADER_W, COL_HEADER_H, size.w - ROW_HEADER_W, size.h - COL_HEADER_H);
     ctx.clip();
 
-    for (let r = startRow; r <= endRow; r += 1) {
-      const y = COL_HEADER_H + rowOffset(r) - scroll.y;
-      const h = rowHeight(r);
-      for (let c = startCol; c <= endCol; c += 1) {
-        const x = ROW_HEADER_W + colOffset(c) - scroll.x;
-        drawCell(r, c, x, y, colWidth(c), h);
+    const maxRow = Math.min(endRow, sheet.rowCount - 1);
+    const maxCol = Math.min(endCol, sheet.colCount - 1);
+    for (let r = startRow; r <= maxRow; r += 1) {
+      const y = COL_HEADER_H + rowOffsets[r]! - scroll.y;
+      const h = rowOffsets[r + 1]! - rowOffsets[r]!;
+      for (let c = startCol; c <= maxCol; c += 1) {
+        const x = ROW_HEADER_W + colOffsets[c]! - scroll.x;
+        drawCell(r, c, x, y, colOffsets[c + 1]! - colOffsets[c]!, h);
       }
     }
 
@@ -516,9 +653,9 @@ export function SheetCanvas(props: SheetCanvasProps) {
     ctx.font = '600 11.5px -apple-system, BlinkMacSystemFont, Inter, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    for (let c = startCol; c <= endCol; c += 1) {
-      const x = ROW_HEADER_W + colOffset(c) - scroll.x;
-      const w = colWidth(c);
+    for (let c = startCol; c <= maxCol; c += 1) {
+      const x = ROW_HEADER_W + colOffsets[c]! - scroll.x;
+      const w = colOffsets[c + 1]! - colOffsets[c]!;
       const inSel = c >= selection.startCol && c <= selection.endCol;
       if (inSel) {
         ctx.fillStyle = 'rgba(49, 65, 245, 0.1)';
@@ -534,9 +671,9 @@ export function SheetCanvas(props: SheetCanvasProps) {
     // Row headers
     ctx.fillStyle = bgSurface;
     ctx.fillRect(0, COL_HEADER_H, ROW_HEADER_W, size.h - COL_HEADER_H);
-    for (let r = startRow; r <= endRow; r += 1) {
-      const y = COL_HEADER_H + rowOffset(r) - scroll.y;
-      const h = rowHeight(r);
+    for (let r = startRow; r <= maxRow; r += 1) {
+      const y = COL_HEADER_H + rowOffsets[r]! - scroll.y;
+      const h = rowOffsets[r + 1]! - rowOffsets[r]!;
       const inSel = r >= selection.startRow && r <= selection.endRow;
       if (inSel) {
         ctx.fillStyle = 'rgba(49, 65, 245, 0.1)';
@@ -566,12 +703,9 @@ export function SheetCanvas(props: SheetCanvasProps) {
     fillPreview,
     formulaRefRange,
     copiedRange,
-    colWidth,
-    rowHeight,
-    colOffset,
-    rowOffset,
-    frozenW,
-    frozenH,
+    colOffsets,
+    rowOffsets,
+    themeColors,
     cellRectOnScreen,
   ]);
 
