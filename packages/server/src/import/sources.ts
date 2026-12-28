@@ -12,7 +12,6 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import mammoth from 'mammoth';
 import { ApiError } from '../errors.js';
 import { createLimiter } from './limit.js';
 import { checkDocxArchive } from './zip-guard.js';
@@ -62,6 +61,7 @@ export async function docxToHtml(bytes: Uint8Array): Promise<WordConversion> {
   }
   checkDocxArchive(bytes);
   try {
+    const { default: mammoth } = await import('mammoth');
     const result = await mammoth.convertToHtml(
       { buffer: Buffer.from(bytes) },
       {

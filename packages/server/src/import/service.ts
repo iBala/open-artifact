@@ -8,23 +8,15 @@
  * missing without the person being told.
  */
 
-import { parseMarkdown, plainText, type JSONContent } from '@open-artifact/doc';
+import type { JSONContent } from '@open-artifact/doc';
 import type { UserRow } from '../db/schema.js';
 import type { ArtifactService, ArtifactDetail } from '../artifacts/service.js';
 import type { AssetService } from '../assets/service.js';
 import type { FolderService } from '../folders/service.js';
 import { ApiError } from '../errors.js';
 import type { EventActor } from '../events/bus.js';
-import { htmlToMarkdown, IMAGE_PLACEHOLDER, type ConversionNote } from './html-to-markdown.js';
-import {
-  docxToHtml,
-  fetchGoogleDoc,
-  googleDocId,
-  kindOf,
-  legacyToDocx,
-  textToMarkdown,
-  type ImportKind,
-} from './sources.js';
+import type { ConversionNote } from './html-to-markdown.js';
+import type { ImportKind } from './sources.js';
 
 export const IMPORT_MAX_BYTES = 50 * 1024 * 1024;
 
@@ -64,6 +56,7 @@ export class ImportService {
     user: UserRow,
     input: { filename: string; bytes: Uint8Array; folderId?: string | null; workspaceId?: string | null; actor?: EventActor },
   ): Promise<ImportResult> {
+    const { kindOf } = await import('./sources.js');
     const filename = cleanName(input.filename);
     const kind = kindOf(filename);
     if (input.bytes.byteLength === 0) throw new ApiError('validation_failed', `${filename} is empty.`);
@@ -84,6 +77,7 @@ export class ImportService {
     user: UserRow,
     input: { url: unknown; folderId?: string | null; workspaceId?: string | null; actor?: EventActor },
   ): Promise<ImportResult> {
+    const { googleDocId, fetchGoogleDoc } = await import('./sources.js');
     const id = googleDocId(input.url);
     const fetched = await fetchGoogleDoc(id, IMPORT_MAX_BYTES, this.deps.fetchImpl);
     const prepared = await this.prepare('docx', fetched.bytes, 'google-doc.docx');
@@ -101,19 +95,26 @@ export class ImportService {
     switch (kind) {
       case 'docx':
       case 'legacy': {
+        const [{ docxToHtml, legacyToDocx }, { htmlToMarkdown }] = await Promise.all([
+          import('./sources.js'),
+          import('./html-to-markdown.js'),
+        ]);
         const docx = kind === 'legacy' ? await legacyToDocx(bytes, filename, this.deps.sofficePath) : bytes;
         const word = await docxToHtml(docx);
         const converted = htmlToMarkdown(word.html);
         return { ...converted, warnings: word.warnings.slice(0, 20) };
       }
       case 'html': {
+        const { htmlToMarkdown } = await import('./html-to-markdown.js');
         const converted = htmlToMarkdown(text());
         return { ...converted, warnings: [] };
       }
       case 'markdown':
         return { markdown: text(), images: [], notes: [], warnings: [] };
-      case 'text':
+      case 'text': {
+        const { textToMarkdown } = await import('./sources.js');
         return { markdown: textToMarkdown(text()), images: [], notes: [], warnings: [] };
+      }
     }
   }
 
@@ -122,6 +123,10 @@ export class ImportService {
     prepared: Prepared,
     meta: { title: string; source: ImportReport['source']; folderId: string | null; workspaceId?: string | null; actor?: EventActor },
   ): Promise<ImportResult> {
+    const [{ parseMarkdown, plainText }, { IMAGE_PLACEHOLDER }] = await Promise.all([
+      import('@open-artifact/doc'),
+      import('./html-to-markdown.js'),
+    ]);
     // Parse first, so a file that cannot become a doc fails before anything is made.
     let markdown = prepared.markdown;
     if (!/^#\s/m.test(markdown.split('\n').find((line) => line.trim()) ?? '')) {
@@ -134,7 +139,7 @@ export class ImportService {
     const created = this.deps.artifacts.create({ ownerId: user.id, type: 'doc', content: '', workspaceId: meta.workspaceId ?? null, ...actor });
     try {
       const notes = [...prepared.notes];
-      markdown = await this.storeImages(user, created.id, markdown, prepared.images, notes);
+      markdown = await this.storeImages(user, created.id, markdown, prepared.images, notes, IMAGE_PLACEHOLDER);
       const { doc, droppedImages, droppedLinks } = parseMarkdown(markdown);
       if (droppedLinks) notes.push({ what: 'Link to an unsafe address', became: 'Kept the text, dropped the link', count: droppedLinks });
       if (droppedImages) notes.push({ what: 'Image from an unsafe address', became: 'Left out', count: droppedImages });
@@ -143,7 +148,7 @@ export class ImportService {
       if (meta.folderId) this.deps.folders.file(user.id, artifact.id, meta.folderId);
       return {
         artifact,
-        report: { source: meta.source, counts: countsOf(doc), changes: notes, warnings: prepared.warnings },
+        report: { source: meta.source, counts: countsOf(doc, plainText), changes: notes, warnings: prepared.warnings },
       };
     } catch (error) {
       // Leave nothing half-imported behind.
@@ -159,6 +164,7 @@ export class ImportService {
     markdown: string,
     images: string[],
     notes: ConversionNote[],
+    imagePlaceholder: string,
   ): Promise<string> {
     const urls: (string | null)[] = [];
     let skipped = 0;
@@ -185,14 +191,14 @@ export class ImportService {
       }
     }
     if (skipped) notes.push({ what: 'Image too large or over your storage', became: 'Left out', count: skipped });
-    return markdown.replace(new RegExp(`!\\[([^\\]]*)\\]\\(${IMAGE_PLACEHOLDER}(\\d+)\\)`, 'g'), (_m, alt: string, n: string) => {
+    return markdown.replace(new RegExp(`!\\[([^\\]]*)\\]\\(${imagePlaceholder}(\\d+)\\)`, 'g'), (_m, alt: string, n: string) => {
       const url = urls[Number(n)];
       return url ? `![${alt}](${url})` : '';
     });
   }
 }
 
-function countsOf(doc: JSONContent): ImportReport['counts'] {
+function countsOf(doc: JSONContent, plainText: (node: JSONContent) => string): ImportReport['counts'] {
   const counts = { blocks: doc.content?.length ?? 0, headings: 0, tables: 0, images: 0, links: 0, words: 0 };
   const walk = (node: JSONContent) => {
     if (node.type === 'heading') counts.headings += 1;

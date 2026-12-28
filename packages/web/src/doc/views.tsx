@@ -18,8 +18,7 @@ import {
   type NodeViewProps,
 } from '@tiptap/react';
 import type { NodeViewRenderer } from '@tiptap/core';
-import katex from 'katex';
-import 'katex/dist/katex.min.css';
+import type katex from 'katex';
 import { CALLOUT_COLORS, embedFor, embedPagePath, isSafeMediaSrc } from '@open-artifact/doc';
 import { endpoints } from '../api';
 import { useRouter } from '../router';
@@ -505,7 +504,26 @@ function ImageView({ node, updateAttributes, editor, selected }: NodeViewProps) 
 // Maths
 // ---------------------------------------------------------------------------
 
-function renderLatex(latex: string, displayMode: boolean): string {
+type KatexModule = typeof katex;
+let katexModule: KatexModule | null = null;
+let katexPromise: Promise<KatexModule> | null = null;
+
+function loadKatex(): Promise<KatexModule> {
+  if (katexModule) return Promise.resolve(katexModule);
+  if (!katexPromise) {
+    katexPromise = Promise.all([
+      import('katex'),
+      // @ts-expect-error Vite bundles dynamic CSS imports without a .d.ts shim.
+      import('katex/dist/katex.min.css'),
+    ]).then(([mod]) => {
+      katexModule = mod.default;
+      return katexModule;
+    });
+  }
+  return katexPromise;
+}
+
+function renderLatexWith(katex: KatexModule, latex: string, displayMode: boolean): string {
   return katex.renderToString(latex || '\\square', { displayMode, throwOnError: false, strict: 'ignore', trust: false });
 }
 
@@ -513,7 +531,20 @@ function MathView({ node, updateAttributes, editor, selected }: NodeViewProps) {
   const display = node.type.name === 'blockMath';
   const latex = String(node.attrs.latex ?? '');
   const [editing, setEditing] = useState(false);
-  const html = useMemo(() => renderLatex(latex, display), [latex, display]);
+  const [katex, setKatex] = useState<KatexModule | null>(() => katexModule);
+
+  useEffect(() => {
+    if (katex) return;
+    let live = true;
+    void loadKatex().then((loaded) => {
+      if (live) setKatex(() => loaded);
+    });
+    return () => {
+      live = false;
+    };
+  }, [katex]);
+
+  const html = useMemo(() => (katex ? renderLatexWith(katex, latex, display) : null), [katex, latex, display]);
   const open = editing || (selected && editor.isEditable && display);
   return (
     <NodeViewWrapper as={display ? 'div' : 'span'} className={display ? 'oa-math' : 'oa-math-inline'} contentEditable={false}>
@@ -522,7 +553,7 @@ function MathView({ node, updateAttributes, editor, selected }: NodeViewProps) {
         role={editor.isEditable ? 'button' : undefined}
         tabIndex={editor.isEditable ? 0 : undefined}
         onClick={() => editor.isEditable && setEditing(true)}
-        dangerouslySetInnerHTML={{ __html: html }}
+        {...(html !== null ? { dangerouslySetInnerHTML: { __html: html } } : { children: latex || '□' })}
       />
       {open && (
         <span className="oa-math-edit">

@@ -4,18 +4,12 @@
  * live-editing server keeps current.
  */
 
-import { parseMarkdown } from '@open-artifact/doc';
 import type { ArtifactDetail } from '../artifacts/service.js';
 import type { AssetService } from '../assets/service.js';
 import { ApiError } from '../errors.js';
-import { docToDocx, imageSize, type DocxImage } from './docx.js';
-import { docToHtml, type PageSize } from './html.js';
-import { toPlainMarkdown } from './markdown.js';
-import { htmlToPdf } from './pdf.js';
-import { pdfFooterTemplate } from './page-design.js';
-import { deckToMarkdown, type Deck } from '@open-artifact/deck';
-import { deckToHtml } from './deck.js';
-import { deckToPptx } from './deck-pptx.js';
+import type { DocxImage } from './docx.js';
+import type { PageSize } from './html.js';
+import type { Deck } from '@open-artifact/deck';
 import type { PageDesign, PageFont } from '../pages/design.js';
 
 export const EXPORT_FORMATS = ['md', 'html', 'docx', 'pdf', 'pptx'] as const;
@@ -53,7 +47,7 @@ export class ExportService {
     const pageSize = options.pageSize ?? 'A4';
     switch (options.format) {
       case 'md': {
-        const markdown = options.directives ? artifact.content : toPlainMarkdown(artifact.content);
+        const markdown = options.directives ? artifact.content : (await import('./markdown.js')).toPlainMarkdown(artifact.content);
         return { bytes: utf8(markdown), contentType: 'text/markdown; charset=utf-8', filename: `${base}.md` };
       }
       case 'html': {
@@ -61,6 +55,7 @@ export class ExportService {
         return { bytes: utf8(html), contentType: 'text/html; charset=utf-8', filename: `${base}.html` };
       }
       case 'docx': {
+        const [{ parseMarkdown }, { docToDocx }] = await Promise.all([import('@open-artifact/doc'), import('./docx.js')]);
         const { doc } = parseMarkdown(artifact.content);
         const bytes = await docToDocx(doc, {
           title,
@@ -74,7 +69,11 @@ export class ExportService {
         };
       }
       case 'pdf': {
-        const html = await this.html(artifact, title, pageSize, options.page, true);
+        const [html, { htmlToPdf }, { pdfFooterTemplate }] = await Promise.all([
+          this.html(artifact, title, pageSize, options.page, true),
+          import('./pdf.js'),
+          import('./page-design.js'),
+        ]);
         const bytes = await htmlToPdf(html, {
           chromiumPath: this.deps.chromiumPath,
           pageSize,
@@ -93,34 +92,42 @@ export class ExportService {
       return file ? `data:${file.contentType};base64,${Buffer.from(file.bytes).toString('base64')}` : null;
     };
     switch (format) {
-      case 'pptx':
+      case 'pptx': {
+        const { deckToPptx } = await import('./deck-pptx.js');
         return {
           bytes: await deckToPptx(deck, (src) => this.assetBytes(artifactId, src)),
           contentType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
           filename: `${base}.pptx`,
         };
+      }
       case 'pdf': {
+        const [{ deckToHtml }, { htmlToPdf }] = await Promise.all([import('./deck.js'), import('./pdf.js')]);
         const html = await deckToHtml(deck, { inlineImage, forPrint: true });
         // The slides set their own page size; an empty footer keeps Chromium's own out.
         const bytes = await htmlToPdf(html, { chromiumPath: this.deps.chromiumPath, pageSize: 'A4', footerTemplate: '<span></span>' });
         return { bytes, contentType: 'application/pdf', filename: `${base}.pdf` };
       }
-      case 'html':
+      case 'html': {
+        const { deckToHtml } = await import('./deck.js');
         return { bytes: utf8(await deckToHtml(deck, { inlineImage, forPrint: false })), contentType: 'text/html; charset=utf-8', filename: `${base}.html` };
-      case 'md':
+      }
+      case 'md': {
+        const { deckToMarkdown } = await import('@open-artifact/deck');
         return { bytes: utf8(deckToMarkdown(deck, { notes: options.notes })), contentType: 'text/markdown; charset=utf-8', filename: `${base}.md` };
+      }
       default:
         throw new ApiError('unsupported_type', 'A deck can be exported as pptx, pdf, html or md.');
     }
   }
 
-  private html(
+  private async html(
     artifact: ArtifactDetail,
     title: string,
     pageSize: PageSize,
     page: ExportOptions['page'],
     forPrint: boolean,
   ): Promise<string> {
+    const { docToHtml } = await import('./html.js');
     return docToHtml(artifact.content, {
       title,
       pageSize,
@@ -137,6 +144,7 @@ export class ExportService {
   private async docxImage(artifactId: string, src: string): Promise<DocxImage | null> {
     const asset = await this.assetBytes(artifactId, src);
     if (!asset) return null;
+    const { imageSize } = await import('./docx.js');
     const size = imageSize(asset.bytes);
     return size ? { ...size, bytes: asset.bytes } : null;
   }

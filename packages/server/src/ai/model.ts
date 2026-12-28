@@ -3,7 +3,7 @@
  * so no test ever calls out.
  */
 
-import Anthropic from '@anthropic-ai/sdk';
+import type Anthropic from '@anthropic-ai/sdk';
 
 /**
  * A tool the model is asked to answer through, for structured output (the
@@ -53,9 +53,14 @@ export type ModelClientFactory = (apiKey: string) => ModelClient;
 export const anthropicClient: ModelClientFactory = (apiKey) => {
   // A stuck call would hold a comment thread at "thinking" and a request open
   // indefinitely; a minute is far longer than any answer here needs.
-  const client = new Anthropic({ apiKey, timeout: MODEL_TIMEOUT_MS, maxRetries: 1 });
+  let clientPromise: Promise<Anthropic> | null = null;
+  const getClient = (): Promise<Anthropic> =>
+    (clientPromise ??= import('@anthropic-ai/sdk').then(
+      ({ default: AnthropicCtor }) => new AnthropicCtor({ apiKey, timeout: MODEL_TIMEOUT_MS, maxRetries: 1 }),
+    ));
   return {
     async complete(request) {
+      const client = await getClient();
       const message = await client.messages.create(
         {
           model: request.model,
