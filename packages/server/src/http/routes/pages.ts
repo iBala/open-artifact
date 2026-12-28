@@ -21,9 +21,9 @@ export function registerPageRoutes(app: Hono<AppEnv>, context: AppContext): void
 
   app.get('/api/artifacts/:id/page', (c) => {
     const artifact = artifacts.get(c.req.param('id'));
-    const viewer = c.get('user') ?? null;
-    requireAccess(viewer, sharing.accessFactsFor(artifact), 'view');
-    return c.json(pages.info(artifact, viewer));
+    const caller = callerOf(c);
+    requireAccess(caller, sharing.accessFactsFor(artifact), 'view');
+    return c.json(pages.info(artifact, caller.user));
   });
 
   app.patch('/api/artifacts/:id/page', requireUser, async (c) => {

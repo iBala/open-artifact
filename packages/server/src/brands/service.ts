@@ -15,7 +15,7 @@
 
 import { and, asc, eq, or } from 'drizzle-orm';
 import type { Db } from '../db/index.js';
-import { brands, type BrandRow, type UserRow } from '../db/schema.js';
+import { brands, workspaceMembers, workspaces, type BrandRow, type UserRow } from '../db/schema.js';
 import { ApiError, notFound } from '../errors.js';
 import { newId } from '../ids.js';
 import { nowIso } from '../time.js';
@@ -197,7 +197,38 @@ export class BrandService {
   }
 
   private canSee(row: BrandRow, user: UserRow): boolean {
-    return row.ownerId === user.id || row.shared === 1;
+    if (row.ownerId === user.id) return true;
+    if (row.shared !== 1) return false;
+    if (this.isAdmin(row.workspaceId, user)) return true;
+    const member = this.db
+      .select({ userId: workspaceMembers.userId })
+      .from(workspaceMembers)
+      .where(and(eq(workspaceMembers.workspaceId, row.workspaceId), eq(workspaceMembers.userId, user.id)))
+      .get();
+    if (member) return true;
+    if (user.hostId) return false;
+    const workspace = this.db
+      .select({ openMembership: workspaces.openMembership, autoJoinDomains: workspaces.autoJoinDomains })
+      .from(workspaces)
+      .where(eq(workspaces.id, row.workspaceId))
+      .get();
+    if (!workspace) return false;
+    if (workspace.openMembership === 1) return true;
+    if (workspace.autoJoinDomains) {
+      const at = user.email.lastIndexOf('@');
+      if (at >= 0) {
+        const domain = user.email.slice(at + 1).toLowerCase();
+        try {
+          const domains = JSON.parse(workspace.autoJoinDomains) as unknown;
+          if (Array.isArray(domains) && domains.some((d) => typeof d === 'string' && d.toLowerCase() === domain)) {
+            return true;
+          }
+        } catch {
+          // Malformed JSON is treated as no auto-join domains.
+        }
+      }
+    }
+    return false;
   }
 
   private canEdit(row: BrandRow, user: UserRow): boolean {
