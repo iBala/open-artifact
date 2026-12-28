@@ -282,7 +282,7 @@ export function createApp({
     teamspaces,
     connections: new ConnectionService(
       database.db,
-      process.env.DATA_CONNECTION_KEY ?? config.sessionSecret,
+      config.dataConnectionKey ?? config.sessionSecret,
       !config.isProduction,
       config.hosts.allowPrivateDataEndpoints,
     ),
@@ -444,14 +444,16 @@ export function createApp({
   app.use('*', attachUser(context.auth, { workspaces, hosts: context.hosts }));
 
   // CSRF defense for cookie-authenticated mutations: reject cross-origin/cross-site
-  // state-changing requests that rely on the session cookie (Bearer callers are exempt).
+  // state-changing requests that rely on the session cookie. Only callers genuinely
+  // authenticated via a non-session credential (Bearer/MCP/CLI/host) are exempt.
   app.use('*', async (c, next) => {
     const method = c.req.method;
     if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
-      const hasBearer = Boolean(c.req.header('authorization'));
+      const caller = c.get('caller');
+      const isNonSessionCaller = Boolean(caller && caller.via !== 'session');
       const hasCookie = Boolean(c.req.header('cookie'));
       const pathname = new URL(c.req.url).pathname;
-      if (!hasBearer && hasCookie && pathname !== '/auth/host/launch') {
+      if (!isNonSessionCaller && hasCookie && pathname !== '/auth/host/launch') {
         const origin = c.req.header('origin');
         if (origin && origin !== ownOrigin) {
           throw new ApiError('forbidden', 'Cross-origin cookie requests are not allowed.');
