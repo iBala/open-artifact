@@ -4,7 +4,7 @@
  * `planSheetOps` / `applySheetOps`.
  */
 
-import type * as Y from 'yjs';
+import * as Y from 'yjs';
 import {
   MAX_COLS,
   MAX_OPS_PER_BATCH,
@@ -12,6 +12,7 @@ import {
   MAX_ROWS,
   MAX_SHEETS,
   SheetOp,
+  type CellRecord,
   type CellStyle,
   type SheetTab,
   type SheetWorkbook,
@@ -25,7 +26,14 @@ import {
   rewriteSheetNameInFormula,
   shiftFormulaForStructure,
 } from './a1.js';
-import { workbookRevision, writeWorkbook, yDocToWorkbook } from './ydoc.js';
+import {
+  YKEYS,
+  emptyWorkbook,
+  readGranularWorkbookUnchecked,
+  workbookRevision,
+  writeWorkbook,
+  yDocToWorkbook,
+} from './ydoc.js';
 
 export interface SheetOpError {
   index: number;
@@ -523,11 +531,384 @@ export function planSheetOps(
   };
 }
 
+const FAST_PATH_OPS = new Set<SheetOp['op']>([
+  'set_cells',
+  'clear_range',
+  'set_format',
+  'set_col_width',
+  'set_row_height',
+  'rename_workbook',
+  'set_settings',
+]);
+
+function sameCellRecord(a: CellRecord | undefined, b: CellRecord | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.raw === b.raw && a.styleId === b.styleId;
+}
+
+function makeLazyResult(
+  doc: Y.Doc,
+  base: Omit<SheetApplyResult, 'workbook' | 'revision'>,
+): SheetApplyResult {
+  let cachedWorkbook: SheetWorkbook | undefined;
+  let cachedRevision: string | undefined;
+  const readWb = (): SheetWorkbook => {
+    if (!cachedWorkbook) {
+      cachedWorkbook = readGranularWorkbookUnchecked(doc) ?? yDocToWorkbook(doc);
+    }
+    return cachedWorkbook;
+  };
+  return {
+    ...base,
+    get revision(): string {
+      if (cachedRevision === undefined) {
+        cachedRevision = workbookRevision(readWb());
+      }
+      return cachedRevision;
+    },
+    get workbook(): SheetWorkbook {
+      return readWb();
+    },
+  };
+}
+
+function applySheetOpsFastPath(
+  doc: Y.Doc,
+  ops: SheetOp[],
+  origin: unknown,
+): SheetApplyResult {
+  const sheetsMap = doc.getMap<Y.Map<unknown>>(YKEYS.sheets);
+  const metaMap = doc.getMap<unknown>(YKEYS.meta);
+  const stylesMap = doc.getMap<unknown>(YKEYS.styles);
+
+  const errors: SheetOpError[] = [];
+  const summary: string[] = [];
+
+  // Staged mutations per sheet / workbook so we validate atomically BEFORE touching `doc`.
+  let stagedTitle: string | undefined;
+  let stagedSettings: SheetWorkbook['settings'] | undefined;
+  const stagedStyles = new Map<string, CellStyle>();
+
+  // Lazy style interning cache (only populated if a `set_format` op is present)
+  let styleKeyToId: Map<string, string> | null = null;
+  let styleIdToStyle: Map<string, CellStyle> | null = null;
+  const ensureStyleIndex = () => {
+    if (styleKeyToId && styleIdToStyle) return;
+    styleKeyToId = new Map<string, string>();
+    styleIdToStyle = new Map<string, CellStyle>();
+    stylesMap.forEach((val, id) => {
+      const style = val as CellStyle;
+      styleKeyToId!.set(stableStyleKey(style), id);
+      styleIdToStyle!.set(id, style);
+    });
+  };
+  const internStyleFast = (style: CellStyle): string | undefined => {
+    const key = stableStyleKey(style);
+    if (key === '{}') return undefined;
+    ensureStyleIndex();
+    const existing = styleKeyToId!.get(key);
+    if (existing) return existing;
+    let idx = styleIdToStyle!.size + 1;
+    while (styleIdToStyle!.has(`st_${idx}`)) idx += 1;
+    const id = `st_${idx}`;
+    styleKeyToId!.set(key, id);
+    styleIdToStyle!.set(id, style);
+    stagedStyles.set(id, style);
+    return id;
+  };
+
+  interface StagedSheet {
+    ySheet: Y.Map<unknown>;
+    yCells: Y.Map<unknown> | null;
+    name: string;
+    rowCount: number;
+    colCount: number;
+    rowCountChanged: boolean;
+    colCountChanged: boolean;
+    cells: Map<string, CellRecord | undefined>;
+    colWidths: Map<string, number>;
+    rowHeights: Map<string, number>;
+  }
+
+  const stagedSheets = new Map<string, StagedSheet>();
+  let netCellDelta = 0;
+
+  const getStagedSheet = (sheetId: string, index: number): StagedSheet | null => {
+    const cached = stagedSheets.get(sheetId);
+    if (cached) return cached;
+    const ySheet = sheetsMap.get(sheetId);
+    if (!(ySheet instanceof Y.Map)) {
+      errors.push({ index, rule: 'unknown_sheet', message: `Sheet "${sheetId}" not found.`, target: sheetId });
+      return null;
+    }
+    const rawCells = ySheet.get('cells');
+    const entry: StagedSheet = {
+      ySheet,
+      yCells: rawCells instanceof Y.Map ? rawCells : null,
+      name: (ySheet.get('name') as string) ?? 'Sheet1',
+      rowCount: (ySheet.get('rowCount') as number) ?? 200,
+      colCount: (ySheet.get('colCount') as number) ?? 26,
+      rowCountChanged: false,
+      colCountChanged: false,
+      cells: new Map(),
+      colWidths: new Map(),
+      rowHeights: new Map(),
+    };
+    stagedSheets.set(sheetId, entry);
+    return entry;
+  };
+
+  const getCell = (sh: StagedSheet, k: string): CellRecord | undefined => {
+    if (sh.cells.has(k)) return sh.cells.get(k);
+    return sh.yCells ? (sh.yCells.get(k) as CellRecord | undefined) : undefined;
+  };
+
+  const stageCell = (sh: StagedSheet, k: string, next: CellRecord | undefined): void => {
+    const prev = getCell(sh, k);
+    const existed = prev !== undefined;
+    const willExist = next !== undefined;
+    if (!existed && willExist) netCellDelta += 1;
+    else if (existed && !willExist) netCellDelta -= 1;
+    sh.cells.set(k, next);
+  };
+
+  for (let index = 0; index < ops.length; index += 1) {
+    const op = ops[index]!;
+    switch (op.op) {
+      case 'rename_workbook': {
+        stagedTitle = op.title.trim();
+        summary.push(`Renamed workbook to "${stagedTitle}"`);
+        break;
+      }
+      case 'set_settings': {
+        const base =
+          stagedSettings ??
+          ((metaMap.get('settings') as SheetWorkbook['settings'] | undefined) ?? emptyWorkbook().settings);
+        stagedSettings = {
+          ...base,
+          ...(op.locale !== undefined ? { locale: op.locale } : {}),
+          ...(op.export_allowed !== undefined ? { export_allowed: op.export_allowed } : {}),
+          ...(op.show_formulas_to_viewers !== undefined ? { show_formulas_to_viewers: op.show_formulas_to_viewers } : {}),
+          ...(op.ai_mode !== undefined ? { ai_mode: op.ai_mode } : {}),
+        };
+        summary.push('Updated workbook settings');
+        break;
+      }
+      case 'set_cells': {
+        const sh = getStagedSheet(op.sheet, index);
+        if (!sh) break;
+        let changed = 0;
+        for (const [addr, value] of Object.entries(op.cells)) {
+          const coord = parseA1(addr);
+          if (!coord || coord.row >= MAX_ROWS || coord.col >= MAX_COLS) {
+            errors.push({ index, rule: 'invalid_cell', message: `Invalid cell address "${addr}".`, target: addr });
+            continue;
+          }
+          if (coord.row + 1 > sh.rowCount) {
+            sh.rowCount = Math.min(MAX_ROWS, coord.row + 20);
+            sh.rowCountChanged = true;
+          }
+          if (coord.col + 1 > sh.colCount) {
+            sh.colCount = Math.min(MAX_COLS, coord.col + 5);
+            sh.colCountChanged = true;
+          }
+          const k = cellKey(coord.row, coord.col);
+          const prev = getCell(sh, k);
+          if (value === null || value === '') {
+            if (prev?.styleId) stageCell(sh, k, { styleId: prev.styleId });
+            else stageCell(sh, k, undefined);
+          } else {
+            stageCell(sh, k, {
+              ...(prev?.styleId ? { styleId: prev.styleId } : {}),
+              raw: value,
+            });
+          }
+          changed += 1;
+        }
+        summary.push(`Updated ${changed} cell${changed === 1 ? '' : 's'} on "${sh.name}"`);
+        break;
+      }
+      case 'clear_range': {
+        const sh = getStagedSheet(op.sheet, index);
+        if (!sh) break;
+        const rng = parseRange(op.range);
+        if (!rng) {
+          errors.push({ index, rule: 'invalid_range', message: `Invalid range "${op.range}".` });
+          break;
+        }
+        for (let r = rng.startRow; r <= rng.endRow; r += 1) {
+          for (let c = rng.startCol; c <= rng.endCol; c += 1) {
+            const k = cellKey(r, c);
+            const prev = getCell(sh, k);
+            if (!prev) continue;
+            if (op.clearFormat || !prev.styleId) stageCell(sh, k, undefined);
+            else stageCell(sh, k, { styleId: prev.styleId });
+          }
+        }
+        summary.push(`Cleared ${op.range} on "${sh.name}"`);
+        break;
+      }
+      case 'set_format': {
+        const sh = getStagedSheet(op.sheet, index);
+        if (!sh) break;
+        const rng = parseRange(op.range);
+        if (!rng) {
+          errors.push({ index, rule: 'invalid_range', message: `Invalid range "${op.range}".` });
+          break;
+        }
+        const cellCount = (rng.endRow - rng.startRow + 1) * (rng.endCol - rng.startCol + 1);
+        if (cellCount > 20_000) {
+          errors.push({ index, rule: 'range_too_large', message: 'Cannot format more than 20,000 cells in one op.' });
+          break;
+        }
+        ensureStyleIndex();
+        for (let r = rng.startRow; r <= rng.endRow; r += 1) {
+          for (let c = rng.startCol; c <= rng.endCol; c += 1) {
+            const k = cellKey(r, c);
+            const prev = getCell(sh, k);
+            const baseStyle = !op.replace && prev?.styleId ? (styleIdToStyle!.get(prev.styleId) ?? {}) : {};
+            const merged: CellStyle = { ...baseStyle, ...op.style };
+            const styleId = internStyleFast(merged);
+            if (prev?.raw !== undefined || styleId) {
+              stageCell(sh, k, {
+                ...(prev?.raw !== undefined ? { raw: prev.raw } : {}),
+                ...(styleId ? { styleId } : {}),
+              });
+            }
+          }
+        }
+        summary.push(`Formatted ${op.range} on "${sh.name}"`);
+        break;
+      }
+      case 'set_col_width': {
+        const sh = getStagedSheet(op.sheet, index);
+        if (!sh) break;
+        sh.colWidths.set(String(op.col), op.width);
+        summary.push(`Resized column ${op.col + 1}`);
+        break;
+      }
+      case 'set_row_height': {
+        const sh = getStagedSheet(op.sheet, index);
+        if (!sh) break;
+        sh.rowHeights.set(String(op.row), op.height);
+        summary.push(`Resized row ${op.row + 1}`);
+        break;
+      }
+    }
+  }
+
+  if (errors.length === 0 && netCellDelta > 0) {
+    let totalCells = 0;
+    sheetsMap.forEach((s) => {
+      if (s instanceof Y.Map) {
+        const c = s.get('cells');
+        if (c instanceof Y.Map) totalCells += c.size;
+      }
+    });
+    if (totalCells + netCellDelta > MAX_POPULATED_CELLS) {
+      errors.push({
+        index: 0,
+        rule: 'limit_exceeded',
+        message: `Workbook exceeds the limit of ${MAX_POPULATED_CELLS.toLocaleString()} populated cells.`,
+      });
+    }
+  }
+
+  if (errors.length > 0) {
+    return makeLazyResult(doc, {
+      ok: false,
+      applied: 0,
+      errors,
+      created: [],
+      summary: [],
+    });
+  }
+
+  doc.transact(() => {
+    if (stagedTitle !== undefined && metaMap.get('title') !== stagedTitle) {
+      metaMap.set('title', stagedTitle);
+    }
+    if (stagedSettings !== undefined) {
+      const prev = metaMap.get('settings');
+      if (JSON.stringify(prev) !== JSON.stringify(stagedSettings)) {
+        metaMap.set('settings', stagedSettings);
+      }
+    }
+    for (const [styleId, style] of stagedStyles) {
+      stylesMap.set(styleId, style);
+    }
+    for (const sh of stagedSheets.values()) {
+      if (sh.rowCountChanged && sh.ySheet.get('rowCount') !== sh.rowCount) {
+        sh.ySheet.set('rowCount', sh.rowCount);
+      }
+      if (sh.colCountChanged && sh.ySheet.get('colCount') !== sh.colCount) {
+        sh.ySheet.set('colCount', sh.colCount);
+      }
+      if (sh.cells.size > 0) {
+        let yCells = sh.yCells;
+        if (!yCells) {
+          yCells = new Y.Map<unknown>();
+          sh.ySheet.set('cells', yCells);
+        }
+        for (const [k, next] of sh.cells) {
+          const cur = yCells.get(k) as CellRecord | undefined;
+          if (next === undefined) {
+            if (cur !== undefined) yCells.delete(k);
+          } else if (!sameCellRecord(cur, next)) {
+            yCells.set(k, next);
+          }
+        }
+      }
+      if (sh.colWidths.size > 0) {
+        let yColWidths = sh.ySheet.get('colWidths');
+        if (!(yColWidths instanceof Y.Map)) {
+          yColWidths = new Y.Map<unknown>();
+          sh.ySheet.set('colWidths', yColWidths);
+        }
+        for (const [k, w] of sh.colWidths) {
+          if ((yColWidths as Y.Map<unknown>).get(k) !== w) {
+            (yColWidths as Y.Map<unknown>).set(k, w);
+          }
+        }
+      }
+      if (sh.rowHeights.size > 0) {
+        let yRowHeights = sh.ySheet.get('rowHeights');
+        if (!(yRowHeights instanceof Y.Map)) {
+          yRowHeights = new Y.Map<unknown>();
+          sh.ySheet.set('rowHeights', yRowHeights);
+        }
+        for (const [k, h] of sh.rowHeights) {
+          if ((yRowHeights as Y.Map<unknown>).get(k) !== h) {
+            (yRowHeights as Y.Map<unknown>).set(k, h);
+          }
+        }
+      }
+    }
+  }, origin);
+
+  return makeLazyResult(doc, {
+    ok: true,
+    applied: ops.length,
+    errors: [],
+    created: [],
+    summary,
+  });
+}
+
 export function applySheetOps(
   doc: Y.Doc,
   ops: SheetOp[],
   options: { baseRevision?: string; origin?: unknown } = {},
 ): SheetApplyResult {
+  if (
+    options.baseRevision === undefined &&
+    ops.length > 0 &&
+    ops.every((op) => FAST_PATH_OPS.has(op.op)) &&
+    doc.getMap<unknown>(YKEYS.sheets).size > 0
+  ) {
+    return applySheetOpsFastPath(doc, ops, options.origin ?? 'ops');
+  }
   const before = yDocToWorkbook(doc);
   const planned = planSheetOps(before, ops, options);
   if (planned.ok) {

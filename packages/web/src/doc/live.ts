@@ -39,13 +39,21 @@ export function realtimeUrl(): string {
   return `${protocol === 'https:' ? 'wss' : 'ws'}://${host}${withBase('/realtime')}`;
 }
 
-export function useLiveDoc(artifactId: string): LiveDoc | null {
+export function useLiveDoc(artifactId: string | null): LiveDoc | null {
   const [live, setLive] = useState<{ forId: string; ydoc: Y.Doc; provider: HocuspocusProvider } | null>(null);
   const [status, setStatus] = useState<LiveStatus>('connecting');
   const [synced, setSynced] = useState(false);
   const [writable, setWritable] = useState(false);
 
   useEffect(() => {
+    if (!artifactId) {
+      setLive(null);
+      setSynced(false);
+      setWritable(false);
+      setStatus('connecting');
+      return;
+    }
+
     // Everything this connection reports is about this doc only: once the
     // reader has moved on, a late word from the old socket changes nothing.
     let current = true;
@@ -92,7 +100,7 @@ export function useLiveDoc(artifactId: string): LiveDoc | null {
 
   // Until the effect above has run for a new doc, the state still holds the
   // previous one, already destroyed. Never hand that out under the new id.
-  if (!live || live.forId !== artifactId) return null;
+  if (!artifactId || !live || live.forId !== artifactId) return null;
   return { ydoc: live.ydoc, provider: live.provider, status, synced, writable };
 }
 

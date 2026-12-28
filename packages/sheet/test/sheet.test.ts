@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest';
+import * as Y from 'yjs';
 import {
+  YKEYS,
   applySheetOps,
+  checkLiveUpdate,
   colToLetters,
   emptyWorkbook,
   evaluateWorkbook,
@@ -12,6 +15,7 @@ import {
   shiftFormula,
   workbookToYDoc,
   yDocToWorkbook,
+  type SheetOp,
 } from '../src/index.js';
 
 describe('@open-artifact/sheet', () => {
@@ -156,5 +160,180 @@ describe('@open-artifact/sheet', () => {
     expect(afterUndo.sheets[0]!.cells['1:0']).toBeUndefined();
     expect(afterUndo.sheets[0]!.cells['0:1']?.raw).toBe(50);
     expect(afterUndo.sheets[0]!.cells['1:1']?.raw).toBe('=A1+A2+B1');
+  });
+
+  it('checkLiveUpdate accepts valid updates and strictly rejects commenters, corrupt bytes, disallowed roots, and invalid payloads', () => {
+    const baseDoc = workbookToYDoc(emptyWorkbook('Guard Test'));
+    applySheetOps(baseDoc, [{ op: 'set_cells', sheet: 'sh_1', cells: { A1: 'hello', B1: 42 } }]);
+
+    const makeDelta = (mutate: (clone: Y.Doc) => void): Uint8Array => {
+      const clone = new Y.Doc();
+      Y.applyUpdate(clone, Y.encodeStateAsUpdate(baseDoc));
+      const sv = Y.encodeStateVector(clone);
+      mutate(clone);
+      const delta = Y.encodeStateAsUpdate(clone, sv);
+      clone.destroy();
+      return delta;
+    };
+
+    // Valid cell insert, overwrite, delete, style, colWidth, and meta title update
+    const validCellUpdate = makeDelta((d) => {
+      applySheetOps(
+        d,
+        [
+          { op: 'set_cells', sheet: 'sh_1', cells: { A1: 'updated', C1: '=B1*2', B1: null } },
+          { op: 'set_format', sheet: 'sh_1', range: 'A1:C1', style: { bold: true, color: '#112233' } },
+          { op: 'set_col_width', sheet: 'sh_1', col: 0, width: 160 },
+          { op: 'rename_workbook', title: 'Renamed Guard Test' },
+        ],
+        { origin: 'local' },
+      );
+    });
+    expect(checkLiveUpdate(baseDoc, validCellUpdate, 'editor')).toEqual({ ok: true });
+
+    // Empty no-op update is valid for editors
+    expect(checkLiveUpdate(baseDoc, new Uint8Array([0, 0]), 'editor')).toEqual({ ok: true });
+
+    // Commenter is rejected immediately even on valid cell updates
+    const commenterRes = checkLiveUpdate(baseDoc, validCellUpdate, 'commenter');
+    expect(commenterRes.ok).toBe(false);
+    expect(commenterRes.reason).toMatch(/editor/i);
+
+    // Corrupt / malformed Yjs bytes are rejected
+    expect(checkLiveUpdate(baseDoc, new Uint8Array([255, 255, 255, 1, 2]), 'editor').ok).toBe(false);
+    expect(checkLiveUpdate(baseDoc, new Uint8Array(0), 'editor').ok).toBe(false);
+
+    // Disallowed root key is rejected
+    const badRoot = makeDelta((d) => {
+      d.getMap('evil_root').set('pwn', true);
+    });
+    expect(checkLiveUpdate(baseDoc, badRoot, 'editor').ok).toBe(false);
+
+    // Invalid cell payload (extra unknown key under strictObject) is rejected
+    const badCell = makeDelta((d) => {
+      const ySheet = d.getMap<Y.Map<unknown>>(YKEYS.sheets).get('sh_1')!;
+      (ySheet.get('cells') as Y.Map<unknown>).set('0:0', { raw: 1, hacked: true });
+    });
+    expect(checkLiveUpdate(baseDoc, badCell, 'editor').ok).toBe(false);
+
+    // Invalid style payload (bad hex color) is rejected
+    const badStyle = makeDelta((d) => {
+      d.getMap(YKEYS.styles).set('st_bad', { color: 'red-not-hex' });
+    });
+    expect(checkLiveUpdate(baseDoc, badStyle, 'editor').ok).toBe(false);
+
+    // Invalid colWidth (out of range) is rejected
+    const badColWidth = makeDelta((d) => {
+      const ySheet = d.getMap<Y.Map<unknown>>(YKEYS.sheets).get('sh_1')!;
+      (ySheet.get('colWidths') as Y.Map<unknown>).set('0', 99999);
+    });
+    expect(checkLiveUpdate(baseDoc, badColWidth, 'editor').ok).toBe(false);
+
+    // Deleting the last remaining sheet is rejected
+    const deleteLastSheet = makeDelta((d) => {
+      d.getMap(YKEYS.sheets).delete('sh_1');
+    });
+    expect(checkLiveUpdate(baseDoc, deleteLastSheet, 'editor').ok).toBe(false);
+
+    // Deleting required 'cells' map is rejected
+    const deleteCellsMap = makeDelta((d) => {
+      const ySheet = d.getMap<Y.Map<unknown>>(YKEYS.sheets).get('sh_1')!;
+      ySheet.delete('cells');
+    });
+    expect(checkLiveUpdate(baseDoc, deleteCellsMap, 'editor').ok).toBe(false);
+
+    baseDoc.destroy();
+  });
+
+  it('fast-path applySheetOps matches planSheetOps identically, stays atomic on error, and preserves CRDT merge & Undo isolation', () => {
+
+    const initial = emptyWorkbook('Parity Test');
+    const doc = workbookToYDoc(initial);
+
+    const ops: SheetOp[] = [
+      { op: 'rename_workbook', title: 'Q2 Forecast' },
+      { op: 'set_settings', locale: 'en-IN', show_formulas_to_viewers: false },
+      { op: 'set_cells', sheet: 'sh_1', cells: { A1: 'Rev', B1: 1000, C1: '=B1*1.2', D1: 'temp' } },
+      { op: 'set_format', sheet: 'sh_1', range: 'A1:C1', style: { bold: true, align: 'right' } },
+      { op: 'set_format', sheet: 'sh_1', range: 'B1:C1', style: { numFmt: { kind: 'currency', currency: 'INR', decimals: 0 } } },
+      { op: 'clear_range', sheet: 'sh_1', range: 'D1:D1', clearFormat: true },
+      { op: 'set_cells', sheet: 'sh_1', cells: { A1: null } }, // clears raw, keeps styleId
+      { op: 'set_col_width', sheet: 'sh_1', col: 1, width: 180 },
+      { op: 'set_row_height', sheet: 'sh_1', row: 0, height: 32 },
+    ];
+
+    const planned = planSheetOps(initial, ops);
+    const fast = applySheetOps(doc, ops, { origin: 'local' });
+
+    expect(fast.ok).toBe(true);
+    expect(planned.ok).toBe(true);
+    expect(fast.applied).toBe(planned.applied);
+    expect(fast.summary).toEqual(planned.summary);
+    expect(fast.workbook).toEqual(planned.workbook);
+    expect(fast.revision).toBe(planned.revision);
+    expect(yDocToWorkbook(doc)).toEqual(planned.workbook);
+
+    // Atomicity: a batch with a valid op #1 and invalid op #2 mutates NOTHING in doc
+    const revBeforeFail = fast.revision;
+    const failed = applySheetOps(doc, [
+      { op: 'set_cells', sheet: 'sh_1', cells: { E1: 'should-not-commit' } },
+      { op: 'set_cells', sheet: 'sh_1', cells: { 'NOT_A_CELL!': 123 } },
+    ]);
+    expect(failed.ok).toBe(false);
+    expect(failed.applied).toBe(0);
+    expect(failed.revision).toBe(revBeforeFail);
+    expect(yDocToWorkbook(doc).sheets[0]!.cells['0:4']).toBeUndefined();
+
+    // Offline concurrent merge (20 human offline edits + 20 agent ops) + Undo isolation
+    const serverDoc = new Y.Doc();
+    Y.applyUpdate(serverDoc, Y.encodeStateAsUpdate(doc));
+    const humanUndo = new Y.UndoManager(
+      [
+        doc.getMap(YKEYS.meta),
+        doc.getMap(YKEYS.styles),
+        doc.getArray(YKEYS.sheetOrder),
+        doc.getMap(YKEYS.sheets),
+      ],
+      { trackedOrigins: new Set(['local']), captureTimeout: 0 },
+    );
+
+    const svClient = Y.encodeStateVector(doc);
+    const svServer = Y.encodeStateVector(serverDoc);
+
+    for (let i = 0; i < 20; i += 1) {
+      applySheetOps(doc, [{ op: 'set_cells', sheet: 'sh_1', cells: { [`A${i + 2}`]: `human_${i}` } }], { origin: 'local' });
+      humanUndo.stopCapturing();
+    }
+    for (let i = 0; i < 20; i += 1) {
+      applySheetOps(serverDoc, [{ op: 'set_cells', sheet: 'sh_1', cells: { [`B${i + 2}`]: `agent_${i}` } }], {
+        origin: 'server:ops',
+      });
+    }
+
+    const clientDelta = Y.encodeStateAsUpdate(doc, svClient);
+    const serverDelta = Y.encodeStateAsUpdate(serverDoc, svServer);
+
+    expect(checkLiveUpdate(serverDoc, clientDelta, 'editor')).toEqual({ ok: true });
+    Y.applyUpdate(serverDoc, clientDelta, 'remote');
+    Y.applyUpdate(doc, serverDelta, 'remote');
+
+    const mergedServer = yDocToWorkbook(serverDoc);
+    const mergedClient = yDocToWorkbook(doc);
+    expect(mergedServer.sheets[0]!.cells).toEqual(mergedClient.sheets[0]!.cells);
+    for (let i = 0; i < 20; i += 1) {
+      expect(mergedServer.sheets[0]!.cells[`${i + 1}:0`]?.raw).toBe(`human_${i}`);
+      expect(mergedServer.sheets[0]!.cells[`${i + 1}:1`]?.raw).toBe(`agent_${i}`);
+    }
+
+    // Undo one human edit -> only A21 reverts, all agent cells stay intact
+    humanUndo.undo();
+    const afterOneUndo = yDocToWorkbook(doc);
+    expect(afterOneUndo.sheets[0]!.cells['20:0']).toBeUndefined();
+    expect(afterOneUndo.sheets[0]!.cells['19:0']?.raw).toBe('human_18');
+    expect(afterOneUndo.sheets[0]!.cells['20:1']?.raw).toBe('agent_19');
+
+    humanUndo.destroy();
+    serverDoc.destroy();
+    doc.destroy();
   });
 });
