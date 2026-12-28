@@ -121,11 +121,11 @@ RUN useradd --system --uid 10001 --home /app --shell /usr/sbin/nologin app \
 # this user, and Chromium will not start without somewhere to write.
 ENV HOME=/home/app
 
-COPY --from=build --chown=app:app /runtime/node_modules ./node_modules
-COPY --from=build --chown=app:app /app/packages/server/dist ./dist
-COPY --from=build --chown=app:app /app/packages/server/migrations ./migrations
-COPY --from=build --chown=app:app /app/packages/server/templates ./templates
-COPY --from=build --chown=app:app /app/packages/server/public ./public
+COPY --from=build /runtime/node_modules ./node_modules
+COPY --from=build /app/packages/server/dist ./dist
+COPY --from=build /app/packages/server/migrations ./migrations
+COPY --from=build /app/packages/server/templates ./templates
+COPY --from=build /app/packages/server/public ./public
 
 # The packages the server imports at start, loaded here where the build tree no
 # longer exists: a link that only resolved in the build stage fails the build,
