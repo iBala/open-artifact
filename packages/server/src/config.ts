@@ -58,6 +58,8 @@ export interface Config {
    */
   markdownPublishesAsDoc: boolean;
   sessionSecret: string;
+  /** Optional dedicated encryption seed for data connection secrets (DATA_CONNECTION_KEY, >= 32 chars). */
+  dataConnectionKey: string | null;
   /** Optional hard max age in hours for browser sessions & CLI device-flow tokens (SESSION_MAX_AGE_HOURS). */
   sessionMaxAgeHours: number | null;
   /** Optional hard max age in hours for MCP OAuth connections & tokens (OAUTH_TOKEN_MAX_AGE_HOURS). */
@@ -368,6 +370,18 @@ function readSessionSecret(env: Env, problems: Problems): string {
   return secret;
 }
 
+function readOptionalDataConnectionKey(env: Env, problems: Problems): string | null {
+  const raw = read(env, 'DATA_CONNECTION_KEY');
+  if (raw === undefined) return null;
+  if (raw.length < MIN_SESSION_SECRET_LENGTH) {
+    problems.add(
+      `DATA_CONNECTION_KEY must be at least ${MIN_SESSION_SECRET_LENGTH} characters when set.`,
+    );
+    return null;
+  }
+  return raw;
+}
+
 /**
  * Parses and validates the environment. Throws ConfigError listing every problem.
  * Pure: takes the environment as an argument so tests never touch process.env.
@@ -394,6 +408,7 @@ export function loadConfig(env: Env): Config {
       max: 2 * 1024 * 1024 * 1024,
     }),
     sessionSecret: readSessionSecret(env, problems),
+    dataConnectionKey: readOptionalDataConnectionKey(env, problems),
     sessionMaxAgeHours: readOptionalPositiveHours(env, 'SESSION_MAX_AGE_HOURS', problems),
     oauthTokenMaxAgeHours: readOptionalPositiveHours(env, 'OAUTH_TOKEN_MAX_AGE_HOURS', problems),
     logLevel: readChoice(env, 'LOG_LEVEL', LOG_LEVELS, 'info', problems),

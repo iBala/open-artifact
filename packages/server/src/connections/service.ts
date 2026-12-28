@@ -180,6 +180,9 @@ export class ConnectionService {
     private readonly allowInsecure: boolean,
     private readonly allowPrivate: boolean,
   ) {
+    if (!secretSeed || !secretSeed.trim()) {
+      throw new Error('ConnectionService requires a non-empty secretSeed.');
+    }
     this.key = Buffer.from(hkdfSync('sha256', secretSeed, 'oa-connection-salt', 'oa-connection-secret-v1', 32));
   }
 
@@ -357,11 +360,24 @@ export class ConnectionService {
         }
       }
       const nextAuth = patch.authType ?? existing.authType;
+      const hasNewSecret = typeof input.secret === 'string' && input.secret.trim().length > 0;
+      if (
+        patch.baseUrl !== undefined &&
+        patch.baseUrl !== existing.baseUrl &&
+        existing.secretEnc !== null &&
+        nextAuth !== 'none' &&
+        !hasNewSecret
+      ) {
+        throw new ApiError(
+          'validation_failed',
+          'Changing baseUrl on an authenticated connection requires supplying a new secret or switching authType to "none".',
+        );
+      }
       if (nextAuth === 'header' && input.authHeader !== undefined) {
         patch.authHeader = validateHeaderName(input.authHeader);
       }
-      if (typeof input.secret === 'string' && input.secret.trim()) {
-        patch.secretEnc = this.encryptSecret(input.secret.trim());
+      if (hasNewSecret) {
+        patch.secretEnc = this.encryptSecret((input.secret as string).trim());
       }
     }
 

@@ -9,6 +9,7 @@
  */
 
 import type { KeyObject } from 'node:crypto';
+import { getFromEndpoint } from './data-call.js';
 import { algOfKey, parsePublicKey, publicKeyFromJwk, type JwtAlg } from './jwt.js';
 
 export const JWKS_CACHE_MS = 10 * 60 * 1000;
@@ -33,10 +34,15 @@ export class JwksCache {
   private readonly lastFetch = new Map<string, number>();
   private readonly inFlight = new Map<string, Promise<HostKey[]>>();
 
+  private readonly customFetch: typeof fetch | undefined;
+
   constructor(
-    private readonly fetcher: typeof fetch = fetch,
+    fetcher?: typeof fetch,
     private readonly now: () => number = Date.now,
-  ) {}
+    private readonly options: { allowInsecure?: boolean; allowPrivate?: boolean } = {},
+  ) {
+    this.customFetch = fetcher && fetcher !== fetch ? fetcher : undefined;
+  }
 
   /**
    * The keys at a JWKS URL that might verify a token with this kid. Refetches
@@ -72,15 +78,29 @@ export class JwksCache {
     if (running) return running;
     this.lastFetch.set(url, this.now());
     const work = (async () => {
-      const response = await this.fetcher(url, {
+      if (this.customFetch) {
+        const response = await this.customFetch(url, {
+          headers: { accept: 'application/json' },
+          redirect: 'error',
+          signal: AbortSignal.timeout(JWKS_TIMEOUT_MS),
+        });
+        if (!response.ok) throw new Error(`The JWKS endpoint answered ${response.status}.`);
+        const text = await response.text();
+        if (Buffer.byteLength(text, 'utf8') > JWKS_MAX_BYTES) throw new Error('The JWKS document is too large.');
+        return keysOfJwks(JSON.parse(text));
+      }
+      const response = await getFromEndpoint({
+        url,
         headers: { accept: 'application/json' },
-        redirect: 'error',
-        signal: AbortSignal.timeout(JWKS_TIMEOUT_MS),
+        timeoutMs: JWKS_TIMEOUT_MS,
+        maxBytes: JWKS_MAX_BYTES,
+        allowInsecure: this.options.allowInsecure ?? false,
+        allowPrivate: this.options.allowPrivate ?? false,
       });
-      if (!response.ok) throw new Error(`The JWKS endpoint answered ${response.status}.`);
-      const text = await response.text();
-      if (text.length > JWKS_MAX_BYTES) throw new Error('The JWKS document is too large.');
-      return keysOfJwks(JSON.parse(text));
+      if (response.status < 200 || response.status >= 300) {
+        throw new Error(`The JWKS endpoint answered ${response.status}.`);
+      }
+      return keysOfJwks(JSON.parse(response.body.toString('utf8')));
     })().finally(() => this.inFlight.delete(url));
     this.inFlight.set(url, work);
     return work;

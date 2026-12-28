@@ -15,6 +15,7 @@
  */
 
 import { createHmac } from 'node:crypto';
+import { postToHost } from '../hosts/data-call.js';
 import { and, asc, eq, lte } from 'drizzle-orm';
 import type { Db } from '../db/index.js';
 import { webhookDeliveries, type WebhookDeliveryRow } from '../db/schema.js';
@@ -96,6 +97,10 @@ export interface WebhookWorkerOptions {
   source: WebhookEndpointSource;
   /** Overridable in tests so nothing leaves the process. */
   fetch?: typeof fetch;
+  /** Allow plain http:// webhook URLs (development/tests only). */
+  allowInsecure?: boolean;
+  /** Allow private/loopback webhook addresses (development/tests only). */
+  allowPrivate?: boolean;
   logger?: Logger;
   now?: () => number;
   /** How many due deliveries one pass sends. */
@@ -105,12 +110,16 @@ export interface WebhookWorkerOptions {
 export class WebhookWorker {
   private timer: ReturnType<typeof setInterval> | null = null;
   private running: Promise<unknown> | null = null;
-  private readonly fetcher: typeof fetch;
+  private readonly customFetch: typeof fetch | undefined;
+  private readonly allowInsecure: boolean;
+  private readonly allowPrivate: boolean;
   private readonly logger: Logger;
   private readonly now: () => number;
 
   constructor(private readonly options: WebhookWorkerOptions) {
-    this.fetcher = options.fetch ?? fetch;
+    this.customFetch = options.fetch;
+    this.allowInsecure = options.allowInsecure ?? false;
+    this.allowPrivate = options.allowPrivate ?? false;
     this.logger = options.logger ?? silentLogger();
     this.now = options.now ?? Date.now;
   }
@@ -147,24 +156,38 @@ export class WebhookWorker {
     }
 
     const timestamp = Math.floor(this.now() / 1000);
+    const headers: Record<string, string> = {
+      'content-type': 'application/json',
+      'user-agent': 'OpenArtifact-Webhooks/1',
+      'x-oa-event': delivery.eventType,
+      'x-oa-event-id': delivery.eventId,
+      'x-oa-delivery': delivery.id,
+      'x-oa-signature': signatureFor(secret, timestamp, delivery.payload),
+    };
     let status: number | null = null;
     let error: string | null = null;
     try {
-      const response = await this.fetcher(delivery.url, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'user-agent': 'OpenArtifact-Webhooks/1',
-          'x-oa-event': delivery.eventType,
-          'x-oa-event-id': delivery.eventId,
-          'x-oa-delivery': delivery.id,
-          'x-oa-signature': signatureFor(secret, timestamp, delivery.payload),
-        },
-        body: delivery.payload,
-        redirect: 'manual',
-        signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
-      });
-      status = response.status;
+      if (this.customFetch) {
+        const response = await this.customFetch(delivery.url, {
+          method: 'POST',
+          headers,
+          body: delivery.payload,
+          redirect: 'manual',
+          signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+        });
+        status = response.status;
+      } else {
+        const response = await postToHost({
+          url: delivery.url,
+          body: delivery.payload,
+          headers,
+          timeoutMs: SEND_TIMEOUT_MS,
+          maxBytes: 64 * 1024,
+          allowInsecure: this.allowInsecure,
+          allowPrivate: this.allowPrivate,
+        });
+        status = response.status;
+      }
       if (status < 200 || status >= 300) error = `Answered ${status}.`;
     } catch (caught) {
       error = caught instanceof Error ? caught.message : String(caught);
