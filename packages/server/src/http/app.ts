@@ -644,13 +644,14 @@ export async function compressResponses(c: Context<AppEnv>, next: Next): Promise
   await next();
   if (c.req.method === 'HEAD' || c.req.method === 'OPTIONS') return;
   if (!c.res || !c.res.body) return;
-  if (c.res.status < 200 || c.res.status === 204 || c.res.status === 304) return;
-  if (c.res.headers.has('Content-Encoding')) return;
+  if (c.res.status < 200 || c.res.status === 204 || c.res.status === 206 || c.res.status === 304) return;
+  if (c.res.headers.has('Content-Encoding') || c.res.headers.has('Content-Range')) return;
   if (/\bno-transform\b/i.test(c.res.headers.get('Cache-Control') ?? '')) return;
   if (!isCompressibleContentType(c.res.headers.get('Content-Type'))) return;
 
   const declaredLength = c.res.headers.get('Content-Length');
-  if (declaredLength !== null && Number.parseInt(declaredLength, 10) < COMPRESS_MIN_BYTES) {
+  const parsedLength = declaredLength !== null ? Number.parseInt(declaredLength, 10) : Number.NaN;
+  if (Number.isFinite(parsedLength) && (parsedLength < COMPRESS_MIN_BYTES || parsedLength > 10 * 1024 * 1024)) {
     try {
       appendVary(c.res.headers, 'Accept-Encoding');
     } catch {
