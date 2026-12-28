@@ -166,7 +166,9 @@ export class TemplateService {
       );
     }
     const doc = this.artifacts.get(artifactId);
-    if (doc.type === 'deck') throw new ApiError('unsupported_type', 'A deck is saved as a deck template: POST /api/v1/decks/:id/template.');
+    if (doc.type !== 'doc' && doc.type !== 'markdown') {
+      throw new ApiError('unsupported_type', 'Only a doc or markdown artifact can be saved as a doc template.');
+    }
     const title = cleanText(input.title, MAX_TITLE) ?? doc.title;
     const category = input.category === undefined ? 'business' : input.category;
     if (!isTemplateCategory(category)) {

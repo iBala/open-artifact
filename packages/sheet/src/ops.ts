@@ -354,18 +354,20 @@ export function planSheetOps(
         const sh = findSheet(op.sheet, index);
         if (!sh) break;
         const rng = parseRange(op.range);
-        if (!rng) {
+        if (!rng || rng.endRow >= MAX_ROWS || rng.endCol >= MAX_COLS) {
           errors.push({ index, rule: 'invalid_range', message: `Invalid range "${op.range}".` });
           break;
         }
-        for (let r = rng.startRow; r <= rng.endRow; r += 1) {
-          for (let c = rng.startCol; c <= rng.endCol; c += 1) {
-            const k = cellKey(r, c);
-            const prev = sh.cells[k];
-            if (!prev) continue;
-            if (op.clearFormat || !prev.styleId) delete sh.cells[k];
-            else sh.cells[k] = { styleId: prev.styleId };
+        // Sparse iteration over populated cells so wide ranges like A1:ZZ999999 stay O(populated).
+        for (const k of Object.keys(sh.cells)) {
+          const pt = parseCellKey(k);
+          if (!pt || pt.row < rng.startRow || pt.row > rng.endRow || pt.col < rng.startCol || pt.col > rng.endCol) {
+            continue;
           }
+          const prev = sh.cells[k];
+          if (!prev) continue;
+          if (op.clearFormat || !prev.styleId) delete sh.cells[k];
+          else sh.cells[k] = { styleId: prev.styleId };
         }
         summary.push(`Cleared ${op.range} on "${sh.name}"`);
         break;
@@ -733,18 +735,24 @@ function applySheetOpsFastPath(
         const sh = getStagedSheet(op.sheet, index);
         if (!sh) break;
         const rng = parseRange(op.range);
-        if (!rng) {
+        if (!rng || rng.endRow >= MAX_ROWS || rng.endCol >= MAX_COLS) {
           errors.push({ index, rule: 'invalid_range', message: `Invalid range "${op.range}".` });
           break;
         }
-        for (let r = rng.startRow; r <= rng.endRow; r += 1) {
-          for (let c = rng.startCol; c <= rng.endCol; c += 1) {
-            const k = cellKey(r, c);
-            const prev = getCell(sh, k);
-            if (!prev) continue;
-            if (op.clearFormat || !prev.styleId) stageCell(sh, k, undefined);
-            else stageCell(sh, k, { styleId: prev.styleId });
+        const candidateKeys = new Set<string>();
+        if (sh.yCells) {
+          for (const k of sh.yCells.keys()) candidateKeys.add(k);
+        }
+        for (const k of sh.cells.keys()) candidateKeys.add(k);
+        for (const k of candidateKeys) {
+          const pt = parseCellKey(k);
+          if (!pt || pt.row < rng.startRow || pt.row > rng.endRow || pt.col < rng.startCol || pt.col > rng.endCol) {
+            continue;
           }
+          const prev = getCell(sh, k);
+          if (!prev) continue;
+          if (op.clearFormat || !prev.styleId) stageCell(sh, k, undefined);
+          else stageCell(sh, k, { styleId: prev.styleId });
         }
         summary.push(`Cleared ${op.range} on "${sh.name}"`);
         break;

@@ -185,12 +185,16 @@ export function registerSheetRoutes(app: Hono<AppEnv>, context: AppContext): voi
       mode: 'direct',
       ...(baseRevision ? { baseRevision } : {}),
     });
+    let settingsChanged = false;
     for (let i = parsed.ops.length - 1; i >= 0; i -= 1) {
       const op = parsed.ops[i];
+      if (op?.op === 'set_settings') settingsChanged = true;
       if (op?.op === 'rename_workbook') {
         artifacts.renameTitle(artifact.id, op.title);
-        break;
       }
+    }
+    if (settingsChanged) {
+      context.realtime.revalidate();
     }
     return c.json({
       ok: true,
@@ -233,6 +237,10 @@ export function registerSheetRoutes(app: Hono<AppEnv>, context: AppContext): voi
       .filter((x): x is { row: number; col: number } => x !== null);
     const maxRow = coords.reduce((m, pt) => Math.max(m, pt.row), 0);
     const maxCol = coords.reduce((m, pt) => Math.max(m, pt.col), 0);
+    const MAX_CSV_CELLS = 500_000;
+    if ((maxRow + 1) * (maxCol + 1) > MAX_CSV_CELLS) {
+      throw new ApiError('validation_failed', `CSV export grid exceeds the ${MAX_CSV_CELLS.toLocaleString()} cell limit.`);
+    }
 
     const rawMode = isEditor && c.req.query('raw') === '1';
     const lines: string[] = [];
