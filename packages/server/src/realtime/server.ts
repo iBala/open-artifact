@@ -588,9 +588,32 @@ export function createRealtime(options: {
   }
 
   async function snapshotState(artifactId: string): Promise<Y.Doc> {
-    const update = await transact(artifactId, (document) => Y.encodeStateAsUpdate(document));
+    const open = hocuspocus.documents.get(artifactId);
+    if (open) {
+      const copy = new Y.Doc();
+      Y.applyUpdate(copy, Y.encodeStateAsUpdate(open));
+      return copy;
+    }
+    const stored = db
+      .select({ state: artifactYdocs.state })
+      .from(artifactYdocs)
+      .where(eq(artifactYdocs.artifactId, artifactId))
+      .get();
+    if (stored) {
+      const copy = new Y.Doc();
+      Y.applyUpdate(copy, new Uint8Array(stored.state));
+      return copy;
+    }
+    const artifact = artifacts.get(artifactId);
+    const live = liveDrivers.get(artifactId) ?? driverFor(artifact.type).liveDoc;
+    if (!live) throw new Error(`Artifact ${artifactId} is not a live type.`);
+    const seed = live.seed(artifact.content);
     const copy = new Y.Doc();
-    Y.applyUpdate(copy, update);
+    try {
+      Y.applyUpdate(copy, Y.encodeStateAsUpdate(seed));
+    } finally {
+      seed.destroy();
+    }
     return copy;
   }
 
