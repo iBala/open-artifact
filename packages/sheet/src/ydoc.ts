@@ -16,11 +16,16 @@
 
 import * as Y from 'yjs';
 import {
-  SheetWorkbook,
+  CellRecord,
+  CellStyle,
+  MAX_COLS,
+  MAX_ROWS,
+  MAX_SHEETS,
+  MergeRange,
   SHEET_SCHEMA_VERSION,
-  type CellRecord,
-  type CellStyle,
-  type MergeRange,
+  SheetId,
+  SheetSettings,
+  SheetWorkbook,
   type SheetTab,
 } from './schema.js';
 import { parseCellKey } from './a1.js';
@@ -179,7 +184,7 @@ function readYMapPlain<T>(maybeMap: unknown): Record<string, T> {
   return out;
 }
 
-function tryReadGranularWorkbook(doc: Y.Doc): SheetWorkbook | null {
+export function readGranularWorkbookUnchecked(doc: Y.Doc): SheetWorkbook | null {
   const sheetsMap = doc.getMap<unknown>(YKEYS.sheets);
   const order = doc.getArray<string>(YKEYS.sheetOrder).toArray();
   if (sheetsMap.size === 0 && order.length === 0) return null;
@@ -208,9 +213,11 @@ function tryReadGranularWorkbook(doc: Y.Doc): SheetWorkbook | null {
     const entry = sheetsMap.get(id);
     if (!(entry instanceof Y.Map)) continue;
     const hidden = entry.get('hidden');
+    const color = entry.get('color');
     sheets.push({
       id: (entry.get('id') as string) ?? id,
       name: (entry.get('name') as string) ?? 'Sheet1',
+      ...(typeof color === 'string' ? { color } : {}),
       rowCount: (entry.get('rowCount') as number) ?? 200,
       colCount: (entry.get('colCount') as number) ?? 26,
       frozenRows: (entry.get('frozenRows') as number) ?? 0,
@@ -225,13 +232,18 @@ function tryReadGranularWorkbook(doc: Y.Doc): SheetWorkbook | null {
 
   if (sheets.length === 0) return null;
 
-  const candidate = {
-    schema_version: (meta.get('schema_version') as number) ?? SHEET_SCHEMA_VERSION,
+  return {
+    schema_version: ((meta.get('schema_version') as number) ?? SHEET_SCHEMA_VERSION) as typeof SHEET_SCHEMA_VERSION,
     title: (meta.get('title') as string) ?? 'Untitled spreadsheet',
     settings: (meta.get('settings') as SheetWorkbook['settings']) ?? emptyWorkbook().settings,
     styles,
     sheets,
   };
+}
+
+function tryReadGranularWorkbook(doc: Y.Doc): SheetWorkbook | null {
+  const candidate = readGranularWorkbookUnchecked(doc);
+  if (!candidate) return null;
   const parsed = SheetWorkbook.safeParse(candidate);
   return parsed.success ? parsed.data : null;
 }
@@ -324,7 +336,277 @@ export function viewerWorkbook(wb: SheetWorkbook): SheetWorkbook {
   return { ...wb, sheets };
 }
 
-/** Server-side Yjs live-update permission & schema validation. */
+const ALLOWED_ROOT_KEYS = new Set<string>([
+  YKEYS.meta,
+  YKEYS.styles,
+  YKEYS.sheetOrder,
+  YKEYS.sheets,
+  YKEY_WORKBOOK,
+]);
+
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function findStructInStore(doc: Y.Doc, client: number, clock: number): Y.Item | Y.GC | null {
+  const structs = doc.store.clients.get(client);
+  if (!structs || structs.length === 0) return null;
+  let lo = 0;
+  let hi = structs.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const s = structs[mid]!;
+    if (clock < s.id.clock) {
+      hi = mid - 1;
+    } else if (clock >= s.id.clock + s.length) {
+      lo = mid + 1;
+    } else {
+      return s;
+    }
+  }
+  return null;
+}
+
+function findStructInDelta(deltaByClient: Map<number, Y.Item[]>, client: number, clock: number): Y.Item | null {
+  const list = deltaByClient.get(client);
+  if (!list) return null;
+  for (let i = 0; i < list.length; i += 1) {
+    const item = list[i]!;
+    if (clock >= item.id.clock && clock < item.id.clock + item.length) {
+      return item;
+    }
+  }
+  return null;
+}
+
+function isYId(val: unknown): val is Y.ID {
+  return (
+    typeof val === 'object' &&
+    val !== null &&
+    typeof (val as Y.ID).client === 'number' &&
+    typeof (val as Y.ID).clock === 'number'
+  );
+}
+
+function singleAnyValue(item: Y.Item): { ok: true; value: unknown } | { ok: false } {
+  if (!(item.content instanceof Y.ContentAny) || item.content.arr.length !== 1) {
+    return { ok: false };
+  }
+  return { ok: true, value: item.content.arr[0] };
+}
+
+function isYMapContent(item: Y.Item): boolean {
+  return item.content instanceof Y.ContentType && item.content.type instanceof Y.Map;
+}
+
+function validateDeltaItem(
+  parentPath: string[],
+  key: string | null,
+  item: Y.Item,
+): { ok: true } | { ok: false; reason: string } {
+  const root = parentPath[0];
+  if (!root || !ALLOWED_ROOT_KEYS.has(root)) {
+    return { ok: false, reason: `Disallowed root key "${root ?? ''}".` };
+  }
+
+  if (parentPath.length === 1) {
+    switch (root) {
+      case YKEYS.meta: {
+        if (typeof key !== 'string') return { ok: false, reason: 'Invalid meta key.' };
+        const val = singleAnyValue(item);
+        if (!val.ok) return { ok: false, reason: `Invalid meta value for "${key}".` };
+        if (key === 'schema_version') {
+          if (val.value !== SHEET_SCHEMA_VERSION) return { ok: false, reason: 'Invalid schema_version.' };
+          return { ok: true };
+        }
+        if (key === 'title') {
+          if (typeof val.value !== 'string' || val.value.length < 1 || val.value.length > 300) {
+            return { ok: false, reason: 'Invalid workbook title.' };
+          }
+          return { ok: true };
+        }
+        if (key === 'settings') {
+          if (!SheetSettings.safeParse(val.value).success) {
+            return { ok: false, reason: 'Invalid workbook settings.' };
+          }
+          return { ok: true };
+        }
+        return { ok: false, reason: `Disallowed meta key "${key}".` };
+      }
+
+      case YKEYS.styles: {
+        if (typeof key !== 'string' || key.length === 0) return { ok: false, reason: 'Invalid style key.' };
+        const val = singleAnyValue(item);
+        if (!val.ok || !CellStyle.safeParse(val.value).success) {
+          return { ok: false, reason: `Invalid style payload for "${key}".` };
+        }
+        return { ok: true };
+      }
+
+      case YKEYS.sheetOrder: {
+        if (key !== null) return { ok: false, reason: 'Invalid sheetOrder entry.' };
+        if (!(item.content instanceof Y.ContentAny)) {
+          return { ok: false, reason: 'Invalid sheetOrder content.' };
+        }
+        for (const el of item.content.arr) {
+          if (!SheetId.safeParse(el).success) {
+            return { ok: false, reason: 'Invalid sheet id in sheetOrder.' };
+          }
+        }
+        return { ok: true };
+      }
+
+      case YKEYS.sheets: {
+        if (typeof key !== 'string' || !SheetId.safeParse(key).success) {
+          return { ok: false, reason: `Invalid sheet id "${String(key)}".` };
+        }
+        if (!isYMapContent(item)) {
+          return { ok: false, reason: `Sheet "${key}" must be a Y.Map.` };
+        }
+        return { ok: true };
+      }
+
+      case YKEY_WORKBOOK: {
+        if (key !== 'json') return { ok: false, reason: `Disallowed legacy workbook key "${String(key)}".` };
+        const val = singleAnyValue(item);
+        if (!val.ok || typeof val.value !== 'string' || !workbookFromSnapshot(val.value)) {
+          return { ok: false, reason: 'Update produced an invalid legacy workbook snapshot.' };
+        }
+        return { ok: true };
+      }
+    }
+  }
+
+  if (root === YKEYS.sheets && parentPath.length === 2) {
+    if (typeof key !== 'string') return { ok: false, reason: 'Invalid sheet property key.' };
+    switch (key) {
+      case 'colWidths':
+      case 'rowHeights':
+      case 'cells':
+        if (!isYMapContent(item)) return { ok: false, reason: `Sheet "${key}" must be a Y.Map.` };
+        return { ok: true };
+      case 'id': {
+        const val = singleAnyValue(item);
+        if (!val.ok || !SheetId.safeParse(val.value).success) return { ok: false, reason: 'Invalid sheet id.' };
+        return { ok: true };
+      }
+      case 'name': {
+        const val = singleAnyValue(item);
+        if (!val.ok || typeof val.value !== 'string' || val.value.length < 1 || val.value.length > 31) {
+          return { ok: false, reason: 'Invalid sheet name.' };
+        }
+        return { ok: true };
+      }
+      case 'color': {
+        const val = singleAnyValue(item);
+        if (!val.ok || typeof val.value !== 'string' || !HEX_COLOR_RE.test(val.value)) {
+          return { ok: false, reason: 'Invalid sheet color.' };
+        }
+        return { ok: true };
+      }
+      case 'hidden': {
+        const val = singleAnyValue(item);
+        if (!val.ok || typeof val.value !== 'boolean') return { ok: false, reason: 'Invalid hidden flag.' };
+        return { ok: true };
+      }
+      case 'rowCount': {
+        const val = singleAnyValue(item);
+        if (!val.ok || typeof val.value !== 'number' || !Number.isInteger(val.value) || val.value < 1 || val.value > MAX_ROWS) {
+          return { ok: false, reason: 'Invalid rowCount.' };
+        }
+        return { ok: true };
+      }
+      case 'colCount': {
+        const val = singleAnyValue(item);
+        if (!val.ok || typeof val.value !== 'number' || !Number.isInteger(val.value) || val.value < 1 || val.value > MAX_COLS) {
+          return { ok: false, reason: 'Invalid colCount.' };
+        }
+        return { ok: true };
+      }
+      case 'frozenRows': {
+        const val = singleAnyValue(item);
+        if (!val.ok || typeof val.value !== 'number' || !Number.isInteger(val.value) || val.value < 0 || val.value > 50) {
+          return { ok: false, reason: 'Invalid frozenRows.' };
+        }
+        return { ok: true };
+      }
+      case 'frozenCols': {
+        const val = singleAnyValue(item);
+        if (!val.ok || typeof val.value !== 'number' || !Number.isInteger(val.value) || val.value < 0 || val.value > 20) {
+          return { ok: false, reason: 'Invalid frozenCols.' };
+        }
+        return { ok: true };
+      }
+      case 'merges': {
+        const val = singleAnyValue(item);
+        if (
+          !val.ok ||
+          !Array.isArray(val.value) ||
+          val.value.length > 1000 ||
+          !val.value.every((m) => MergeRange.safeParse(m).success)
+        ) {
+          return { ok: false, reason: 'Invalid merges payload.' };
+        }
+        return { ok: true };
+      }
+      default:
+        return { ok: false, reason: `Disallowed sheet property "${key}".` };
+    }
+  }
+
+  if (root === YKEYS.sheets && parentPath.length === 3) {
+    const sub = parentPath[2];
+    if (typeof key !== 'string' || key.length === 0) {
+      return { ok: false, reason: `Invalid key in "${sub}".` };
+    }
+    const val = singleAnyValue(item);
+    if (!val.ok) return { ok: false, reason: `Invalid value in "${sub}" for "${key}".` };
+
+    if (sub === 'cells') {
+      if (!CellRecord.safeParse(val.value).success) {
+        return { ok: false, reason: `Invalid cell payload at "${key}".` };
+      }
+      return { ok: true };
+    }
+    if (sub === 'colWidths') {
+      if (typeof val.value !== 'number' || !Number.isInteger(val.value) || val.value < 32 || val.value > 800) {
+        return { ok: false, reason: `Invalid colWidth at "${key}".` };
+      }
+      return { ok: true };
+    }
+    if (sub === 'rowHeights') {
+      if (typeof val.value !== 'number' || !Number.isInteger(val.value) || val.value < 18 || val.value > 400) {
+        return { ok: false, reason: `Invalid rowHeight at "${key}".` };
+      }
+      return { ok: true };
+    }
+  }
+
+  return { ok: false, reason: `Disallowed update path "${parentPath.join('.')}".` };
+}
+
+function checkLiveUpdateFallback(before: Y.Doc, update: Uint8Array): { ok: boolean; reason?: string } {
+  const probe = new Y.Doc();
+  try {
+    Y.applyUpdate(probe, Y.encodeStateAsUpdate(before));
+    try {
+      Y.applyUpdate(probe, update);
+    } catch {
+      return { ok: false, reason: 'Invalid collaborative update.' };
+    }
+    const granular = tryReadGranularWorkbook(probe);
+    if (granular) return { ok: true };
+
+    // Legacy single-blob fallback
+    const raw = probe.getMap<unknown>(YKEY_WORKBOOK).get('json');
+    if (typeof raw === 'string' && workbookFromSnapshot(raw)) {
+      return { ok: true };
+    }
+    return { ok: false, reason: 'Update produced an invalid workbook state.' };
+  } finally {
+    probe.destroy();
+  }
+}
+
+/** Server-side O(delta) Yjs live-update permission & schema validation. */
 export function checkLiveUpdate(
   before: Y.Doc,
   update: Uint8Array,
@@ -333,20 +615,192 @@ export function checkLiveUpdate(
   if (role !== 'editor') {
     return { ok: false, reason: 'Only editors can modify spreadsheet cells or structure.' };
   }
-  const probe = new Y.Doc();
-  Y.applyUpdate(probe, Y.encodeStateAsUpdate(before));
+
+  let decoded: ReturnType<typeof Y.decodeUpdate>;
   try {
-    Y.applyUpdate(probe, update);
+    decoded = Y.decodeUpdate(update);
   } catch {
     return { ok: false, reason: 'Invalid collaborative update.' };
   }
-  const granular = tryReadGranularWorkbook(probe);
-  if (granular) return { ok: true };
 
-  // Legacy single-blob fallback
-  const raw = probe.getMap<unknown>(YKEY_WORKBOOK).get('json');
-  if (typeof raw === 'string' && workbookFromSnapshot(raw)) {
+  if (decoded.structs.length === 0 && decoded.ds.clients.size === 0) {
     return { ok: true };
   }
-  return { ok: false, reason: 'Update produced an invalid workbook state.' };
+
+  // Map root AbstractTypes in `before` to their root share names (<= 5 entries).
+  const rootNameByType = new Map<unknown, string>();
+  before.share.forEach((type, name) => {
+    rootNameByType.set(type, name);
+  });
+
+  const typePathCache = new Map<unknown, string[] | null>();
+  const pathOfBeforeType = (type: unknown): string[] | null => {
+    if (typePathCache.has(type)) return typePathCache.get(type)!;
+    const rev: string[] = [];
+    let cur: unknown = type;
+    let depth = 0;
+    while (cur && depth < 8) {
+      const rootName = rootNameByType.get(cur);
+      if (rootName !== undefined) {
+        rev.push(rootName);
+        const path = rev.reverse();
+        typePathCache.set(type, path);
+        return path;
+      }
+      const parentItem = (cur as { _item?: Y.Item | null })._item;
+      if (!parentItem) break;
+      if (typeof parentItem.parentSub === 'string') {
+        rev.push(parentItem.parentSub);
+      }
+      cur = parentItem.parent;
+      depth += 1;
+    }
+    typePathCache.set(type, null);
+    return null;
+  };
+
+  // Index delta items by client for intra-update parent/origin resolution.
+  const deltaByClient = new Map<number, Y.Item[]>();
+  for (const struct of decoded.structs) {
+    if (struct instanceof Y.Item) {
+      let arr = deltaByClient.get(struct.id.client);
+      if (!arr) {
+        arr = [];
+        deltaByClient.set(struct.id.client, arr);
+      }
+      arr.push(struct);
+    }
+  }
+
+  interface ResolvedTarget {
+    parentPath: string[];
+    parentSub: string | null;
+  }
+
+  const deltaTargetCache = new Map<Y.Item, ResolvedTarget | null>();
+  const resolveDeltaTarget = (item: Y.Item, seen = new Set<Y.Item>()): ResolvedTarget | null => {
+    if (deltaTargetCache.has(item)) return deltaTargetCache.get(item)!;
+    if (seen.has(item)) return null;
+    seen.add(item);
+
+    let result: ResolvedTarget | null = null;
+    if (typeof item.parent === 'string') {
+      result = { parentPath: [item.parent], parentSub: item.parentSub };
+    } else if (isYId(item.parent)) {
+      const deltaParent = findStructInDelta(deltaByClient, item.parent.client, item.parent.clock);
+      if (deltaParent) {
+        const base = resolveDeltaTarget(deltaParent, seen);
+        if (base && typeof base.parentSub === 'string') {
+          result = { parentPath: [...base.parentPath, base.parentSub], parentSub: item.parentSub };
+        }
+      } else {
+        const beforeParent = findStructInStore(before, item.parent.client, item.parent.clock);
+        if (beforeParent instanceof Y.Item && beforeParent.content instanceof Y.ContentType) {
+          const parentPath = pathOfBeforeType(beforeParent.content.type);
+          if (parentPath) result = { parentPath, parentSub: item.parentSub };
+        }
+      }
+    } else {
+      // parent (and parentSub for Y.Map overwrites) are omitted on the wire when origin/rightOrigin is set.
+      const refs: (Y.ID | null)[] = [item.origin, item.rightOrigin];
+      for (const ref of refs) {
+        if (!ref) continue;
+        const deltaRef = findStructInDelta(deltaByClient, ref.client, ref.clock);
+        if (deltaRef) {
+          const base = resolveDeltaTarget(deltaRef, seen);
+          if (base) {
+            result = { parentPath: base.parentPath, parentSub: item.parentSub ?? base.parentSub };
+            break;
+          }
+        } else {
+          const beforeRef = findStructInStore(before, ref.client, ref.clock);
+          if (beforeRef instanceof Y.Item && beforeRef.parent) {
+            const parentPath = pathOfBeforeType(beforeRef.parent);
+            if (parentPath) {
+              result = { parentPath, parentSub: item.parentSub ?? beforeRef.parentSub };
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    deltaTargetCache.set(item, result);
+    return result;
+  };
+
+  const replacedKeys = new Set<string>();
+  const addedSheetIds = new Set<string>();
+  const existingSheetsMap = before.getMap<unknown>(YKEYS.sheets);
+
+  for (const struct of decoded.structs) {
+    if (!(struct instanceof Y.Item)) {
+      // GC or Skip structs don't add new user data
+      continue;
+    }
+    const target = resolveDeltaTarget(struct);
+    if (!target) {
+      // Rare case (e.g., origin was GC'd in `before`): safe bounded fallback with guaranteed destroy().
+      return checkLiveUpdateFallback(before, update);
+    }
+    const { parentPath, parentSub } = target;
+    const verdict = validateDeltaItem(parentPath, parentSub, struct);
+    if (!verdict.ok) {
+      return verdict;
+    }
+    if (typeof parentSub === 'string') {
+      replacedKeys.add(`${parentPath.join('/')}\0${parentSub}`);
+      if (parentPath.length === 1 && parentPath[0] === YKEYS.sheets && !existingSheetsMap.has(parentSub)) {
+        addedSheetIds.add(parentSub);
+      }
+    }
+  }
+
+  // Validate unreplaced deletions in the DeleteSet (O(deleted items)).
+  const deletedSheetIds = new Set<string>();
+  for (const [client, ranges] of decoded.ds.clients) {
+    for (const range of ranges) {
+      let clock = range.clock;
+      const end = range.clock + range.len;
+      while (clock < end) {
+        const s = findStructInStore(before, client, clock);
+        if (!s) {
+          // Deleting something created inside this same delta or unknown clock.
+          break;
+        }
+        clock = s.id.clock + s.length;
+        if (!(s instanceof Y.Item) || s.deleted || !s.parent) continue;
+        const parentPath = pathOfBeforeType(s.parent);
+        if (!parentPath) continue;
+        const root = parentPath[0];
+        const key = s.parentSub;
+        if (typeof key === 'string' && replacedKeys.has(`${parentPath.join('/')}\0${key}`)) {
+          continue;
+        }
+        if (parentPath.length === 1 && root === YKEYS.sheets && typeof key === 'string') {
+          deletedSheetIds.add(key);
+        } else if (parentPath.length === 2 && root === YKEYS.sheets && typeof key === 'string') {
+          if (key === 'cells' || key === 'id' || key === 'name') {
+            return { ok: false, reason: `Cannot delete required sheet field "${key}".` };
+          }
+        } else if (parentPath.length === 1 && root === YKEYS.meta && typeof key === 'string') {
+          if (key === 'schema_version') {
+            return { ok: false, reason: 'Cannot delete required workbook metadata.' };
+          }
+        }
+      }
+    }
+  }
+
+  if (existingSheetsMap.size > 0 || addedSheetIds.size > 0) {
+    const nextSheetCount = existingSheetsMap.size - deletedSheetIds.size + addedSheetIds.size;
+    if (nextSheetCount < 1) {
+      return { ok: false, reason: 'Workbook must contain at least one sheet.' };
+    }
+    if (nextSheetCount > MAX_SHEETS) {
+      return { ok: false, reason: `Workbook cannot exceed ${MAX_SHEETS} sheets.` };
+    }
+  }
+
+  return { ok: true };
 }

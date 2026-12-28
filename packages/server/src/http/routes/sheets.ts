@@ -18,6 +18,7 @@ import {
   workbookFromSnapshot,
   workbookRevision,
   workbookSnapshot,
+  type EvaluatedWorkbook,
   type SheetWorkbook,
 } from '@open-artifact/sheet';
 import type { AppContext, AppEnv } from '../app.js';
@@ -29,6 +30,7 @@ import { requireScope } from '../../auth/caller.js';
 import { publicPath } from '../base-path.js';
 
 const BODY_CAP = 2 * 1024 * 1024;
+const EVAL_CACHE_MAX = 64;
 
 function escapeCsvCell(raw: string, neutralizeFormula: boolean): string {
   let text = raw;
@@ -43,6 +45,46 @@ function escapeCsvCell(raw: string, neutralizeFormula: boolean): string {
 
 export function registerSheetRoutes(app: Hono<AppEnv>, context: AppContext): void {
   const { artifacts, sharing, folders, teamspaces, kernel, config } = context;
+
+  // Bounded LRU caches (max 64 entries) so repeated reads & CSV exports of an
+  // unchanged spreadsheet skip both Zod re-parsing and spinning up Univer.
+  const snapshotCache = new Map<string, { content: string; stored: SheetWorkbook; revision: string }>();
+  const parseStoredWorkbook = (artifactId: string, content: string, fallbackTitle: string) => {
+    const cached = snapshotCache.get(artifactId);
+    if (cached && cached.content === content) {
+      snapshotCache.delete(artifactId);
+      snapshotCache.set(artifactId, cached);
+      return cached;
+    }
+    const stored = workbookFromSnapshot(content) ?? emptyWorkbook(fallbackTitle);
+    const revision = workbookRevision(stored);
+    const entry = { content, stored, revision };
+    if (snapshotCache.size >= EVAL_CACHE_MAX) {
+      const oldest = snapshotCache.keys().next().value;
+      if (oldest !== undefined) snapshotCache.delete(oldest);
+    }
+    snapshotCache.set(artifactId, entry);
+    return entry;
+  };
+
+  const evalCache = new Map<string, EvaluatedWorkbook>();
+  const getEvaluated = async (stored: SheetWorkbook, revision: string): Promise<EvaluatedWorkbook> => {
+    const cached = evalCache.get(revision);
+    if (cached) {
+      evalCache.delete(revision);
+      evalCache.set(revision, cached);
+      return cached;
+    }
+    const evaluated = await evaluateWorkbook(stored);
+    if (!evaluated.timedOut) {
+      if (evalCache.size >= EVAL_CACHE_MAX) {
+        const oldest = evalCache.keys().next().value;
+        if (oldest !== undefined) evalCache.delete(oldest);
+      }
+      evalCache.set(revision, evaluated);
+    }
+    return evaluated;
+  };
 
   app.post('/api/v1/sheets', requireUser, async (c) => {
     const caller = currentCaller(c);
@@ -111,16 +153,16 @@ export function registerSheetRoutes(app: Hono<AppEnv>, context: AppContext): voi
     const facts = sharing.accessFactsFor(artifact);
     requireAccess(caller, facts, 'view');
 
-    const stored = workbookFromSnapshot(artifact.content) ?? emptyWorkbook(artifact.title);
+    const { stored, revision } = parseStoredWorkbook(artifact.id, artifact.content, artifact.title);
     const isEditor = canAccess(caller, facts, 'edit');
     const visible: SheetWorkbook = isEditor ? stored : viewerWorkbook(stored);
-    const evaluated = await evaluateWorkbook(stored);
+    const evaluated = await getEvaluated(stored, revision);
 
     return c.json({
       id: artifact.id,
       slug: artifact.slug,
       title: visible.title,
-      revision: workbookRevision(stored),
+      revision,
       workbook: visible,
       evaluated,
     });
@@ -166,7 +208,7 @@ export function registerSheetRoutes(app: Hono<AppEnv>, context: AppContext): voi
     const facts = sharing.accessFactsFor(artifact);
     requireAccess(caller, facts, 'view');
 
-    const stored = workbookFromSnapshot(artifact.content) ?? emptyWorkbook(artifact.title);
+    const { stored, revision } = parseStoredWorkbook(artifact.id, artifact.content, artifact.title);
     const isEditor = canAccess(caller, facts, 'edit');
     if (!isEditor && !stored.settings.export_allowed) {
       throw new ApiError('forbidden', 'Export is disabled on this spreadsheet.');
@@ -175,7 +217,7 @@ export function registerSheetRoutes(app: Hono<AppEnv>, context: AppContext): voi
     const format = (c.req.query('format') ?? 'csv').toLowerCase();
     if (format === 'json') {
       return c.json({
-        revision: workbookRevision(stored),
+        revision,
         workbook: isEditor ? stored : viewerWorkbook(stored),
       });
     }
@@ -183,7 +225,7 @@ export function registerSheetRoutes(app: Hono<AppEnv>, context: AppContext): voi
     const sheetId = c.req.query('sheet') ?? stored.sheets[0]!.id;
     const tab = stored.sheets.find((s) => s.id === sheetId);
     if (!tab) throw notFound('sheet');
-    const evaluated = await evaluateWorkbook(stored);
+    const evaluated = await getEvaluated(stored, revision);
     const evalCells = evaluated.sheets[tab.id] ?? {};
 
     const coords = Object.keys(tab.cells)

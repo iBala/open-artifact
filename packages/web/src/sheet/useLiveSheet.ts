@@ -35,6 +35,29 @@ const STRUCTURAL_OPS = new Set<SheetOp['op']>([
   'delete_sheet',
 ]);
 
+/**
+ * Deterministic fingerprint of ONLY the fields that affect formula evaluation
+ * and formatted display values (locale, styles/numFmt, sheet ids/names, cells).
+ * Changes to non-value metadata (colWidths, rowHeights, title, frozenRows,
+ * frozenCols, hidden, color, merges, export_allowed, ai_mode) produce the
+ * exact same signature and skip re-running Univer completely.
+ */
+function workbookEvalSignature(wb: SheetWorkbook): string {
+  const payload = JSON.stringify({
+    locale: wb.settings.locale,
+    styles: wb.styles,
+    sheets: wb.sheets.map((s) => ({ id: s.id, name: s.name, cells: s.cells })),
+  });
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < payload.length; i += 1) {
+    const c = payload.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
+  }
+  return `${payload.length}:${(h1 >>> 0).toString(36)}${(h2 >>> 0).toString(36)}`;
+}
+
 export function useLiveSheet({
   artifactId,
   title,
@@ -48,7 +71,7 @@ export function useLiveSheet({
   canEdit: boolean;
   liveEnabled: boolean;
 }) {
-  const live = useLiveDoc(liveEnabled ? artifactId : '');
+  const live = useLiveDoc(liveEnabled ? artifactId : null);
   const [workbook, setWorkbook] = useState<SheetWorkbook>(() => emptyWorkbook(title));
   const [evaluated, setEvaluated] = useState<EvaluatedWorkbook>({ sheets: {}, errorCount: 0, timedOut: false });
   const [calculating, setCalculating] = useState(false);
@@ -58,14 +81,15 @@ export function useLiveSheet({
   const [canRedo, setCanRedo] = useState(false);
   const undoMgrRef = useRef<Y.UndoManager | null>(null);
   const calcSeq = useRef(0);
-  const skipNextCalc = useRef(false);
+  const lastEvalSigRef = useRef<string | null>(null);
 
-  // Recalculate formulas asynchronously whenever the workbook changes.
+  // Recalculate formulas asynchronously only when value-affecting workbook data changes.
   useEffect(() => {
-    if (skipNextCalc.current) {
-      skipNextCalc.current = false;
+    const sig = workbookEvalSignature(workbook);
+    if (lastEvalSigRef.current === sig) {
       return;
     }
+    lastEvalSigRef.current = sig;
     const seq = ++calcSeq.current;
     setCalculating(true);
     void evaluateWorkbook(workbook, { timeoutMs: 2_000 })
@@ -85,7 +109,7 @@ export function useLiveSheet({
     void sheetApi
       .read(artifactId)
       .then((res) => {
-        skipNextCalc.current = true;
+        lastEvalSigRef.current = workbookEvalSignature(res.workbook);
         setWorkbook(res.workbook);
         setEvaluated(res.evaluated);
         setCalculating(false);
