@@ -732,6 +732,8 @@ export function checkLiveUpdate(
   const replacedKeys = new Set<string>();
   const addedSheetIds = new Set<string>();
   const existingSheetsMap = before.getMap<unknown>(YKEYS.sheets);
+  const existingOrderLen = before.getArray<string>(YKEYS.sheetOrder).length;
+  let addedOrderCount = 0;
 
   for (const struct of decoded.structs) {
     if (!(struct instanceof Y.Item)) {
@@ -748,6 +750,9 @@ export function checkLiveUpdate(
     if (!verdict.ok) {
       return verdict;
     }
+    if (parentPath.length === 1 && parentPath[0] === YKEYS.sheetOrder) {
+      addedOrderCount += struct.length;
+    }
     if (typeof parentSub === 'string') {
       replacedKeys.add(`${parentPath.join('/')}\0${parentSub}`);
       if (parentPath.length === 1 && parentPath[0] === YKEYS.sheets && !existingSheetsMap.has(parentSub)) {
@@ -758,6 +763,7 @@ export function checkLiveUpdate(
 
   // Validate unreplaced deletions in the DeleteSet (O(deleted items)).
   const deletedSheetIds = new Set<string>();
+  let deletedOrderCount = 0;
   for (const [client, ranges] of decoded.ds.clients) {
     for (const range of ranges) {
       let clock = range.clock;
@@ -777,7 +783,11 @@ export function checkLiveUpdate(
         if (typeof key === 'string' && replacedKeys.has(`${parentPath.join('/')}\0${key}`)) {
           continue;
         }
-        if (parentPath.length === 1 && root === YKEYS.sheets && typeof key === 'string') {
+        if (parentPath.length === 1 && root === YKEYS.sheetOrder) {
+          const delStart = Math.max(clock - s.length, range.clock);
+          const delEnd = Math.min(clock, end);
+          deletedOrderCount += Math.max(0, delEnd - delStart);
+        } else if (parentPath.length === 1 && root === YKEYS.sheets && typeof key === 'string') {
           deletedSheetIds.add(key);
         } else if (parentPath.length === 2 && root === YKEYS.sheets && typeof key === 'string') {
           if (key === 'cells' || key === 'id' || key === 'name') {
@@ -789,6 +799,13 @@ export function checkLiveUpdate(
           }
         }
       }
+    }
+  }
+
+  if (existingOrderLen > 0 || addedOrderCount > 0) {
+    const nextOrderLen = existingOrderLen - deletedOrderCount + addedOrderCount;
+    if (nextOrderLen < 1) {
+      return { ok: false, reason: 'sheetOrder must contain at least one sheet.' };
     }
   }
 
