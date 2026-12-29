@@ -1,24 +1,18 @@
 /**
  * Managing who can see an artifact.
  *
- * Everything in one panel, because "who can see this" is a single question and
- * answering it across three screens would be worse. Adding somebody is one field
- * that takes either an address or a domain, since the difference is an @ and the
- * server can tell.
- *
- * Three things get spelled out rather than assumed. Somebody who has not signed
- * in yet is marked as waiting, so their absence does not look like a failure.
- * The public toggle says what public actually means, because "anybody with the
- * link" is a much bigger step than the size of a toggle suggests. And the
- * deadline is shown as the date it lands on rather than only as the duration
- * that produced it, because "90 days" is not a thing anybody can picture.
+ * Designed for fast, low-clutter sharing:
+ * 1. Unified invite bar (email/domain + inline role picker + Invite)
+ * 2. Clean people & domains list with monograms and ghost role pickers
+ * 3. One cohesive "General access" card (public link + workspace)
+ * 4. Secondary controls (expiry, AI mode) tucked behind a live-summary disclosure
  */
 
 import { SHARE_ROLES, DEFAULT_SHARE_ROLE, type ShareRole } from '@open-artifact/shared';
 import { useEffect, useState } from 'react';
 import { EXPIRY_PRESETS, parseExpiry, isExpired } from '@open-artifact/shared';
 import { endpoints, ApiError, type SharedArtifact, type SharingState } from '../api.js';
-import { Button, TextInput, Badge, Spinner, ErrorNote, Divider, Dialog } from './primitives.js';
+import { Button, Spinner, ErrorNote, Dialog } from './primitives.js';
 import { VerificationCard, AiModeRow, Switch } from './share/ProtectedLink.js';
 import { viewOf } from '../types/registry';
 
@@ -51,11 +45,21 @@ export function ShareDialog({
   const [problem, setProblem] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [candidates, setCandidates] = useState<{ email: string; name: string | null }[]>([]);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     setProblem(null);
-    endpoints.sharing(artifact.id).then(setState).catch(() => setProblem('Could not load sharing.'));
+    setSettingsOpen(false);
+    endpoints
+      .sharing(artifact.id)
+      .then((loaded) => {
+        setState(loaded);
+        if (isExpired(loaded.expiresAt, new Date().toISOString())) {
+          setSettingsOpen(true);
+        }
+      })
+      .catch(() => setProblem('Could not load sharing.'));
     endpoints.shareCandidates(artifact.id).then((found) => setCandidates(found.people), () => setCandidates([]));
   }, [open, artifact.id]);
 
@@ -72,8 +76,6 @@ export function ShareDialog({
         ? await endpoints.sharePerson(artifact.id, value, role)
         : await endpoints.shareDomain(artifact.id, value, role);
       setState(next);
-      // The first share is what stamps the deadline, so this one has to report
-      // back too or the bar never learns the artifact has one.
       onChanged({ isPublic: next.isPublic, expiresAt: next.expiresAt });
       window.dispatchEvent(new CustomEvent('oa:artifacts-changed'));
       setEntry('');
@@ -90,8 +92,6 @@ export function ShareDialog({
     try {
       const next = await action;
       setState(next);
-      // Every mutation here reports back, not just the public toggle: the
-      // server may have moved the deadline as a side effect of something else.
       onChanged({ isPublic: next.isPublic, expiresAt: next.expiresAt });
       window.dispatchEvent(new CustomEvent('oa:artifacts-changed'));
     } catch (error) {
@@ -125,36 +125,79 @@ export function ShareDialog({
     !state.workspace?.role &&
     (state.sharedThroughFolders ?? []).length === 0;
 
+  const hasPeopleOrDomains = state !== null && (state.people.length > 0 || state.domains.length > 0);
+  const showAi = viewOf(artifact.type).ai;
+  const showExpiry = !nobodyElse;
+  const hasSettings = showExpiry || showAi;
+  const linkExpired = state !== null && isExpired(state.expiresAt, new Date().toISOString());
+
+  const settingsSummary = (() => {
+    if (!state) return '';
+    const parts: string[] = [];
+    if (showExpiry) {
+      if (linkExpired) {
+        parts.push('Expired');
+      } else if (state.expiresAt) {
+        const shortDate = new Date(state.expiresAt).toLocaleDateString(undefined, {
+          day: 'numeric',
+          month: 'short',
+        });
+        parts.push(`Expires ${shortDate}`);
+      } else {
+        parts.push('No expiry');
+      }
+    }
+    if (showAi) {
+      parts.push(state.aiEditMode === 'direct' ? 'AI: Direct edit' : 'AI: Suggest');
+    }
+    return parts.join(' · ');
+  })();
+
   return (
     <Dialog
       open={open}
       onClose={onClose}
       title="Share"
       description={artifact.title}
-      width={440}
+      width={480}
       footer={
-        <>
+        <div className="flex w-full items-center justify-between gap-2">
           <Button size="sm" onClick={copyLink}>
-            {copied ? 'Link copied' : 'Copy link'}
+            <span className="inline-flex items-center gap-1.5">
+              <LinkIcon />
+              {copied ? 'Link copied' : 'Copy link'}
+            </span>
           </Button>
           <Button size="sm" tone="primary" onClick={onClose}>
             Done
           </Button>
-        </>
+        </div>
       }
     >
-      <form onSubmit={add} className="flex gap-1.5">
-        <TextInput
-          value={entry}
-          onChange={(event) => setEntry(event.target.value)}
-          placeholder="Email address, or a domain like example.com"
-          aria-label="Share with an email address or a domain"
-          list={candidates.length > 0 ? `share-candidates-${artifact.id}` : undefined}
-          disabled={busy}
-        />
-        <RolePicker value={role} onChange={setRole} disabled={busy} label="Role for who you are adding" />
+      {/* Unified invite bar */}
+      <form onSubmit={add} className="flex items-center gap-2">
+        <div className="flex h-9 min-w-0 flex-1 items-center rounded-[--radius] border border-line bg-surface pl-3 pr-1 transition-colors focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-wash">
+          <input
+            type="text"
+            value={entry}
+            onChange={(event) => setEntry(event.target.value)}
+            placeholder="Email or domain (e.g. acme.com)"
+            aria-label="Share with an email address or a domain"
+            list={candidates.length > 0 ? `share-candidates-${artifact.id}` : undefined}
+            disabled={busy}
+            className="min-w-0 flex-1 bg-transparent text-[13px] text-ink placeholder:text-ink-3 focus:outline-none disabled:opacity-50"
+          />
+          <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-line" />
+          <RolePicker
+            value={role}
+            onChange={setRole}
+            disabled={busy}
+            label="Role for who you are adding"
+            variant="ghost"
+          />
+        </div>
         <Button type="submit" tone="primary" busy={busy} disabled={!entry.trim()}>
-          Share
+          Invite
         </Button>
         {candidates.length > 0 && (
           <datalist id={`share-candidates-${artifact.id}`}>
@@ -173,111 +216,151 @@ export function ShareDialog({
         </div>
       )}
 
-      <div className="mt-3">
+      <div className="mt-4">
         {state === null ? (
-          <div className="grid h-16 place-items-center">
+          <div className="grid h-20 place-items-center">
             <Spinner className="text-ink-3" />
           </div>
         ) : (
-          <>
-            {nobodyElse && (
-              <p className="px-0.5 py-2 text-[13px] text-ink-3">
-                Only you can see this at the moment.
-              </p>
-            )}
-
-            <ul className="flex flex-col">
-              {state.people.map((person) => (
-                <Row
-                  key={person.id}
-                  label={person.email}
-                  badge={person.pending ? 'Not signed in yet' : null}
-                  role={person.role}
-                  onRole={(next) => void run(endpoints.sharePerson(artifact.id, person.email, next))}
-                  onRemove={() => void run(endpoints.unsharePerson(artifact.id, person.email))}
-                  disabled={busy}
-                />
-              ))}
-              {state.domains.map((domain) => (
-                <Row
-                  key={domain.id}
-                  label={`Everybody at ${domain.domain}`}
-                  badge={null}
-                  role={domain.role}
-                  onRole={(next) => void run(endpoints.shareDomain(artifact.id, domain.domain, next))}
-                  onRemove={() => void run(endpoints.unshareDomain(artifact.id, domain.domain))}
-                  disabled={busy}
-                />
-              ))}
-            </ul>
-
-            {state.workspace && (
-              <WorkspaceRow
-                name={state.workspace.name}
-                members={state.workspace.members}
-                role={state.workspace.role}
-                disabled={busy}
-                onRole={(next) => void run(endpoints.shareWithWorkspace(artifact.id, next))}
-              />
-            )}
-
-            {(state.sharedThroughFolders ?? []).length > 0 && (
-              <p className="mt-2 rounded-[--radius-sm] bg-sunken px-2.5 py-2 text-[12px] leading-relaxed text-ink-2">
-                Also shared through the folder{state.sharedThroughFolders!.length === 1 ? '' : 's'}{' '}
-                {state.sharedThroughFolders!.map((folder) => `“${folder.name}”`).join(', ')}. Everybody that folder is
-                shared with can reach this too; change that from the folder’s Share option in the sidebar.
-              </p>
-            )}
-
-            <Divider className="my-3" />
-
-            <label className="flex cursor-pointer items-start gap-2.5">
-              <Switch
-                checked={state.isPublic}
-                disabled={busy || (!!publicBlockedReason && !state.isPublic)}
-                onChange={(next) => void togglePublic(next)}
-              />
-              <span className="flex-1">
-                <span className="block text-[13px] font-medium text-ink">
-                  Anybody with the link
-                </span>
-                <span className="mt-0.5 block text-[12px] leading-relaxed text-ink-3">
-                  {publicBlockedReason && !state.isPublic
-                    ? publicBlockedReason
-                    : state.isPublic && state.verification.required
-                    ? 'Anyone who has the link can read this once they confirm their email. Only the people above can comment.'
-                    : state.isPublic
-                    ? 'Anyone who has the link can read this without signing in. Only the people above can comment.'
-                    : 'Off. Only the people above can open it, and only after signing in.'}
-                </span>
-              </span>
-            </label>
-
-            {state.isPublic && (
-              <VerificationCard artifactId={artifact.id} state={state} disabled={busy} run={run} />
-            )}
-
-            {!nobodyElse && (
-              <>
-                <Divider className="my-3" />
-                <ExpiryRow
-                  expiresAt={state.expiresAt}
-                  disabled={busy}
-                  onChange={(token) => void changeExpiry(token)}
-                />
-              </>
-            )}
-
-            {viewOf(artifact.type).ai && (
-              <>
-                <Divider className="my-3" />
-                <AiModeRow artifactId={artifact.id} mode={state.aiEditMode} disabled={busy} run={run} />
-                <p className="mt-3 text-[12px] text-ink-3">
-                  To link to one part of the doc, use “Copy link to block” from that block’s menu.
+          <div className="flex flex-col gap-4">
+            {/* People & domains */}
+            {hasPeopleOrDomains && (
+              <div>
+                <p className="mb-1.5 text-[11px] font-medium uppercase tracking-[0.06em] text-ink-3">
+                  People with access
                 </p>
-              </>
+                <ul className="flex flex-col gap-0.5">
+                  {state.people.map((person) => (
+                    <Row
+                      key={person.id}
+                      label={person.email}
+                      badge={person.pending ? 'Invited' : null}
+                      role={person.role}
+                      onRole={(next) => void run(endpoints.sharePerson(artifact.id, person.email, next))}
+                      onRemove={() => void run(endpoints.unsharePerson(artifact.id, person.email))}
+                      disabled={busy}
+                    />
+                  ))}
+                  {state.domains.map((domain) => (
+                    <Row
+                      key={domain.id}
+                      label={`Anyone at ${domain.domain}`}
+                      badge={null}
+                      isDomain
+                      role={domain.role}
+                      onRole={(next) => void run(endpoints.shareDomain(artifact.id, domain.domain, next))}
+                      onRemove={() => void run(endpoints.unshareDomain(artifact.id, domain.domain))}
+                      disabled={busy}
+                    />
+                  ))}
+                </ul>
+              </div>
             )}
-          </>
+
+            {/* General access (unified card) */}
+            <div>
+              <p className="mb-1.5 text-[11px] font-medium uppercase tracking-[0.06em] text-ink-3">
+                General access
+              </p>
+              <div className="rounded-[--radius] border border-line/80 bg-sunken/35">
+                <label className="flex cursor-pointer items-center gap-3 px-3 py-2.5">
+                  <span
+                    aria-hidden="true"
+                    className={[
+                      'grid size-7 shrink-0 place-items-center rounded-full',
+                      state.isPublic ? 'bg-accent/15 text-accent' : 'bg-sunken text-ink-3',
+                    ].join(' ')}
+                  >
+                    {state.isPublic ? <GlobeIcon /> : <LockIcon />}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[13px] font-medium text-ink">Anyone with the link</span>
+                    <span className="block truncate text-[12px] text-ink-3">
+                      {publicBlockedReason && !state.isPublic
+                        ? publicBlockedReason
+                        : state.isPublic && state.verification.required
+                          ? 'Can view after confirming email'
+                          : state.isPublic
+                            ? 'Can view without signing in'
+                            : 'Only invited people can open'}
+                    </span>
+                  </span>
+                  <Switch
+                    checked={state.isPublic}
+                    disabled={busy || (!!publicBlockedReason && !state.isPublic)}
+                    onChange={(next) => void togglePublic(next)}
+                  />
+                </label>
+
+                {state.workspace && (
+                  <div className="border-t border-line/70 px-3 py-2">
+                    <WorkspaceRow
+                      name={state.workspace.name}
+                      members={state.workspace.members}
+                      role={state.workspace.role}
+                      disabled={busy}
+                      onRole={(next) => void run(endpoints.shareWithWorkspace(artifact.id, next))}
+                    />
+                  </div>
+                )}
+              </div>
+
+              {state.isPublic && (
+                <VerificationCard artifactId={artifact.id} state={state} disabled={busy} run={run} />
+              )}
+
+              {(state.sharedThroughFolders ?? []).length > 0 && (
+                <p className="mt-2 px-0.5 text-[12px] text-ink-3">
+                  Inherited from folder{state.sharedThroughFolders!.length === 1 ? '' : 's'}{' '}
+                  {state.sharedThroughFolders!.map((folder) => `“${folder.name}”`).join(', ')}.
+                </p>
+              )}
+            </div>
+
+            {/* Progressive disclosure for secondary link & AI settings */}
+            {hasSettings && (
+              <div className="border-t border-line/70 pt-2.5">
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen((prev) => !prev)}
+                  aria-expanded={settingsOpen}
+                  className="flex w-full items-center justify-between gap-2 rounded-[--radius-sm] px-1.5 py-1.5 text-left transition-colors hover:bg-sunken/70"
+                >
+                  <span className="text-[12.5px] font-medium text-ink-2">Link &amp; AI settings</span>
+                  <span className="flex items-center gap-1.5 text-[12px]">
+                    <span className={linkExpired ? 'font-medium text-danger' : 'text-ink-3'}>
+                      {settingsSummary}
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className={[
+                        'inline-block text-ink-3 transition-transform duration-150',
+                        settingsOpen ? 'rotate-90' : '',
+                      ].join(' ')}
+                    >
+                      ›
+                    </span>
+                  </span>
+                </button>
+
+                {settingsOpen && (
+                  <div className="mt-2 flex flex-col gap-3.5 rounded-[--radius] border border-line/80 bg-surface p-3">
+                    {showExpiry && (
+                      <ExpiryRow
+                        expiresAt={state.expiresAt}
+                        disabled={busy}
+                        onChange={(token) => void changeExpiry(token)}
+                      />
+                    )}
+                    {showExpiry && showAi && <div className="h-px bg-line/70" />}
+                    {showAi && (
+                      <AiModeRow artifactId={artifact.id} mode={state.aiEditMode} disabled={busy} run={run} />
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         )}
       </div>
     </Dialog>
@@ -287,20 +370,7 @@ export function ShareDialog({
 /**
  * When the link stops working.
  *
- * Shows the date it lands on, not only the duration that produced it. "90 days"
- * is not something anybody can picture, and the question people actually have
- * is whether the link will still work when they need it to.
- *
- * The dropdown holds a choice and a separate button applies it. Writing on the
- * select's own change event would have been fewer clicks and a bug: a keyboard
- * user arrowing down the list fires change on every option they pass, so
- * reaching "Forever" from the top would have set the link to an hour, then a
- * day, then a week on the way past — each one a real write, and whichever one
- * they stopped on if they then tabbed away.
- *
- * Nothing is preselected: the stored deadline is an absolute moment, and there
- * is no way back from it to the "30d" somebody picked last week, so showing one
- * as chosen would be a guess.
+ * Shows the date it lands on, not only the duration that produced it.
  */
 export function ExpiryRow({
   expiresAt,
@@ -337,7 +407,7 @@ export function ExpiryRow({
           aria-label="How long the link should last"
           onChange={(event) => setPicked(event.target.value)}
           className={[
-            'h-7 rounded-[--radius] border border-line bg-surface px-1.5',
+            'h-7 rounded-[--radius-sm] border border-line bg-surface px-2',
             'text-[12px] text-ink transition-colors duration-100',
             'hover:border-ink-3 focus:border-accent disabled:opacity-50',
           ].join(' ')}
@@ -370,7 +440,7 @@ export function ExpiryRow({
 
 export function describeDeadline(expiresAt: string | null, gone: boolean): string {
   if (expiresAt === null) {
-    return 'Never. It keeps working until you remove people or turn off the link.';
+    return 'Never. Stays active until you remove access.';
   }
 
   const when = new Date(expiresAt).toLocaleString(undefined, {
@@ -378,15 +448,13 @@ export function describeDeadline(expiresAt: string | null, gone: boolean): strin
     timeStyle: 'short',
   });
 
-  if (gone) return `Nobody but you has been able to open it since ${when}.`;
+  if (gone) return `Expired on ${when}.`;
 
   const spec = parseExpiry('24h');
   const withinADay =
     spec !== null && new Date(expiresAt).getTime() - Date.now() < (spec.hours ?? 0) * 3_600_000;
 
-  return withinADay
-    ? `${when} — under a day away. Everybody but you loses access then.`
-    : `${when}. Everybody but you loses access then.`;
+  return withinADay ? `${when} — under a day left.` : `${when}.`;
 }
 
 /** Everybody in the artifact's workspace, with one role or none. */
@@ -404,9 +472,15 @@ export function WorkspaceRow({
   onRole: (role: ShareRole | null) => void;
 }) {
   return (
-    <div className="flex items-center gap-2 rounded-[--radius-sm] px-0.5 py-1.5">
+    <div className="flex items-center gap-3 py-0.5">
+      <span
+        aria-hidden="true"
+        className="grid size-7 shrink-0 place-items-center rounded-full bg-sunken text-ink-3"
+      >
+        <UsersIcon />
+      </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px] text-ink">Everyone in {name}</span>
+        <span className="block truncate text-[13px] font-medium text-ink">Everyone in {name}</span>
         {members !== null && (
           <span className="block text-[12px] text-ink-3">
             {members === 1 ? '1 member' : `${members} members`}
@@ -419,9 +493,9 @@ export function WorkspaceRow({
         aria-label={`What everyone in ${name} can do`}
         onChange={(event) => onRole(event.target.value === '' ? null : (event.target.value as ShareRole))}
         className={[
-          'h-7 shrink-0 rounded-[--radius] border border-line bg-surface px-1.5',
-          'text-[12px] text-ink transition-colors duration-100',
-          'hover:border-ink-3 focus:border-accent disabled:opacity-50',
+          'h-7 shrink-0 rounded-[--radius-sm] bg-transparent px-2',
+          'text-[12.5px] text-ink-2 transition-colors duration-100',
+          'hover:bg-sunken hover:text-ink focus:bg-sunken focus:outline-none disabled:opacity-50',
         ].join(' ')}
       >
         <option value="">No access</option>
@@ -447,11 +521,13 @@ export function RolePicker({
   onChange,
   disabled,
   label,
+  variant = 'ghost',
 }: {
   value: ShareRole;
   onChange: (role: ShareRole) => void;
   disabled: boolean;
   label: string;
+  variant?: 'bordered' | 'ghost';
 }) {
   return (
     <select
@@ -460,9 +536,10 @@ export function RolePicker({
       aria-label={label}
       onChange={(event) => onChange(event.target.value as ShareRole)}
       className={[
-        'h-7 shrink-0 rounded-[--radius] border border-line bg-surface px-1.5',
-        'text-[12px] text-ink transition-colors duration-100',
-        'hover:border-ink-3 focus:border-accent disabled:opacity-50',
+        'h-7 shrink-0 rounded-[--radius-sm] px-2 text-[12.5px] transition-colors duration-100 disabled:opacity-50',
+        variant === 'bordered'
+          ? 'border border-line bg-surface text-ink hover:border-ink-3 focus:border-accent'
+          : 'bg-transparent text-ink-2 hover:bg-sunken hover:text-ink focus:bg-sunken focus:outline-none',
       ].join(' ')}
     >
       {SHARE_ROLES.map((option) => (
@@ -481,6 +558,7 @@ export function Row({
   onRole,
   onRemove,
   disabled,
+  isDomain = false,
 }: {
   label: string;
   badge: string | null;
@@ -488,22 +566,70 @@ export function Row({
   onRole: (role: ShareRole) => void;
   onRemove: () => void;
   disabled: boolean;
+  isDomain?: boolean;
 }) {
+  const initial = (label.trim()[0] ?? '?').toUpperCase();
   return (
-    <li className="group flex items-center gap-2 rounded-[--radius-sm] px-0.5 py-1.5 hover:bg-sunken">
-      <span className="min-w-0 flex-1 truncate text-[13px] text-ink">{label}</span>
-      {badge && <Badge>{badge}</Badge>}
-      <RolePicker value={role} onChange={onRole} disabled={disabled} label={`What ${label} can do`} />
+    <li className="group flex items-center gap-2.5 rounded-[--radius-sm] px-1.5 py-1.5 transition-colors hover:bg-sunken/60">
+      <span
+        aria-hidden="true"
+        className="grid size-7 shrink-0 place-items-center rounded-full bg-sunken text-[11.5px] font-medium text-ink-2"
+      >
+        {isDomain ? <GlobeIcon /> : initial}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[13px] text-ink">{label}</span>
+        {badge && <span className="block text-[11.5px] text-ink-3">{badge}</span>}
+      </span>
+      <RolePicker value={role} onChange={onRole} disabled={disabled} label={`What ${label} can do`} variant="ghost" />
       <button
         type="button"
         onClick={onRemove}
         disabled={disabled}
         aria-label={`Stop sharing with ${label}`}
-        // Visible on hover for a mouse, and always once focused by keyboard.
-        className="shrink-0 rounded-[--radius-xs] px-1.5 py-0.5 text-[12px] text-ink-3 opacity-0 transition-opacity hover:text-danger focus-visible:opacity-100 group-hover:opacity-100 disabled:opacity-30"
+        title={`Remove ${label}`}
+        className="grid size-6 shrink-0 place-items-center rounded-[--radius-xs] text-[14px] leading-none text-ink-3 opacity-0 transition-opacity hover:bg-danger-wash hover:text-danger focus-visible:opacity-100 group-hover:opacity-100 disabled:opacity-30"
       >
-        Remove
+        ×
       </button>
     </li>
+  );
+}
+
+function LinkIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M6.8 9.2a3.2 3.2 0 0 0 4.5 0l2-2a3.2 3.2 0 0 0-4.5-4.5l-1.1 1.1" />
+      <path d="M9.2 6.8a3.2 3.2 0 0 0-4.5 0l-2 2a3.2 3.2 0 0 0 4.5 4.5l1.1-1.1" />
+    </svg>
+  );
+}
+
+function GlobeIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="8" cy="8" r="5.75" />
+      <path d="M2.5 8h11M8 2.25c1.6 1.6 2.4 3.55 2.4 5.75S9.6 12.15 8 13.75C6.4 12.15 5.6 10.2 5.6 8S6.4 3.85 8 2.25Z" />
+    </svg>
+  );
+}
+
+function LockIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3.25" y="7.25" width="9.5" height="6.5" rx="1.5" />
+      <path d="M5.5 7.25V5.25a2.5 2.5 0 0 1 5 0v2" />
+    </svg>
+  );
+}
+
+function UsersIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="6" cy="5.75" r="2.25" />
+      <path d="M2.25 13c.4-2 1.85-3.25 3.75-3.25s3.35 1.25 3.75 3.25" />
+      <circle cx="11.25" cy="6.25" r="1.75" />
+      <path d="M10.5 9.75c1.45.2 2.65 1.25 3.1 2.75" />
+    </svg>
   );
 }
