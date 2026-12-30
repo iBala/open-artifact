@@ -107,7 +107,7 @@ describe('Security PR 2: Access Control, IDOR & MCP hardening', () => {
     }
   });
 
-  it('blocks MCP callers without share:domain from creating or filing into auto-join domain teamspaces', async () => {
+  it('blocks MCP callers without share:domain from creating auto-join domain teamspaces, while allowing filing into existing ones', async () => {
     const server = createTestServer({ SIGNUP_MODE: 'open', ADMIN_EMAILS: 'admin@acme.test' });
     try {
       const admin = await signIn(server, 'admin@acme.test');
@@ -153,7 +153,8 @@ describe('Security PR 2: Access Control, IDOR & MCP hardening', () => {
         teamspace_id: ts.id,
       });
       const fileText = await fileRes.text();
-      expect(fileText).toContain('isError');
+      expect(fileText).not.toContain('"isError":true');
+      expect(fileText).toContain('Moved');
     } finally {
       server.close();
     }

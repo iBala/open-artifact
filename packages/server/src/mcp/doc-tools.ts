@@ -503,9 +503,6 @@ const fileArtifact: McpTool = {
         if (caller.workspace && ts.workspaceId !== caller.workspace.id) {
           throw new ApiError('not_found', 'No such teamspace.');
         }
-        if (ts.autoJoinDomain) {
-          requireScope(caller, 'share:domain');
-        }
       }
       const folderId = args.folder_id === undefined ? null : args.folder_id;
       if (folderId !== null && typeof folderId !== 'string') {
