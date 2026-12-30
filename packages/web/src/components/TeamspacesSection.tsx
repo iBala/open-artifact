@@ -56,11 +56,24 @@ function Chevron({ open }: { open: boolean }) {
   );
 }
 
-function RowMenu({ label, children }: { label: string; children: (close: () => void) => ReactNode }) {
+function RowMenu({
+  label,
+  count,
+  children,
+}: {
+  label: string;
+  count?: number;
+  children: (close: () => void) => ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
   return (
     <>
+      {count !== undefined && count > 0 && !open && (
+        <span className="shrink-0 pr-0.5 text-[11px] tabular-nums text-ink-3 group-hover:hidden">
+          {count}
+        </span>
+      )}
       <button
         ref={btn}
         type="button"
@@ -71,7 +84,10 @@ function RowMenu({ label, children }: { label: string; children: (close: () => v
           e.stopPropagation();
           setOpen((was) => !was);
         }}
-        className="grid size-5 shrink-0 place-items-center rounded text-ink-3 opacity-0 transition-opacity hover:bg-sidebar-hover hover:text-ink group-hover:opacity-100 focus:opacity-100"
+        className={[
+          'size-5 shrink-0 place-items-center rounded text-ink-3 transition-opacity hover:bg-sidebar-active hover:text-ink focus:grid',
+          open ? 'grid bg-sidebar-active text-ink' : 'hidden group-hover:grid',
+        ].join(' ')}
       >
         ···
       </button>
@@ -167,7 +183,7 @@ export function TeamspacesSection({
   renderArtifact: (artifact: ArtifactSummary, depth: number) => ReactNode;
 }) {
   const { user } = useAccount();
-  const { navigate } = useRouter();
+  const { path, navigate } = useRouter();
   const [listing, setListing] = useState<TeamspaceListing>({ teamspaces: [], folders: [], artifacts: [] });
   const [openIds, setOpenIds] = useState<Set<string>>(readOpenSet);
   const [creating, setCreating] = useState(false);
@@ -475,10 +491,15 @@ export function TeamspacesSection({
     return children.map((folder) => {
       const isOpen = openIds.has(folder.id);
       const folderArts = artifactsByKey.get(`f:${folder.id}`) ?? [];
+      const hasSubfolders = all.some((f) => f.parentId === folder.id);
+      const hasKids = hasSubfolders || folderArts.length > 0;
+      const folderUrl = `/teamspace/${ts.id}/folder/${folder.id}`;
+      const isFolderActive = path === folderUrl;
       return (
         <Fragment key={folder.id}>
           <TeamspaceDropRow
             depth={depth}
+            active={isFolderActive}
             canDrop={canEdit}
             draggable={canEdit}
             onDragStart={(e) => startTeamspaceFolderDrag(e, ts.id, folder.id, folder.name)}
@@ -504,14 +525,33 @@ export function TeamspacesSection({
             <button
               type="button"
               onClick={() => toggleOpen(folder.id)}
-              className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+              aria-label={isOpen ? `Collapse ${folder.name}` : `Expand ${folder.name}`}
+              tabIndex={hasKids ? 0 : -1}
+              className={[
+                'grid size-5 shrink-0 place-items-center rounded-[--radius-xs] text-ink-3 hover:text-ink',
+                hasKids ? '' : 'invisible',
+              ].join(' ')}
             >
               <Chevron open={isOpen} />
-              <FolderGlyph icon="folder" color="gray" size={14} />
-              <span className="truncate text-[13px] text-ink-2 group-hover:text-ink">{folder.name}</span>
             </button>
-            {canEdit && (
-              <RowMenu label={`Actions for ${folder.name}`}>
+            <button
+              type="button"
+              title={folder.name}
+              onClick={() => navigate(folderUrl)}
+              className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+            >
+              <FolderGlyph icon="folder" color="gray" size={14} />
+              <span
+                className={[
+                  'truncate text-[13px]',
+                  isFolderActive ? 'font-medium text-ink' : 'text-ink-2 group-hover:text-ink',
+                ].join(' ')}
+              >
+                {folder.name}
+              </span>
+            </button>
+            {canEdit ? (
+              <RowMenu label={`Actions for ${folder.name}`} count={folderArts.length}>
                 {(close) => (
                   <>
                     <MenuItem icon="doc" onSelect={() => { close(); void createInTeamspace(ts.id, folder.id, 'doc'); }}>
@@ -575,13 +615,24 @@ export function TeamspacesSection({
                   </>
                 )}
               </RowMenu>
+            ) : (
+              folderArts.length > 0 && (
+                <span className="shrink-0 pr-0.5 text-[11px] tabular-nums text-ink-3">
+                  {folderArts.length}
+                </span>
+              )
             )}
           </TeamspaceDropRow>
           {isOpen && (
-            <>
+            <div className="relative">
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute bottom-1 top-0.5 w-px bg-line/70"
+                style={{ left: 13 + depth * 10 }}
+              />
               {renderSubfolders(ts, folder.id, depth + 1)}
               {folderArts.map((a) => renderArtifact(toSummary(a), depth + 1))}
-            </>
+            </div>
           )}
         </Fragment>
       );
@@ -631,10 +682,14 @@ export function TeamspacesSection({
             const rootArts = artifactsByKey.get(`ts:${ts.id}`) ?? [];
             const rootFolders = (foldersByTs.get(ts.id) ?? []).filter((f) => f.parentId === null);
             const isEmpty = rootArts.length === 0 && rootFolders.length === 0;
+            const tsUrl = `/teamspace/${ts.id}`;
+            const isTsActive = path === tsUrl;
+            const totalInTs = listing.artifacts.filter((a) => a.teamspaceId === ts.id).length;
             return (
               <Fragment key={ts.id}>
                 <TeamspaceDropRow
                   depth={0}
+                  active={isTsActive}
                   canDrop={canEdit}
                   resolveZone={(e) => {
                     if (!canEdit) return null;
@@ -646,9 +701,17 @@ export function TeamspacesSection({
                   <button
                     type="button"
                     onClick={() => toggleOpen(ts.id)}
-                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                    aria-label={isOpen ? `Collapse ${ts.name}` : `Expand ${ts.name}`}
+                    className="grid size-5 shrink-0 place-items-center rounded-[--radius-xs] text-ink-3 hover:text-ink"
                   >
                     <Chevron open={isOpen} />
+                  </button>
+                  <button
+                    type="button"
+                    title={ts.name}
+                    onClick={() => navigate(tsUrl)}
+                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                  >
                     <span
                       aria-hidden="true"
                       className="grid size-4 shrink-0 place-items-center rounded-[4px] bg-accent/15 text-[10px] font-semibold text-accent"
@@ -657,7 +720,7 @@ export function TeamspacesSection({
                     </span>
                     <span className="truncate text-[13.5px] font-medium text-ink">{ts.name}</span>
                   </button>
-                  <RowMenu label={`Actions for ${ts.name}`}>
+                  <RowMenu label={`Actions for ${ts.name}`} count={totalInTs}>
                     {(close) => (
                       <>
                         {canEdit && (
@@ -683,15 +746,20 @@ export function TeamspacesSection({
                 </TeamspaceDropRow>
 
                 {isOpen && (
-                  <>
+                  <div className="relative">
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute bottom-1 top-0.5 w-px bg-line/70"
+                      style={{ left: 13 }}
+                    />
                     {renderSubfolders(ts, null, 1)}
                     {rootArts.map((a) => renderArtifact(toSummary(a), 1))}
                     {isEmpty && (
-                      <div className="py-1 pl-8 pr-2 text-[12px] text-ink-3">
+                      <div className="py-1 pl-7 pr-2 text-[12px] text-ink-3">
                         Empty. Drag or create here.
                       </div>
                     )}
-                  </>
+                  </div>
                 )}
               </Fragment>
             );
@@ -765,6 +833,7 @@ export function TeamspacesSection({
 
 function TeamspaceDropRow({
   depth,
+  active = false,
   canDrop,
   draggable = false,
   onDragStart,
@@ -774,6 +843,7 @@ function TeamspaceDropRow({
   children,
 }: {
   depth: number;
+  active?: boolean;
   canDrop: boolean;
   draggable?: boolean;
   onDragStart?: (e: DragEvent) => void;
@@ -791,7 +861,7 @@ function TeamspaceDropRow({
         setZone(null);
         onDragEnd?.();
       }}
-      style={{ paddingLeft: `${8 + depth * 14}px` }}
+      style={{ paddingLeft: `${4 + depth * 10}px` }}
       onDragOver={(e) => {
         if (!canDrop) return;
         const nextZone = resolveZone(e);
@@ -808,8 +878,12 @@ function TeamspaceDropRow({
         if (canDrop && nextZone) onDrop(e, nextZone);
       }}
       className={[
-        'group relative flex items-center gap-1 rounded-[--radius-sm] py-[5px] pr-1.5 transition-colors',
-        zone === 'inside' ? 'bg-accent/10 ring-1 ring-accent' : 'hover:bg-sidebar-hover',
+        'group relative flex items-center gap-0.5 rounded-[--radius-sm] py-[5px] pr-1.5 transition-colors',
+        zone === 'inside'
+          ? 'bg-accent/10 ring-1 ring-accent'
+          : active
+            ? 'bg-sidebar-active text-ink'
+            : 'hover:bg-sidebar-hover',
         zone === 'before'
           ? 'before:pointer-events-none before:absolute before:inset-x-2 before:top-0 before:h-[2px] before:rounded-full before:bg-accent'
           : '',
