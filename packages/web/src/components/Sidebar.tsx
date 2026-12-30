@@ -14,8 +14,7 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { Link, useRouter } from '../router.jsx';
 import { useAccount } from '../App.jsx';
 import { type ArtifactSummary, type SharedArtifact } from '../api.js';
-import { TYPE_LETTER } from '../type-letter.js';
-import type { ArtifactType } from '@open-artifact/shared';
+import { ArtifactTypeIcon } from './ArtifactTypeIcon.js';
 import { Button, Dialog, Spinner } from './primitives.js';
 import {
   NotificationsIconButton,
@@ -815,7 +814,7 @@ function ArtifactLink({
       >
         {/* Inside a folder, align cleanly under the parent folder's guide line. */}
         <span style={{ width: depth === 0 ? 8 : 8 + depth * 10 }} className="shrink-0" aria-hidden="true" />
-        <TypeIcon type={artifact.type} />
+        <ArtifactTypeIcon type={artifact.type} />
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1.5">
             <span className={['truncate text-[13.5px] leading-[1.35]', active ? 'font-medium' : ''].join(' ')}>
@@ -1230,17 +1229,6 @@ export function Avatar({ email, size = 20 }: { email: string; size?: number }) {
       }}
     >
       {email.slice(0, 1).toUpperCase()}
-    </span>
-  );
-}
-
-function TypeIcon({ type }: { type: ArtifactType }) {
-  return (
-    <span
-      aria-hidden="true"
-      className="grid size-[17px] shrink-0 place-items-center rounded-[4px] border border-line bg-surface text-[8px] font-bold uppercase tracking-tight text-ink-2"
-    >
-      {TYPE_LETTER[type]}
     </span>
   );
 }

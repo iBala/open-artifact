@@ -9,7 +9,7 @@
 import { useRef, useState } from 'react';
 import { instanceUrl } from '../base-path';
 import { endpoints, type ArtifactSummary, type SharedArtifact } from '../api.js';
-import { TYPE_LETTER } from '../type-letter.js';
+import { ArtifactTypeIcon } from '../components/ArtifactTypeIcon.js';
 import type { ArtifactType } from '@open-artifact/shared';
 import { Link } from '../router.jsx';
 import { useAccount } from '../App.jsx';
@@ -268,12 +268,7 @@ function Row({
         to={`/a/${slug}`}
         className="flex min-w-0 flex-1 items-center gap-3 rounded-[--radius-sm] px-2 py-2.5 transition-colors hover:bg-sunken"
       >
-        <span
-          aria-hidden="true"
-          className="grid size-[18px] shrink-0 place-items-center rounded-[4px] border border-line text-[8px] font-bold uppercase text-ink-3"
-        >
-          {TYPE_LETTER[type]}
-        </span>
+        <ArtifactTypeIcon type={type} />
 
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[14px] font-medium text-ink">
