@@ -148,6 +148,14 @@ export default function DashboardPage(props: LiveEditorProps) {
           {note}
         </p>
       ))}
+      {refresh.report && (
+        <RefreshReportBanner
+          report={refresh.report}
+          busy={refresh.busy}
+          onRetryFailed={refresh.retryFailed}
+          onDismiss={refresh.clearReport}
+        />
+      )}
       {notice && (
         <p className="oa-dpage-notice" role="status">
           {notice}
@@ -267,19 +275,46 @@ function StatusBar({
   );
 }
 
+interface DatasetRefreshOutcome {
+  datasetId: string;
+  datasetName: string;
+  status: 'ok' | 'skipped' | 'error';
+  rowCount?: number;
+  asOf?: string;
+  message: string;
+  remediation?: string;
+}
+
+interface RefreshReport {
+  finishedAt: string;
+  outcomes: DatasetRefreshOutcome[];
+}
+
 interface Refresh {
   available: boolean;
   hasConnectionSource: boolean;
   busy: boolean;
   scheduleLabel: string | null;
+  report: RefreshReport | null;
   run: () => void;
+  retryFailed: () => void;
+  clearReport: () => void;
+}
+
+function defaultRemediationForError(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (typeof error.details?.remediation === 'string') return error.details.remediation;
+    if (error.status === 401) return 'Sign in again and retry the refresh.';
+    if (error.status === 403) return 'Ask an editor or owner to enable viewer refresh or grant you edit access.';
+    if (error.status === 429) return 'Wait a moment for the rate-limit cooldown to clear, then try again.';
+  }
+  return 'Check the data source configuration or try again in a moment.';
 }
 
 /**
  * The Refresh button: every dataset with a source asks its host app or data
- * connection for new rows. A shared one gets a new version; a per-viewer one is
- * fetched again for this person. On failure the data shown stays, and the
- * server's message (it starts "Couldn't refresh: …") is shown.
+ * connection for new rows, and records a per-dataset report so the user always
+ * sees whether refresh succeeded, what was skipped, or why it failed & how to fix it.
  */
 function useRefresh(
   artifactId: string,
@@ -290,6 +325,7 @@ function useRefresh(
   canEdit: boolean,
 ): Refresh {
   const [busy, setBusy] = useState(false);
+  const [report, setReport] = useState<RefreshReport | null>(null);
   const datasets = structure?.datasets;
   const sourced = useMemo(() => (datasets ?? []).filter((d) => d.source), [datasets]);
   const scheduleLabel = useMemo(() => {
@@ -303,30 +339,161 @@ function useRefresh(
     }
     return null;
   }, [sourced]);
-  const run = useCallback(() => {
-    if (busy) return;
-    setBusy(true);
-    void (async () => {
-      const problems: string[] = [];
-      for (const dataset of sourced) {
-        try {
-          // Per-viewer rows are pulled for the filters on screen; a shared dataset is the same for everybody.
-          await dashboardApi.pull(artifactId, dataset.id, dataset.access === 'per_viewer' ? filterValues : undefined);
-          reload(dataset.id);
-        } catch (error) {
-          problems.push(error instanceof ApiError ? error.message : `Couldn't refresh ${dataset.name}.`);
+
+  const runFor = useCallback(
+    (targets: typeof sourced) => {
+      if (busy || targets.length === 0) return;
+      setBusy(true);
+      onNotice(null);
+      void (async () => {
+        const outcomes: DatasetRefreshOutcome[] = [];
+        for (const dataset of targets) {
+          try {
+            const res = await dashboardApi.pull(
+              artifactId,
+              dataset.id,
+              dataset.access === 'per_viewer' ? filterValues : undefined,
+            );
+            reload(dataset.id);
+            if (res.skipped) {
+              outcomes.push({
+                datasetId: dataset.id,
+                datasetName: dataset.name,
+                status: 'skipped',
+                rowCount: res.row_count,
+                asOf: res.as_of,
+                message: res.skip_reason ?? 'Skipped (source returned no updated snapshot).',
+                remediation: res.remediation,
+              });
+            } else {
+              outcomes.push({
+                datasetId: dataset.id,
+                datasetName: dataset.name,
+                status: 'ok',
+                rowCount: res.row_count,
+                asOf: res.as_of,
+                message: `${res.row_count.toLocaleString()} rows updated`,
+              });
+            }
+          } catch (error) {
+            outcomes.push({
+              datasetId: dataset.id,
+              datasetName: dataset.name,
+              status: 'error',
+              message: error instanceof ApiError ? error.message : `Couldn't refresh ${dataset.name}.`,
+              remediation: defaultRemediationForError(error),
+            });
+          }
         }
-      }
-      setBusy(false);
-      onNotice(problems.length ? problems.join(' ') : null);
-    })();
-  }, [busy, sourced, artifactId, filterValues, reload, onNotice]);
+        setBusy(false);
+        setReport({ finishedAt: new Date().toISOString(), outcomes });
+      })();
+    },
+    [busy, artifactId, filterValues, reload, onNotice],
+  );
+
+  const run = useCallback(() => runFor(sourced), [runFor, sourced]);
+  const retryFailed = useCallback(() => {
+    if (!report) return;
+    const failedIds = new Set(report.outcomes.filter((o) => o.status === 'error').map((o) => o.datasetId));
+    runFor(sourced.filter((d) => failedIds.has(d.id)));
+  }, [report, runFor, sourced]);
+
   const hasConnectionSource = useMemo(
     () => sourced.some((d) => d.source && 'connection_id' in d.source),
     [sourced],
   );
   const viewerAllowed = Boolean(structure?.settings.refresh_policy.viewer_refresh);
-  return { available: sourced.length > 0 && (canEdit || viewerAllowed), hasConnectionSource, busy, scheduleLabel, run };
+  return {
+    available: sourced.length > 0 && (canEdit || viewerAllowed),
+    hasConnectionSource,
+    busy,
+    scheduleLabel,
+    report,
+    run,
+    retryFailed,
+    clearReport: () => setReport(null),
+  };
+}
+
+function RefreshReportBanner({
+  report,
+  busy,
+  onRetryFailed,
+  onDismiss,
+}: {
+  report: RefreshReport;
+  busy: boolean;
+  onRetryFailed: () => void;
+  onDismiss: () => void;
+}) {
+  const okCount = report.outcomes.filter((o) => o.status === 'ok').length;
+  const skippedCount = report.outcomes.filter((o) => o.status === 'skipped').length;
+  const errorCount = report.outcomes.filter((o) => o.status === 'error').length;
+  const total = report.outcomes.length;
+  const tone = errorCount > 0 ? 'error' : skippedCount > 0 ? 'warn' : 'ok';
+  const [expanded, setExpanded] = useState(errorCount > 0 || skippedCount > 0);
+
+  useEffect(() => {
+    setExpanded(errorCount > 0 || skippedCount > 0);
+  }, [report.finishedAt, errorCount, skippedCount]);
+
+  const timeLabel = new Date(report.finishedAt).toLocaleTimeString(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+
+  const headline =
+    errorCount > 0
+      ? `Couldn't refresh ${errorCount} of ${total} ${total === 1 ? 'dataset' : 'datasets'}`
+      : skippedCount > 0
+        ? `Refreshed ${okCount} of ${total} datasets (${skippedCount} skipped) · ${timeLabel}`
+        : `Refreshed ${okCount} of ${total} ${total === 1 ? 'dataset' : 'datasets'} · ${timeLabel}`;
+
+  return (
+    <div className={`oa-dpage-refresh-banner oa-dpage-refresh-banner--${tone}`} role="status">
+      <div className="oa-dpage-refresh-head">
+        <span className="oa-dpage-refresh-icon" aria-hidden="true">
+          {tone === 'error' ? '!' : tone === 'warn' ? '!' : '✓'}
+        </span>
+        <span className="oa-dpage-refresh-title">{headline}</span>
+        <div className="oa-dpage-refresh-actions">
+          {errorCount > 0 && (
+            <button type="button" className="oa-dpage-link" disabled={busy} onClick={onRetryFailed}>
+              Retry failed
+            </button>
+          )}
+          <button type="button" className="oa-dpage-link" onClick={() => setExpanded((v) => !v)}>
+            {expanded ? 'Hide details' : 'Details'}
+          </button>
+          <button type="button" className="oa-dpage-link" onClick={onDismiss}>
+            Dismiss
+          </button>
+        </div>
+      </div>
+
+      {expanded && (
+        <ul className="oa-dpage-refresh-list">
+          {report.outcomes.map((item) => (
+            <li key={item.datasetId} className={`oa-dpage-refresh-item oa-dpage-refresh-item--${item.status}`}>
+              <div className="oa-dpage-refresh-item-top">
+                <strong>{item.datasetName}</strong>
+                <span className="oa-dpage-refresh-badge">
+                  {item.status === 'ok' ? 'Updated' : item.status === 'skipped' ? 'Skipped' : 'Failed'}
+                </span>
+                <span className="oa-dpage-refresh-msg">{item.message}</span>
+              </div>
+              {item.remediation && (
+                <p className="oa-dpage-refresh-fix">
+                  <strong>How to fix:</strong> {item.remediation}
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 }
 
 type ScheduleChoice = 'off' | 'interval_15' | 'interval_30' | 'hourly' | 'daily';

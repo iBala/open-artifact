@@ -61,14 +61,28 @@ export interface DashboardViewProps {
   className?: string;
 }
 
-/** The oldest as-of among datasets that widgets use: the dashboard is only as fresh as that. */
+/**
+ * Shows the freshest as-of among datasets used by widgets, and explicitly calls
+ * out if any dataset is older so one static/skipped dataset never hides newer refreshes.
+ */
 function asOfOf(structure: DashboardStructure): { text: string; detail: string } | null {
   const used = new Set(structure.widgets.map((w) => w.query?.dataset).filter(Boolean));
   const dated = structure.datasets.filter((d) => used.has(d.id) && d.as_of);
   if (dated.length === 0) return null;
+  const newest = dated.reduce((a, b) => (String(a.as_of) > String(b.as_of) ? a : b));
   const oldest = dated.reduce((a, b) => (String(a.as_of) < String(b.as_of) ? a : b));
+  const newestMs = Date.parse(String(newest.as_of));
+  const olderCount = dated.filter((d) => {
+    const ms = Date.parse(String(d.as_of));
+    return Number.isFinite(newestMs) && Number.isFinite(ms) && newestMs - ms > 3_600_000;
+  }).length;
   const detail = dated.map((d) => `${d.name}: ${formatValue(d.as_of, { style: 'datetime' })}`).join('\n');
-  return { text: `Data as of ${formatValue(oldest.as_of, { style: 'datetime' })}`, detail };
+  const newestLabel = `Data as of ${formatValue(newest.as_of, { style: 'datetime' })}`;
+  const text =
+    olderCount > 0
+      ? `${newestLabel} · ${olderCount} ${olderCount === 1 ? 'dataset' : 'datasets'} older (${formatValue(oldest.as_of, { style: 'date' })})`
+      : newestLabel;
+  return { text, detail };
 }
 
 /** Top-level widgets first, then each section; consecutive tab sections form one strip. */

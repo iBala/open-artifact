@@ -84,4 +84,7 @@ export interface PullResponse {
   row_count: number;
   version?: number | null;
   revision?: string;
+  skipped?: boolean;
+  skip_reason?: string;
+  remediation?: string;
 }
