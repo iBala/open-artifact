@@ -733,6 +733,34 @@ export const endpoints = {
     api<FolderSharingState>(`/api/folders/${folderId}/sharing/expiry`, { method: 'PUT', body: JSON.stringify({ expiresIn }) }),
   sharedFolders: () => api<SharedFolderListing>('/api/shared-folders'),
 
+  // Sharing a Teamspace folder with external people, domains, or public links.
+  teamspaceFolderSharing: (teamspaceId: string, folderId: string) =>
+    api<FolderSharingState>(`/api/teamspaces/${teamspaceId}/folders/${folderId}/sharing`),
+  shareTeamspaceFolderPerson: (teamspaceId: string, folderId: string, email: string, role?: ShareRole) =>
+    api<FolderSharingState>(`/api/teamspaces/${teamspaceId}/folders/${folderId}/sharing/people`, post({ email, role })),
+  unshareTeamspaceFolderPerson: (teamspaceId: string, folderId: string, email: string) =>
+    api<FolderSharingState>(
+      `/api/teamspaces/${teamspaceId}/folders/${folderId}/sharing/people/${encodeURIComponent(email)}`,
+      { method: 'DELETE' },
+    ),
+  shareTeamspaceFolderDomain: (teamspaceId: string, folderId: string, domain: string, role?: ShareRole) =>
+    api<FolderSharingState>(`/api/teamspaces/${teamspaceId}/folders/${folderId}/sharing/domains`, post({ domain, role })),
+  unshareTeamspaceFolderDomain: (teamspaceId: string, folderId: string, domain: string) =>
+    api<FolderSharingState>(
+      `/api/teamspaces/${teamspaceId}/folders/${folderId}/sharing/domains/${encodeURIComponent(domain)}`,
+      { method: 'DELETE' },
+    ),
+  setTeamspaceFolderPublic: (teamspaceId: string, folderId: string, isPublic: boolean) =>
+    api<FolderSharingState>(`/api/teamspaces/${teamspaceId}/folders/${folderId}/sharing/public`, {
+      method: 'PUT',
+      body: JSON.stringify({ isPublic }),
+    }),
+  setTeamspaceFolderExpiry: (teamspaceId: string, folderId: string, expiresIn: string) =>
+    api<FolderSharingState>(`/api/teamspaces/${teamspaceId}/folders/${folderId}/sharing/expiry`, {
+      method: 'PUT',
+      body: JSON.stringify({ expiresIn }),
+    }),
+
   /** Uploads a file to an artifact you can edit. The type is worked out from its bytes. */
   uploadAsset: async (artifactId: string, file: Blob, filename: string): Promise<AssetView> => {
     const response = await appFetch(

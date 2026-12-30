@@ -21,9 +21,14 @@ import {
   folderItems,
   folderShares,
   folderDomainShares,
+  teamspaceFolders,
+  teamspaceFolderShares,
+  teamspaceFolderDomainShares,
   users,
   type FolderRow,
   type FolderShareRow,
+  type TeamspaceFolderRow,
+  type TeamspaceFolderShareRow,
 } from '../db/schema.js';
 import { newId } from '../ids.js';
 import { nowIso } from '../time.js';
@@ -31,7 +36,7 @@ import { ApiError, notFound } from '../errors.js';
 import { normaliseEmail, isValidEmail, domainOf } from '../auth/email-address.js';
 import { isPublicEmailProvider } from '../artifacts/public-domains.js';
 import { normaliseDomain, requireRole, roleOf, type SharingService } from '../artifacts/sharing.js';
-import { folderChain, isFolderExpired } from './grants.js';
+import { folderChain, isFolderExpired, teamspaceFolderChain } from './grants.js';
 import {
   parseExpiry,
   expiryDeadline,
@@ -424,7 +429,362 @@ export class FolderSharingService {
         if (owned.has(item.artifactId)) items.push({ artifactId: item.artifactId, folderId: item.folderId, position: item.position });
       }
     }
+
+    // Also include Teamspace folders explicitly shared with this user (by email or domain)
+    // when the user is not already a member of that Teamspace.
+    const tsByEmail = this.db
+      .select({ folderId: teamspaceFolderShares.folderId })
+      .from(teamspaceFolderShares)
+      .where(eq(teamspaceFolderShares.email, normaliseEmail(user.email)))
+      .all();
+    const tsByDomain = this.db
+      .select({ folderId: teamspaceFolderDomainShares.folderId })
+      .from(teamspaceFolderDomainShares)
+      .where(eq(teamspaceFolderDomainShares.domain, domainOf(user.email)))
+      .all();
+    const tsFolderIds = [...new Set([...tsByEmail, ...tsByDomain].map((row) => row.folderId))];
+    if (tsFolderIds.length > 0) {
+      const tsGranted = this.db
+        .select()
+        .from(teamspaceFolders)
+        .where(inArray(teamspaceFolders.id, tsFolderIds))
+        .all()
+        .filter((folder) => !isFolderExpired(folder))
+        .filter((folder) => {
+          const ts = this.sharing.teamspaces.find(folder.teamspaceId);
+          if (!ts) return false;
+          if (workspaceId && ts.workspaceId !== workspaceId) return false;
+          if (!isMember(ts.workspaceId)) return false;
+          // Skip if user is already a Teamspace member (they already see it under Teamspaces).
+          return this.sharing.teamspaces.roleOfById(ts.id, user.id) === null;
+        });
+      const tsGrantedIds = new Set(tsGranted.map((f) => f.id));
+      const tsRoots = tsGranted.filter(
+        (folder) =>
+          !teamspaceFolderChain(this.db, folder.parentId).some(
+            (above) => tsGrantedIds.has(above.id) && !isFolderExpired(above),
+          ),
+      );
+      for (const root of tsRoots) {
+        const tree = this.teamspaceSubtreeOf(root.id);
+        const rows = this.db.select().from(teamspaceFolders).where(inArray(teamspaceFolders.id, tree)).all();
+        const ts = this.sharing.teamspaces.find(root.teamspaceId);
+        const ownerId = root.createdBy ?? ts?.createdBy ?? '';
+        for (const row of rows) {
+          views.push({
+            id: row.id,
+            parentId: row.id === root.id ? null : row.parentId,
+            name: row.name,
+            icon: row.icon,
+            color: row.color,
+            position: row.position,
+            ownerId,
+          });
+        }
+        const tsArts = this.db
+          .select({ id: artifacts.id, folderId: artifacts.teamspaceFolderId })
+          .from(artifacts)
+          .where(and(eq(artifacts.teamspaceId, root.teamspaceId), inArray(artifacts.teamspaceFolderId, tree)))
+          .all();
+        tsArts.forEach((art, idx) => {
+          if (art.folderId) items.push({ artifactId: art.id, folderId: art.folderId, position: idx });
+        });
+      }
+    }
+
     return { folders: views, items };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Teamspace folder sharing
+  // ---------------------------------------------------------------------------
+
+  requireTeamspaceFolder(teamspaceId: string, folderId: string): TeamspaceFolderRow {
+    const row = this.db
+      .select()
+      .from(teamspaceFolders)
+      .where(and(eq(teamspaceFolders.id, folderId), eq(teamspaceFolders.teamspaceId, teamspaceId)))
+      .get();
+    if (!row) throw notFound('folder');
+    return row;
+  }
+
+  teamspaceSubtreeOf(folderId: string): string[] {
+    const found = [folderId];
+    const seen = new Set(found);
+    for (let index = 0; index < found.length; index += 1) {
+      for (const child of this.db
+        .select({ id: teamspaceFolders.id })
+        .from(teamspaceFolders)
+        .where(eq(teamspaceFolders.parentId, found[index]!))
+        .all()) {
+        if (!seen.has(child.id)) {
+          seen.add(child.id);
+          found.push(child.id);
+        }
+      }
+    }
+    return found;
+  }
+
+  teamspaceFolderCoveredArtifactIds(teamspaceId: string, folderId: string): string[] {
+    const tree = this.teamspaceSubtreeOf(folderId);
+    if (tree.length === 0) return [];
+    return this.db
+      .select({ id: artifacts.id })
+      .from(artifacts)
+      .where(and(eq(artifacts.teamspaceId, teamspaceId), inArray(artifacts.teamspaceFolderId, tree)))
+      .all()
+      .map((row) => row.id);
+  }
+
+  hasAnyTeamspaceFolderGrant(folderId: string): boolean {
+    const folder = this.db.select().from(teamspaceFolders).where(eq(teamspaceFolders.id, folderId)).get();
+    if (!folder) return false;
+    if (folder.isPublic === 1) return true;
+    return (
+      this.db
+        .select({ id: teamspaceFolderShares.id })
+        .from(teamspaceFolderShares)
+        .where(eq(teamspaceFolderShares.folderId, folderId))
+        .get() !== undefined ||
+      this.db
+        .select({ id: teamspaceFolderDomainShares.id })
+        .from(teamspaceFolderDomainShares)
+        .where(eq(teamspaceFolderDomainShares.folderId, folderId))
+        .get() !== undefined
+    );
+  }
+
+  teamspaceFolderState(teamspaceId: string, folderId: string): FolderSharingState {
+    const folder = this.requireTeamspaceFolder(teamspaceId, folderId);
+    const ts = this.sharing.teamspaces.find(teamspaceId);
+    if (!ts) throw notFound('teamspace');
+    const workspace = this.sharing.workspaces.find(ts.workspaceId) ?? this.sharing.workspaces.defaultWorkspace();
+    return {
+      folderId: folder.id,
+      name: folder.name,
+      isPublic: folder.isPublic === 1,
+      expiresAt: folder.expiresAt,
+      people: this.db
+        .select()
+        .from(teamspaceFolderShares)
+        .where(eq(teamspaceFolderShares.folderId, folderId))
+        .all()
+        .map((share) => ({
+          id: share.id,
+          email: share.email,
+          pending: share.userId === null,
+          role: roleOf(share.role),
+          createdAt: share.createdAt,
+        })),
+      domains: this.db
+        .select()
+        .from(teamspaceFolderDomainShares)
+        .where(eq(teamspaceFolderDomainShares.folderId, folderId))
+        .all()
+        .map((share) => ({
+          id: share.id,
+          domain: share.domain,
+          role: roleOf(share.role),
+          createdAt: share.createdAt,
+        })),
+      workspace: {
+        id: workspace.id,
+        name: workspace.name,
+        role: null,
+        allowPublic: workspace.allowPublic === 1 && ts.allowPublic === 1,
+        members: null,
+      },
+      artifactCount: this.teamspaceFolderCoveredArtifactIds(teamspaceId, folderId).length,
+      inheritedFrom: teamspaceFolderChain(this.db, folder.parentId)
+        .filter((above) => !isFolderExpired(above) && this.hasAnyTeamspaceFolderGrant(above.id))
+        .map((above) => ({ id: above.id, name: above.name })),
+    };
+  }
+
+  shareTeamspaceFolderWithEmail(
+    teamspaceId: string,
+    folderId: string,
+    email: string,
+    sharedByUserId: string,
+    role: ShareRole = DEFAULT_SHARE_ROLE,
+  ): { share: TeamspaceFolderShareRow; isNew: boolean } {
+    requireRole(role);
+    if (!isValidEmail(email)) {
+      throw new ApiError('validation_failed', `"${email}" is not a valid email address.`);
+    }
+    const address = normaliseEmail(email);
+    this.requireTeamspaceFolder(teamspaceId, folderId);
+    const ts = this.sharing.teamspaces.find(teamspaceId);
+    if (!ts) throw notFound('teamspace');
+    this.sharing.requireShareableInWorkspace(ts.workspaceId, address);
+
+    const existing = this.db
+      .select()
+      .from(teamspaceFolderShares)
+      .where(and(eq(teamspaceFolderShares.folderId, folderId), eq(teamspaceFolderShares.email, address)))
+      .get();
+    if (existing) {
+      if (existing.role === role) return { share: existing, isNew: false };
+      this.db.update(teamspaceFolderShares).set({ role }).where(eq(teamspaceFolderShares.id, existing.id)).run();
+      return { share: { ...existing, role }, isNew: false };
+    }
+
+    const account = this.db.select().from(users).where(eq(users.email, address)).get();
+    const share: TeamspaceFolderShareRow = {
+      id: newId('tfsh'),
+      folderId,
+      email: address,
+      userId: account && account.emailVerified === 1 ? account.id : null,
+      role,
+      createdAt: nowIso(),
+      createdByUserId: sharedByUserId,
+      notifiedAt: null,
+    };
+    this.stampDefaultExpiryIfFirstTeamspaceGrant(teamspaceId, folderId);
+    this.db.insert(teamspaceFolderShares).values(share).run();
+    return { share, isNew: true };
+  }
+
+  markTeamspaceFolderNotified(shareId: string): void {
+    this.db
+      .update(teamspaceFolderShares)
+      .set({ notifiedAt: nowIso() })
+      .where(eq(teamspaceFolderShares.id, shareId))
+      .run();
+  }
+
+  unshareTeamspaceFolderEmail(teamspaceId: string, folderId: string, email: string): boolean {
+    this.requireTeamspaceFolder(teamspaceId, folderId);
+    return (
+      this.db
+        .delete(teamspaceFolderShares)
+        .where(and(eq(teamspaceFolderShares.folderId, folderId), eq(teamspaceFolderShares.email, normaliseEmail(email))))
+        .run().changes > 0
+    );
+  }
+
+  shareTeamspaceFolderWithDomain(
+    teamspaceId: string,
+    folderId: string,
+    domain: string,
+    sharedByUserId: string,
+    role: ShareRole = DEFAULT_SHARE_ROLE,
+  ): { isNew: boolean } {
+    requireRole(role);
+    const normalised = normaliseDomain(domain);
+    if (isPublicEmailProvider(normalised)) {
+      throw new ApiError(
+        'validation_failed',
+        `Sharing with everybody at ${normalised} would share with anybody who has an email address there, which is most of the internet. Share with the individual addresses instead.`,
+      );
+    }
+    this.requireTeamspaceFolder(teamspaceId, folderId);
+
+    const existing = this.db
+      .select()
+      .from(teamspaceFolderDomainShares)
+      .where(and(eq(teamspaceFolderDomainShares.folderId, folderId), eq(teamspaceFolderDomainShares.domain, normalised)))
+      .get();
+    if (existing) {
+      if (existing.role !== role) {
+        this.db
+          .update(teamspaceFolderDomainShares)
+          .set({ role })
+          .where(eq(teamspaceFolderDomainShares.id, existing.id))
+          .run();
+      }
+      return { isNew: false };
+    }
+
+    this.stampDefaultExpiryIfFirstTeamspaceGrant(teamspaceId, folderId);
+    this.db
+      .insert(teamspaceFolderDomainShares)
+      .values({
+        id: newId('tfds'),
+        folderId,
+        domain: normalised,
+        role,
+        createdAt: nowIso(),
+        createdByUserId: sharedByUserId,
+      })
+      .run();
+    return { isNew: true };
+  }
+
+  unshareTeamspaceFolderDomain(teamspaceId: string, folderId: string, domain: string): boolean {
+    this.requireTeamspaceFolder(teamspaceId, folderId);
+    return (
+      this.db
+        .delete(teamspaceFolderDomainShares)
+        .where(
+          and(
+            eq(teamspaceFolderDomainShares.folderId, folderId),
+            eq(teamspaceFolderDomainShares.domain, normaliseDomain(domain)),
+          ),
+        )
+        .run().changes > 0
+    );
+  }
+
+  setTeamspaceFolderPublic(teamspaceId: string, folderId: string, isPublic: boolean): void {
+    this.requireTeamspaceFolder(teamspaceId, folderId);
+    const ts = this.sharing.teamspaces.find(teamspaceId);
+    if (!ts) throw notFound('teamspace');
+    if (isPublic) {
+      const workspace = this.sharing.workspaces.find(ts.workspaceId);
+      if (workspace && workspace.allowPublic !== 1) {
+        throw new ApiError('forbidden', `The workspace "${workspace.name}" does not allow public links.`);
+      }
+      if (ts.allowPublic !== 1) {
+        throw new ApiError('forbidden', `The Teamspace "${ts.name}" does not allow public links.`);
+      }
+      const shorter = parseExpiry(PUBLIC_EXPIRY);
+      if (shorter) this.shortenTeamspaceFolderTo(teamspaceId, folderId, shorter);
+    }
+    this.db
+      .update(teamspaceFolders)
+      .set({ isPublic: isPublic ? 1 : 0 })
+      .where(eq(teamspaceFolders.id, folderId))
+      .run();
+  }
+
+  setTeamspaceFolderExpiry(teamspaceId: string, folderId: string, spec: ExpirySpec): string | null {
+    this.requireTeamspaceFolder(teamspaceId, folderId);
+    const expiresAt = expiryDeadline(spec, nowIso());
+    this.db.update(teamspaceFolders).set({ expiresAt }).where(eq(teamspaceFolders.id, folderId)).run();
+    return expiresAt;
+  }
+
+  private stampDefaultExpiryIfFirstTeamspaceGrant(teamspaceId: string, folderId: string): void {
+    const folder = this.requireTeamspaceFolder(teamspaceId, folderId);
+    const spec = parseExpiry(DEFAULT_EXPIRY);
+    if (!spec) return;
+    if (folder.expiresAt && isFolderExpired(folder)) {
+      this.db
+        .update(teamspaceFolders)
+        .set({ expiresAt: expiryDeadline(spec, nowIso()) })
+        .where(eq(teamspaceFolders.id, folderId))
+        .run();
+      return;
+    }
+    if (folder.expiresAt || this.hasAnyTeamspaceFolderGrant(folderId)) return;
+    this.db
+      .update(teamspaceFolders)
+      .set({ expiresAt: expiryDeadline(spec, nowIso()) })
+      .where(eq(teamspaceFolders.id, folderId))
+      .run();
+  }
+
+  private shortenTeamspaceFolderTo(teamspaceId: string, folderId: string, spec: ExpirySpec): string | null {
+    const folder = this.requireTeamspaceFolder(teamspaceId, folderId);
+    const deadline = expiryDeadline(spec, nowIso());
+    if (deadline === null) return folder.expiresAt;
+    const live = folder.expiresAt !== null && !isFolderExpired(folder) ? folder.expiresAt : null;
+    if (live !== null && live <= deadline) return live;
+    this.db.update(teamspaceFolders).set({ expiresAt: deadline }).where(eq(teamspaceFolders.id, folderId)).run();
+    return deadline;
   }
 
   // ---------------------------------------------------------------------------

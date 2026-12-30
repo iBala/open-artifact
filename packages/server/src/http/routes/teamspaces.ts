@@ -16,13 +16,15 @@
  */
 
 import type { Context, Hono } from 'hono';
+import { DEFAULT_SHARE_ROLE, parseExpiry, type ShareRole } from '@open-artifact/shared';
 import type { AppContext, AppEnv } from '../app.js';
 import { ApiError, notFound } from '../../errors.js';
 import { readJsonObject } from '../body.js';
 import { currentCaller, requireUser } from '../session.js';
 import { requireScope, requireTypeGrant, type Caller } from '../../auth/caller.js';
 import { DEFAULT_WORKSPACE_ID } from '../../workspaces/service.js';
-import { teamspaceInviteEmail } from '../../mail/templates.js';
+import { sharedFolderEmail, teamspaceInviteEmail } from '../../mail/templates.js';
+import { folderAccessChange } from './folder-sharing.js';
 
 const BODY_CAP = 32 * 1024;
 
@@ -87,6 +89,14 @@ export function registerTeamspaceRoutes(app: Hono<AppEnv>, context: AppContext):
       throw new ApiError('forbidden', `Only an admin of "${found.ts.name}" can do that.`);
     }
     requireScope(found.caller, 'settings:write');
+    return found;
+  }
+
+  function editorOrAdminTeamspace(c: Context<AppEnv>) {
+    const found = memberTeamspace(c);
+    if (found.role !== 'admin' && found.role !== 'editor' && !isInstanceAdmin(found.caller)) {
+      throw new ApiError('forbidden', `Only editors or admins of "${found.ts.name}" can share folders.`);
+    }
     return found;
   }
 
@@ -286,5 +296,128 @@ export function registerTeamspaceRoutes(app: Hono<AppEnv>, context: AppContext):
     const moved = teamspaces.moveArtifact(artifact.id, caller.user, { teamspaceId, folderId });
     context.realtime.revalidate();
     return c.json(moved);
+  });
+
+  // -------------------------------------------------------------------------
+  // Teamspace Folder Sharing
+  // -------------------------------------------------------------------------
+
+  const { folderSharing } = context;
+
+  app.get('/api/teamspaces/:id/folders/:folderId/sharing', requireUser, (c) => {
+    const { ts } = editorOrAdminTeamspace(c);
+    const folderId = c.req.param('folderId')!;
+    return c.json(folderSharing.teamspaceFolderState(ts.id, folderId));
+  });
+
+  app.post('/api/teamspaces/:id/folders/:folderId/sharing/people', requireUser, shareLimit, async (c) => {
+    const { caller, ts } = editorOrAdminTeamspace(c);
+    requireScope(caller, 'share:named');
+    const folderId = c.req.param('folderId')!;
+    const folder = folderSharing.requireTeamspaceFolder(ts.id, folderId);
+    const body = await readJsonObject(c.req.raw, BODY_CAP);
+    if (typeof body.email !== 'string') throw new ApiError('validation_failed', 'email is required.');
+    const role = (body.role === undefined ? DEFAULT_SHARE_ROLE : body.role) as ShareRole;
+
+    const covered = folderSharing.teamspaceFolderCoveredArtifactIds(ts.id, folder.id);
+    const { share, isNew } = folderAccessChange(context, c, covered, 'person', () =>
+      folderSharing.shareTeamspaceFolderWithEmail(ts.id, folder.id, body.email as string, caller.user.id, role),
+    );
+    context.realtime.revalidate();
+
+    if (isNew && share.notifiedAt === null) {
+      const content = sharedFolderEmail({
+        sharedBy: caller.user.displayName ?? caller.user.email,
+        folderName: folder.name,
+        url: `${config.baseUrl}/folder/${folder.id}`,
+        instanceName: instanceNameFrom(config.baseUrl),
+        recipientHasAccount: share.userId !== null,
+      });
+      await mailer.send({ to: share.email, subject: content.subject, text: content.text, html: content.html });
+      folderSharing.markTeamspaceFolderNotified(share.id);
+    }
+    if (isNew) {
+      for (const artifactId of covered) {
+        context.notifications.releaseHeldFor(share.email, artifactId);
+      }
+    }
+
+    return c.json({ ...folderSharing.teamspaceFolderState(ts.id, folder.id), notified: isNew }, isNew ? 201 : 200);
+  });
+
+  app.delete('/api/teamspaces/:id/folders/:folderId/sharing/people/:email', requireUser, (c) => {
+    const { ts } = editorOrAdminTeamspace(c);
+    const folderId = c.req.param('folderId')!;
+    const email = decodeURIComponent(c.req.param('email')!);
+    const covered = folderSharing.teamspaceFolderCoveredArtifactIds(ts.id, folderId);
+    const removed = folderAccessChange(context, c, covered, 'person', () =>
+      folderSharing.unshareTeamspaceFolderEmail(ts.id, folderId, email),
+    );
+    if (!removed) throw new ApiError('not_found', 'That folder is not shared with that address.');
+    context.realtime.revalidate();
+    return c.json(folderSharing.teamspaceFolderState(ts.id, folderId));
+  });
+
+  app.post('/api/teamspaces/:id/folders/:folderId/sharing/domains', requireUser, shareLimit, async (c) => {
+    const { caller, ts } = editorOrAdminTeamspace(c);
+    requireScope(caller, 'share:domain');
+    const folderId = c.req.param('folderId')!;
+    const body = await readJsonObject(c.req.raw, BODY_CAP);
+    if (typeof body.domain !== 'string') throw new ApiError('validation_failed', 'domain is required.');
+    const role = (body.role === undefined ? DEFAULT_SHARE_ROLE : body.role) as ShareRole;
+    const covered = folderSharing.teamspaceFolderCoveredArtifactIds(ts.id, folderId);
+    const { isNew } = folderAccessChange(context, c, covered, 'domain', () =>
+      folderSharing.shareTeamspaceFolderWithDomain(ts.id, folderId, body.domain as string, caller.user.id, role),
+    );
+    context.realtime.revalidate();
+    return c.json(folderSharing.teamspaceFolderState(ts.id, folderId), isNew ? 201 : 200);
+  });
+
+  app.delete('/api/teamspaces/:id/folders/:folderId/sharing/domains/:domain', requireUser, (c) => {
+    const { ts } = editorOrAdminTeamspace(c);
+    const folderId = c.req.param('folderId')!;
+    const domain = decodeURIComponent(c.req.param('domain')!);
+    const covered = folderSharing.teamspaceFolderCoveredArtifactIds(ts.id, folderId);
+    const removed = folderAccessChange(context, c, covered, 'domain', () =>
+      folderSharing.unshareTeamspaceFolderDomain(ts.id, folderId, domain),
+    );
+    if (!removed) throw new ApiError('not_found', 'That folder is not shared with that domain.');
+    context.realtime.revalidate();
+    return c.json(folderSharing.teamspaceFolderState(ts.id, folderId));
+  });
+
+  app.put('/api/teamspaces/:id/folders/:folderId/sharing/public', requireUser, async (c) => {
+    const { caller, ts } = editorOrAdminTeamspace(c);
+    requireScope(caller, 'share:public');
+    const folderId = c.req.param('folderId')!;
+    const body = await readJsonObject(c.req.raw, BODY_CAP);
+    if (typeof body.isPublic !== 'boolean') {
+      throw new ApiError('validation_failed', 'isPublic is required and must be true or false.');
+    }
+    const covered = folderSharing.teamspaceFolderCoveredArtifactIds(ts.id, folderId);
+    folderAccessChange(context, c, covered, 'public', () =>
+      folderSharing.setTeamspaceFolderPublic(ts.id, folderId, body.isPublic as boolean),
+    );
+    context.realtime.revalidate();
+    return c.json(folderSharing.teamspaceFolderState(ts.id, folderId));
+  });
+
+  app.put('/api/teamspaces/:id/folders/:folderId/sharing/expiry', requireUser, async (c) => {
+    const { ts } = editorOrAdminTeamspace(c);
+    const folderId = c.req.param('folderId')!;
+    const body = await readJsonObject(c.req.raw, BODY_CAP);
+    if (typeof body.expiresIn !== 'string') {
+      throw new ApiError('validation_failed', 'expiresIn is required: a duration like "24h" or "30d", or "forever".');
+    }
+    const spec = parseExpiry(body.expiresIn);
+    if (!spec) {
+      throw new ApiError('validation_failed', `"${body.expiresIn}" is not a duration. Give one like "12h", "30d", or "forever".`);
+    }
+    const covered = folderSharing.teamspaceFolderCoveredArtifactIds(ts.id, folderId);
+    folderAccessChange(context, c, covered, 'expiry', () =>
+      folderSharing.setTeamspaceFolderExpiry(ts.id, folderId, spec),
+    );
+    context.realtime.revalidate();
+    return c.json(folderSharing.teamspaceFolderState(ts.id, folderId));
   });
 }

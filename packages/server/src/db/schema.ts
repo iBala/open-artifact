@@ -1618,6 +1618,8 @@ export const teamspaceFolders = sqliteTable(
     icon: text('icon'),
     color: text('color'),
     position: integer('position').notNull().default(0),
+    isPublic: integer('is_public').notNull().default(0),
+    expiresAt: text('expires_at'),
     createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
@@ -1626,6 +1628,52 @@ export const teamspaceFolders = sqliteTable(
 );
 
 export type TeamspaceFolderRow = typeof teamspaceFolders.$inferSelect;
+
+/** Sharing a Teamspace folder with a named person (e.g. external guest or non-member). */
+export const teamspaceFolderShares = sqliteTable(
+  'teamspace_folder_shares',
+  {
+    id: text('id').primaryKey(),
+    folderId: text('folder_id')
+      .notNull()
+      .references(() => teamspaceFolders.id, { onDelete: 'cascade' }),
+    /** Always lowercased. */
+    email: text('email').notNull(),
+    /** Filled in once somebody signs in with this address. */
+    userId: text('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    role: text('role').notNull().default('viewer'),
+    createdAt: text('created_at').notNull(),
+    createdByUserId: text('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    notifiedAt: text('notified_at'),
+  },
+  (table) => [
+    uniqueIndex('teamspace_folder_shares_folder_email_idx').on(table.folderId, table.email),
+    index('teamspace_folder_shares_email_idx').on(table.email),
+  ],
+);
+
+/** Sharing a Teamspace folder with everybody at an email domain. */
+export const teamspaceFolderDomainShares = sqliteTable(
+  'teamspace_folder_domain_shares',
+  {
+    id: text('id').primaryKey(),
+    folderId: text('folder_id')
+      .notNull()
+      .references(() => teamspaceFolders.id, { onDelete: 'cascade' }),
+    /** Always lowercased, never a public provider like gmail.com. */
+    domain: text('domain').notNull(),
+    role: text('role').notNull().default('viewer'),
+    createdAt: text('created_at').notNull(),
+    createdByUserId: text('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+  },
+  (table) => [
+    uniqueIndex('teamspace_folder_domain_shares_folder_domain_idx').on(table.folderId, table.domain),
+    index('teamspace_folder_domain_shares_domain_idx').on(table.domain),
+  ],
+);
+
+export type TeamspaceFolderShareRow = typeof teamspaceFolderShares.$inferSelect;
+export type TeamspaceFolderDomainShareRow = typeof teamspaceFolderDomainShares.$inferSelect;
 
 /**
  * Workspace-scoped external Data Connections (HTTP APIs, internal metrics, etc.).

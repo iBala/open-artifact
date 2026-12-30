@@ -13,6 +13,7 @@ import {
   type ArtifactSummary,
   type FolderView as PersonalFolderView,
   type SharedArtifact,
+  type SharedFolderListing,
   type TeamspaceArtifactView,
   type TeamspaceFolderView,
   type TeamspaceListing,
@@ -27,6 +28,7 @@ import { useFolders } from '../components/folders/FoldersProvider.js';
 import { MoveToPopover } from '../components/folders/MoveTo.js';
 import { MenuItem, MenuSeparator, Popover } from '../components/folders/Menu.js';
 import { FolderGlyph, Glyph } from '../components/folders/icons.js';
+import { FolderShareDialog } from '../components/folders/FolderShareDialog.js';
 import { useNewDoc } from '../components/folders/new-doc.js';
 import { useNewDashboard } from '../components/folders/new-dashboard.js';
 import { useNewSheet } from '../components/folders/new-sheet.js';
@@ -98,9 +100,12 @@ export function FolderViewPage({
   const uploadPdf = useUploadPdf(notifyAll);
 
   const [tsListing, setTsListing] = useState<TeamspaceListing | null>(null);
-  const [tsLoading, setTsLoading] = useState(target.kind === 'teamspace');
+  const [tsLoading, setTsLoading] = useState(true);
+  const [sharedListing, setSharedListing] = useState<SharedFolderListing | null>(null);
+  const [sharedLoading, setSharedLoading] = useState(target.kind === 'personal');
   const [tsCreateBusy, setTsCreateBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [shareOpen, setShareOpen] = useState(false);
 
   const [query, setQuery] = useState('');
   const [newMenuOpen, setNewMenuOpen] = useState(false);
@@ -129,22 +134,34 @@ export function FolderViewPage({
   }, [targetKey]);
 
   const loadTeamspaces = useCallback(() => {
-    if (target.kind !== 'teamspace') return;
     setTsLoading((prev) => prev || tsListing === null);
     endpoints
       .teamspaces()
       .then((res) => setTsListing(res))
       .catch(() => undefined)
       .finally(() => setTsLoading(false));
-  }, [target.kind, tsListing === null]);
+  }, [tsListing === null]);
+
+  const loadSharedFolders = useCallback(() => {
+    if (target.kind !== 'personal') return;
+    setSharedLoading((prev) => prev || sharedListing === null);
+    endpoints
+      .sharedFolders()
+      .then((res) => setSharedListing(res))
+      .catch(() => undefined)
+      .finally(() => setSharedLoading(false));
+  }, [target.kind, sharedListing === null]);
 
   useEffect(() => {
-    if (target.kind !== 'teamspace') return;
     loadTeamspaces();
-    const onChanged = () => loadTeamspaces();
+    loadSharedFolders();
+    const onChanged = () => {
+      loadTeamspaces();
+      loadSharedFolders();
+    };
     window.addEventListener('oa:artifacts-changed', onChanged);
     return () => window.removeEventListener('oa:artifacts-changed', onChanged);
-  }, [target.kind, targetKey, loadTeamspaces]);
+  }, [targetKey, loadTeamspaces, loadSharedFolders]);
 
   const knownPersonal = useMemo(() => {
     const map = new Map<string, ArtifactSummary>();
@@ -161,184 +178,267 @@ export function FolderViewPage({
     stillLoading: boolean;
     title: string;
     canEdit: boolean;
+    shareable: { folder: { id: string; name: string }; teamspaceId?: string } | null;
     breadcrumbs: Breadcrumb[];
     subfolders: SubfolderCardItem[];
     artifacts: ArtifactSummary[];
     teamspace: TeamspaceView | null;
     personalFolder: PersonalFolderView | null;
+    sharedByLabel: string | null;
   }>(() => {
-    if (target.kind === 'personal') {
-      const byId = new Map(folders.listing.folders.map((f) => [f.id, f]));
-      const current = byId.get(target.folderId) ?? null;
-      if (!current) {
+    const resolveTeamspace = (teamspaceId: string, folderId: string | null) => {
+      if (!tsListing) {
         return {
           found: false,
-          stillLoading: loading,
-          title: 'Folder',
+          stillLoading: tsLoading,
+          title: 'Teamspace',
           canEdit: false,
-          breadcrumbs: [{ label: 'My Folders', to: '/' }],
+          shareable: null,
+          breadcrumbs: [],
           subfolders: [],
           artifacts: [],
           teamspace: null,
           personalFolder: null,
+          sharedByLabel: null,
         };
       }
 
-      // Build ancestor breadcrumbs
-      const chain: PersonalFolderView[] = [];
-      const seen = new Set<string>();
-      let cursor: PersonalFolderView | undefined = current;
-      while (cursor && !seen.has(cursor.id)) {
-        seen.add(cursor.id);
-        chain.unshift(cursor);
-        cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined;
+      const ts = tsListing.teamspaces.find((t) => t.id === teamspaceId) ?? null;
+      if (!ts) {
+        return {
+          found: false,
+          stillLoading: false,
+          title: 'Teamspace',
+          canEdit: false,
+          shareable: null,
+          breadcrumbs: [],
+          subfolders: [],
+          artifacts: [],
+          teamspace: null,
+          personalFolder: null,
+          sharedByLabel: null,
+        };
       }
-      const breadcrumbs: Breadcrumb[] = [
-        { label: 'My Folders', to: '/' },
-        ...chain.map((f, idx) => ({
-          label: f.name,
-          to: idx === chain.length - 1 ? null : `/folder/${f.id}`,
-        })),
-      ];
 
-      const childFolders = folders.listing.folders
-        .filter((f) => f.parentId === current.id)
+      const tsFolders = tsListing.folders.filter((f) => f.teamspaceId === ts.id);
+      const byId = new Map(tsFolders.map((f) => [f.id, f]));
+      const currentFolder = folderId ? byId.get(folderId) ?? null : null;
+      if (folderId && !currentFolder) {
+        return {
+          found: false,
+          stillLoading: false,
+          title: 'Folder',
+          canEdit: false,
+          shareable: null,
+          breadcrumbs: [{ label: ts.name, to: `/teamspace/${ts.id}` }],
+          subfolders: [],
+          artifacts: [],
+          teamspace: ts,
+          personalFolder: null,
+          sharedByLabel: null,
+        };
+      }
+
+      const breadcrumbs: Breadcrumb[] = [
+        { label: ts.name, to: currentFolder ? `/teamspace/${ts.id}` : null },
+      ];
+      if (currentFolder) {
+        const chain: TeamspaceFolderView[] = [];
+        const seen = new Set<string>();
+        let cursor: TeamspaceFolderView | undefined = currentFolder;
+        while (cursor && !seen.has(cursor.id)) {
+          seen.add(cursor.id);
+          chain.unshift(cursor);
+          cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined;
+        }
+        for (let i = 0; i < chain.length; i += 1) {
+          const f = chain[i]!;
+          breadcrumbs.push({
+            label: f.name,
+            to: i === chain.length - 1 ? null : `/teamspace/${ts.id}/folder/${f.id}`,
+          });
+        }
+      }
+
+      const countByFolder = new Map<string, number>();
+      for (const a of tsListing.artifacts) {
+        if (a.teamspaceId === ts.id && a.teamspaceFolderId) {
+          countByFolder.set(a.teamspaceFolderId, (countByFolder.get(a.teamspaceFolderId) ?? 0) + 1);
+        }
+      }
+
+      const parentId = currentFolder ? currentFolder.id : null;
+      const childFolders = tsFolders
+        .filter((f) => f.parentId === parentId)
         .slice()
         .sort((a, b) => a.position - b.position || a.name.localeCompare(b.name))
         .map<SubfolderCardItem>((f) => ({
           id: f.id,
           name: f.name,
-          to: `/folder/${f.id}`,
-          count: folders.artifactIdsIn(f.id).length,
-          icon: f.icon,
-          color: f.color,
+          to: `/teamspace/${ts.id}/folder/${f.id}`,
+          count: countByFolder.get(f.id) ?? 0,
+          icon: 'folder',
+          color: 'gray',
         }));
 
-      const artifacts = folders
-        .artifactIdsIn(current.id)
-        .map((id) => knownPersonal.get(id))
-        .filter((a): a is ArtifactSummary => Boolean(a))
+      const artifacts = tsListing.artifacts
+        .filter((a) => a.teamspaceId === ts.id && (a.teamspaceFolderId ?? null) === parentId)
+        .map(teamspaceArtifactToSummary)
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
+      const canEdit = ts.role === 'admin' || ts.role === 'editor';
       return {
         found: true,
         stillLoading: false,
-        title: current.name,
-        canEdit: true,
+        title: currentFolder ? currentFolder.name : ts.name,
+        canEdit,
+        shareable: canEdit && currentFolder ? { folder: currentFolder, teamspaceId: ts.id } : null,
         breadcrumbs,
         subfolders: childFolders,
         artifacts,
-        teamspace: null,
-        personalFolder: current,
-      };
-    }
-
-    // Teamspace or Teamspace folder
-    if (!tsListing) {
-      return {
-        found: false,
-        stillLoading: tsLoading,
-        title: 'Teamspace',
-        canEdit: false,
-        breadcrumbs: [],
-        subfolders: [],
-        artifacts: [],
-        teamspace: null,
-        personalFolder: null,
-      };
-    }
-
-    const ts = tsListing.teamspaces.find((t) => t.id === target.teamspaceId) ?? null;
-    if (!ts) {
-      return {
-        found: false,
-        stillLoading: false,
-        title: 'Teamspace',
-        canEdit: false,
-        breadcrumbs: [],
-        subfolders: [],
-        artifacts: [],
-        teamspace: null,
-        personalFolder: null,
-      };
-    }
-
-    const tsFolders = tsListing.folders.filter((f) => f.teamspaceId === ts.id);
-    const byId = new Map(tsFolders.map((f) => [f.id, f]));
-    const currentFolder = target.folderId ? byId.get(target.folderId) ?? null : null;
-    if (target.folderId && !currentFolder) {
-      return {
-        found: false,
-        stillLoading: false,
-        title: 'Folder',
-        canEdit: false,
-        breadcrumbs: [{ label: ts.name, to: `/teamspace/${ts.id}` }],
-        subfolders: [],
-        artifacts: [],
         teamspace: ts,
         personalFolder: null,
+        sharedByLabel: null,
+      };
+    };
+
+    if (target.kind === 'personal') {
+      const byId = new Map(folders.listing.folders.map((f) => [f.id, f]));
+      const current = byId.get(target.folderId) ?? null;
+      if (current) {
+        const chain: PersonalFolderView[] = [];
+        const seen = new Set<string>();
+        let cursor: PersonalFolderView | undefined = current;
+        while (cursor && !seen.has(cursor.id)) {
+          seen.add(cursor.id);
+          chain.unshift(cursor);
+          cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined;
+        }
+        const breadcrumbs: Breadcrumb[] = [
+          { label: 'My Folders', to: '/' },
+          ...chain.map((f, idx) => ({
+            label: f.name,
+            to: idx === chain.length - 1 ? null : `/folder/${f.id}`,
+          })),
+        ];
+
+        const childFolders = folders.listing.folders
+          .filter((f) => f.parentId === current.id)
+          .slice()
+          .sort((a, b) => a.position - b.position || a.name.localeCompare(b.name))
+          .map<SubfolderCardItem>((f) => ({
+            id: f.id,
+            name: f.name,
+            to: `/folder/${f.id}`,
+            count: folders.artifactIdsIn(f.id).length,
+            icon: f.icon,
+            color: f.color,
+          }));
+
+        const artifacts = folders
+          .artifactIdsIn(current.id)
+          .map((id) => knownPersonal.get(id))
+          .filter((a): a is ArtifactSummary => Boolean(a))
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+
+        return {
+          found: true,
+          stillLoading: false,
+          title: current.name,
+          canEdit: true,
+          shareable: { folder: current },
+          breadcrumbs,
+          subfolders: childFolders,
+          artifacts,
+          teamspace: null,
+          personalFolder: current,
+          sharedByLabel: null,
+        };
+      }
+
+      // Universal /folder/:id link fallback 1: check if this is a Teamspace folder the user belongs to.
+      const tsFolder = tsListing?.folders.find((f) => f.id === target.folderId) ?? null;
+      if (tsFolder) {
+        return resolveTeamspace(tsFolder.teamspaceId, tsFolder.id);
+      }
+
+      // Universal /folder/:id link fallback 2: check folders shared with this user.
+      const sharedById = new Map((sharedListing?.folders ?? []).map((f) => [f.id, f]));
+      const sharedCurrent = sharedById.get(target.folderId) ?? null;
+      if (sharedCurrent && sharedListing) {
+        const chain: typeof sharedListing.folders = [];
+        const seen = new Set<string>();
+        let cursor: (typeof sharedListing.folders)[number] | undefined = sharedCurrent;
+        while (cursor && !seen.has(cursor.id)) {
+          seen.add(cursor.id);
+          chain.unshift(cursor);
+          cursor = cursor.parentId ? sharedById.get(cursor.parentId) : undefined;
+        }
+        const breadcrumbs: Breadcrumb[] = [
+          { label: 'Shared with me', to: '/' },
+          ...chain.map((f, idx) => ({
+            label: f.name,
+            to: idx === chain.length - 1 ? null : `/folder/${f.id}`,
+          })),
+        ];
+        const artById = new Map(sharedListing.artifacts.map((a) => [a.id, a]));
+        const countByFolder = new Map<string, number>();
+        for (const item of sharedListing.items) {
+          if (artById.has(item.artifactId)) {
+            countByFolder.set(item.folderId, (countByFolder.get(item.folderId) ?? 0) + 1);
+          }
+        }
+        const childFolders = sharedListing.folders
+          .filter((f) => f.parentId === sharedCurrent.id)
+          .slice()
+          .sort((a, b) => a.position - b.position || a.name.localeCompare(b.name))
+          .map<SubfolderCardItem>((f) => ({
+            id: f.id,
+            name: f.name,
+            to: `/folder/${f.id}`,
+            count: countByFolder.get(f.id) ?? 0,
+            icon: f.icon,
+            color: f.color,
+          }));
+        const artifacts = sharedListing.items
+          .filter((item) => item.folderId === sharedCurrent.id)
+          .map((item) => artById.get(item.artifactId))
+          .filter((a): a is SharedArtifact => Boolean(a))
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+
+        const owner = sharedCurrent.ownerName ?? sharedCurrent.ownerEmail ?? null;
+        return {
+          found: true,
+          stillLoading: false,
+          title: sharedCurrent.name,
+          canEdit: false,
+          shareable: null,
+          breadcrumbs,
+          subfolders: childFolders,
+          artifacts,
+          teamspace: null,
+          personalFolder: null,
+          sharedByLabel: owner ? `Shared by ${owner}` : 'Shared with you',
+        };
+      }
+
+      return {
+        found: false,
+        stillLoading: loading || tsLoading || sharedLoading,
+        title: 'Folder',
+        canEdit: false,
+        shareable: null,
+        breadcrumbs: [{ label: 'My Folders', to: '/' }],
+        subfolders: [],
+        artifacts: [],
+        teamspace: null,
+        personalFolder: null,
+        sharedByLabel: null,
       };
     }
 
-    const breadcrumbs: Breadcrumb[] = [
-      { label: ts.name, to: currentFolder ? `/teamspace/${ts.id}` : null },
-    ];
-    if (currentFolder) {
-      const chain: TeamspaceFolderView[] = [];
-      const seen = new Set<string>();
-      let cursor: TeamspaceFolderView | undefined = currentFolder;
-      while (cursor && !seen.has(cursor.id)) {
-        seen.add(cursor.id);
-        chain.unshift(cursor);
-        cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined;
-      }
-      for (let i = 0; i < chain.length; i += 1) {
-        const f = chain[i]!;
-        breadcrumbs.push({
-          label: f.name,
-          to: i === chain.length - 1 ? null : `/teamspace/${ts.id}/folder/${f.id}`,
-        });
-      }
-    }
-
-    const countByFolder = new Map<string, number>();
-    for (const a of tsListing.artifacts) {
-      if (a.teamspaceId === ts.id && a.teamspaceFolderId) {
-        countByFolder.set(a.teamspaceFolderId, (countByFolder.get(a.teamspaceFolderId) ?? 0) + 1);
-      }
-    }
-
-    const parentId = currentFolder ? currentFolder.id : null;
-    const childFolders = tsFolders
-      .filter((f) => f.parentId === parentId)
-      .slice()
-      .sort((a, b) => a.position - b.position || a.name.localeCompare(b.name))
-      .map<SubfolderCardItem>((f) => ({
-        id: f.id,
-        name: f.name,
-        to: `/teamspace/${ts.id}/folder/${f.id}`,
-        count: countByFolder.get(f.id) ?? 0,
-        icon: 'folder',
-        color: 'gray',
-      }));
-
-    const artifacts = tsListing.artifacts
-      .filter((a) => a.teamspaceId === ts.id && (a.teamspaceFolderId ?? null) === parentId)
-      .map(teamspaceArtifactToSummary)
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-
-    return {
-      found: true,
-      stillLoading: false,
-      title: currentFolder ? currentFolder.name : ts.name,
-      canEdit: ts.role === 'admin' || ts.role === 'editor',
-      breadcrumbs,
-      subfolders: childFolders,
-      artifacts,
-      teamspace: ts,
-      personalFolder: null,
-    };
-  }, [target, folders, knownPersonal, loading, tsListing, tsLoading]);
+    return resolveTeamspace(target.teamspaceId, target.folderId);
+  }, [target, folders, knownPersonal, loading, tsListing, tsLoading, sharedListing, sharedLoading]);
 
   const trimmed = query.trim().toLowerCase();
   const visibleSubfolders = trimmed
@@ -478,6 +578,17 @@ export function FolderViewPage({
 
         <span className="flex-1" />
 
+        {resolved.shareable && (
+          <button
+            type="button"
+            onClick={() => setShareOpen(true)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-[--radius-sm] border border-line bg-surface px-3 text-[13px] font-medium text-ink transition-colors hover:bg-sunken"
+          >
+            <Glyph name="share" size={13} className="text-ink-2" />
+            Share
+          </button>
+        )}
+
         {resolved.canEdit && (
           <>
             <button
@@ -602,7 +713,7 @@ export function FolderViewPage({
                 {[
                   subCount > 0 ? `${subCount} ${subCount === 1 ? 'subfolder' : 'subfolders'}` : null,
                   `${totalCount} ${totalCount === 1 ? 'item' : 'items'}`,
-                  resolved.teamspace ? 'Shared with teamspace' : null,
+                  resolved.teamspace ? 'Shared with teamspace' : resolved.sharedByLabel,
                 ]
                   .filter(Boolean)
                   .join(' · ')}
@@ -755,6 +866,18 @@ export function FolderViewPage({
       >
         {deleteError && <p role="alert" className="text-[12.5px] text-danger">{deleteError}</p>}
       </Dialog>
+      {resolved.shareable && (
+        <FolderShareDialog
+          folder={resolved.shareable.folder}
+          teamspaceId={resolved.shareable.teamspaceId}
+          open={shareOpen}
+          onClose={() => setShareOpen(false)}
+          onChanged={() => {
+            folders.reload();
+            notifyAll();
+          }}
+        />
+      )}
     </div>
   );
 }

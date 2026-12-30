@@ -38,6 +38,7 @@ import {
 } from './folders/FolderTree.js';
 import { MAX_FOLDER_DEPTH } from './folders/tree.js';
 import { FolderGlyph } from './folders/icons.js';
+import { FolderShareDialog } from './folders/FolderShareDialog.js';
 import { Popover, MenuItem, MenuSeparator } from './folders/Menu.js';
 import { Badge, Button, Dialog, TextInput } from './primitives.js';
 
@@ -207,6 +208,7 @@ export function TeamspacesSection({
     return () => window.removeEventListener('oa:artifact-title', onTitle);
   }, []);
   const [renameTarget, setRenameTarget] = useState<TeamspaceFolderView | null>(null);
+  const [sharingFolder, setSharingFolder] = useState<{ teamspaceId: string; folder: TeamspaceFolderView } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -597,6 +599,9 @@ export function TeamspacesSection({
                       New subfolder
                     </MenuItem>
                     <MenuSeparator />
+                    <MenuItem icon="share" onSelect={() => { close(); setSharingFolder({ teamspaceId: ts.id, folder }); }}>
+                      Share…
+                    </MenuItem>
                     <MenuItem onSelect={() => { close(); setRenameTarget(folder); }}>Rename</MenuItem>
                     <MenuItem
                       tone="danger"
@@ -825,6 +830,16 @@ export function TeamspacesSection({
             setRenameTarget(null);
             load();
           }}
+        />
+      )}
+
+      {sharingFolder && (
+        <FolderShareDialog
+          folder={sharingFolder.folder}
+          teamspaceId={sharingFolder.teamspaceId}
+          open
+          onClose={() => setSharingFolder(null)}
+          onChanged={onChanged}
         />
       )}
     </div>
