@@ -353,6 +353,11 @@ export class ArtifactService {
     return toDetail(this.requireRow(id));
   }
 
+  /** Records fresh activity (e.g. a dashboard dataset refresh) on an artifact's updatedAt timestamp. */
+  touchUpdatedAt(id: string, timestamp: string = nowIso()): void {
+    this.db.update(artifacts).set({ updatedAt: timestamp }).where(eq(artifacts.id, id)).run();
+  }
+
   /**
    * Writes a doc's Markdown snapshot, derived from its live document.
    *
