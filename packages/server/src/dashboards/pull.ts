@@ -114,8 +114,54 @@ export type PullFailure =
   | 'invalid_rows'
   | DataCallError['reason'];
 
+export function remediationFor(reason: PullFailure, extra: Record<string, unknown> = {}): string {
+  switch (reason) {
+    case 'no_source':
+      return 'Attach a data connection or host app to this dataset in Editing mode (or via MCP set_data_source).';
+    case 'unknown_host':
+      return 'Check that the data connection or host app still exists in Settings and re-link this dataset.';
+    case 'host_disabled':
+      return 'Re-enable the data connection or host app in Settings, then click Refresh again.';
+    case 'no_data_endpoint':
+      return 'Set a valid base URL / data endpoint on the connection in Settings.';
+    case 'workspace_not_allowed':
+      return 'Move this dashboard into the connection’s workspace/teamspace, or broaden the connection’s scope in Settings.';
+    case 'unknown_dataset':
+      return 'Check that the dataset/resource name matches what the upstream source exposes.';
+    case 'invalid_params':
+      return 'Review the dataset’s query or filter parameters so they match the source schema.';
+    case 'host_error': {
+      const status = typeof extra.status === 'number' ? extra.status : null;
+      if (status === 401 || status === 403) {
+        return 'Check or rotate the connection’s API key or credentials in Settings.';
+      }
+      if (status === 404) {
+        return 'Verify the endpoint path or resource name on the data connection.';
+      }
+      if (status && status >= 500) {
+        return 'The upstream data source returned a server error. Wait a moment and retry, or check the upstream service.';
+      }
+      return 'Check the upstream data source logs and connection settings, then retry.';
+    }
+    case 'bad_response':
+      return 'Ensure the upstream endpoint returns valid JSON matching the expected dataset format.';
+    case 'scope_mismatch':
+      return 'Update the dataset’s access mode (shared vs. per_viewer) to match the scope returned by the host.';
+    case 'invalid_rows':
+      return 'Fix the upstream payload so every row matches the dataset column types.';
+    case 'timeout':
+      return 'The upstream source took too long to respond. Optimize the query or check upstream latency and retry.';
+    case 'insecure_url':
+    case 'too_large':
+      return 'Verify the connection URL is HTTPS, publicly reachable from this server, and returns a response under the size limit.';
+    default:
+      return 'Check the data connection configuration and try refreshing again.';
+  }
+}
+
 export function refreshFailed(reason: PullFailure, message: string, extra: Record<string, unknown> = {}): ApiError {
-  return new ApiError('refresh_failed', `Couldn't refresh: ${message}`, { reason, ...extra });
+  const remediation = typeof extra.remediation === 'string' ? extra.remediation : remediationFor(reason, extra);
+  return new ApiError('refresh_failed', `Couldn't refresh: ${message}`, { reason, remediation, ...extra });
 }
 
 /** What the host answers. */
@@ -661,6 +707,14 @@ export class PullService {
 
       if (fetched === null) {
         // E.g. optional countries file not configured: keep existing dataset rows intact.
+        const isInternalCountries =
+          conn.kind === 'internal_metrics' && source.resource.trim().replace(/^\/+/, '').toLowerCase() === 'countries';
+        const skipReason = isInternalCountries
+          ? 'No countries data file is configured on this server (METRICS_COUNTRIES_PATH is not set).'
+          : 'The source did not return a new snapshot for this dataset.';
+        const remediation = isInternalCountries
+          ? 'Set METRICS_COUNTRIES_PATH on the server to refresh geographic data automatically, or leave this dataset as a static snapshot.'
+          : 'Check the upstream source configuration or leave this dataset as a static snapshot.';
         this.context.connections.finishRun(runId, {
           status: 'ok',
           rowCount: ref.row_count,
@@ -675,6 +729,8 @@ export class PullService {
           row_count: ref.row_count,
           stored: false,
           skipped: true,
+          skip_reason: skipReason,
+          remediation,
         };
       }
 
