@@ -9,6 +9,8 @@
 
 import { useState } from 'react';
 import { instanceUrl, withBase } from '../base-path';
+import { Link } from '../router.jsx';
+import { COMPARISONS } from '../pages/comparisons-data.js';
 import { ThemeControl } from './ThemeControl.js';
 import { LandingShowcase } from './LandingShowcase.js';
 import { setupPrompt } from './SetupGuide.js';
@@ -77,6 +79,9 @@ export function LandingPage({
             <a href="#self-host" className="transition-colors hover:text-ink">
               Self-host
             </a>
+            <Link to="/compare" className="transition-colors hover:text-ink">
+              Compare
+            </Link>
             <a href="#pricing" className="transition-colors hover:text-ink">
               Plans
             </a>
@@ -383,8 +388,52 @@ export function LandingPage({
           </div>
         </section>
 
+        {/* Compare */}
+        <section id="compare" className="border-t border-line-2 py-16">
+          <div className="mx-auto max-w-[1120px] px-4 sm:px-6">
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div className="max-w-[600px]">
+                <p className="text-[11.5px] font-semibold uppercase tracking-[0.09em] text-accent">Compare</p>
+                <h2 className="mt-2 text-[26px] font-bold tracking-[-0.025em] text-ink sm:text-[32px]">
+                  See how Open Artifact stacks up.
+                </h2>
+                <p className="mt-2 text-[14.5px] leading-relaxed text-ink-2">
+                  Honest, side-by-side comparisons against AI chat workspaces, office suites, and wikis.
+                </p>
+              </div>
+              <Link
+                to="/compare"
+                className="inline-flex h-9 items-center gap-2 rounded-[--radius] border border-line bg-surface px-3.5 text-[13px] font-medium text-ink transition-colors hover:bg-sunken"
+              >
+                View full comparison matrix →
+              </Link>
+            </div>
+
+            <div className="mt-8 grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+              {COMPARISONS.map((item) => (
+                <Link
+                  key={item.slug}
+                  to={`/compare/${item.slug}`}
+                  className="group flex flex-col rounded-[--radius-lg] border border-line bg-surface p-4 transition-colors hover:border-accent/45 hover:bg-sunken/50"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-ink-3">{item.category}</span>
+                    <span className="text-[12px] font-medium text-accent transition-transform group-hover:translate-x-0.5">
+                      Compare →
+                    </span>
+                  </div>
+                  <h3 className="mt-1.5 text-[14.5px] font-semibold text-ink">
+                    Open Artifact vs {item.name}
+                  </h3>
+                  <p className="mt-1 text-[13px] leading-relaxed text-ink-2">{item.tagline}</p>
+                </Link>
+              ))}
+            </div>
+          </div>
+        </section>
+
         {/* Plans */}
-        <section id="pricing" className="border-t border-line-2 py-16">
+        <section id="pricing" className="border-t border-line-2 bg-sunken/45 py-16">
           <div className="mx-auto max-w-[1120px] px-4 sm:px-6">
             <div className="max-w-[540px]">
               <p className="text-[11.5px] font-semibold uppercase tracking-[0.09em] text-accent">Plans</p>
@@ -495,31 +544,50 @@ export function LandingPage({
         </section>
       </main>
 
-      <footer className="border-t border-line-2 py-8">
-        <div className="mx-auto flex max-w-[1120px] flex-wrap items-center justify-between gap-4 px-4 text-[12.5px] text-ink-3 sm:px-6">
-          <div className="flex items-center gap-2">
-            <span className="font-medium text-ink-2">Open Artifact</span>
-            <span>·</span>
-            <span>Fair-code artifact workspace</span>
+      <footer className="border-t border-line-2 py-10">
+        <div className="mx-auto max-w-[1120px] px-4 sm:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-line-2 pb-6 text-[12.5px] text-ink-3">
+            <span className="font-medium text-ink-2">Compare Open Artifact</span>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+              {COMPARISONS.map((item) => (
+                <Link
+                  key={item.slug}
+                  to={`/compare/${item.slug}`}
+                  className="transition-colors hover:text-ink"
+                >
+                  vs {item.shortName}
+                </Link>
+              ))}
+              <Link to="/compare" className="font-medium text-accent hover:underline">
+                All comparisons →
+              </Link>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-5">
-            <a
-              href={GITHUB_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="transition-colors hover:text-ink"
-            >
-              GitHub
-            </a>
-            <a href={withBase('/setup.md')} className="transition-colors hover:text-ink">
-              Setup guide
-            </a>
-            <a href={withBase('/privacy')} className="transition-colors hover:text-ink">
-              Privacy
-            </a>
-            <a href={withBase('/terms')} className="transition-colors hover:text-ink">
-              Terms
-            </a>
+          <div className="flex flex-wrap items-center justify-between gap-4 pt-6 text-[12.5px] text-ink-3">
+            <div className="flex items-center gap-2">
+              <span className="font-medium text-ink-2">Open Artifact</span>
+              <span>·</span>
+              <span>Fair-code artifact workspace</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-5">
+              <a
+                href={GITHUB_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="transition-colors hover:text-ink"
+              >
+                GitHub
+              </a>
+              <a href={withBase('/setup.md')} className="transition-colors hover:text-ink">
+                Setup guide
+              </a>
+              <a href={withBase('/privacy')} className="transition-colors hover:text-ink">
+                Privacy
+              </a>
+              <a href={withBase('/terms')} className="transition-colors hover:text-ink">
+                Terms
+              </a>
+            </div>
           </div>
         </div>
       </footer>
