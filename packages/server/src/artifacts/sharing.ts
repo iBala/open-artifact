@@ -19,9 +19,10 @@ import {
   verifiedReads,
   readerPasses,
   folderShares,
+  teamspaceFolderShares,
   type ArtifactShareRow,
 } from '../db/schema.js';
-import { folderGrantsFor } from '../folders/grants.js';
+import { folderGrantsFor, teamspaceFolderGrantsFor } from '../folders/grants.js';
 import { newId } from '../ids.js';
 import { nowIso } from '../time.js';
 import { ApiError } from '../errors.js';
@@ -144,6 +145,7 @@ export class SharingService {
         workspaceId: artifacts.workspaceId,
         workspaceRole: artifacts.workspaceRole,
         teamspaceId: artifacts.teamspaceId,
+        teamspaceFolderId: artifacts.teamspaceFolderId,
       })
       .from(artifacts)
       .where(eq(artifacts.id, artifact.id))
@@ -193,6 +195,7 @@ export class SharingService {
     }
     this.inheritFromParents(artifact.id, artifact.ownerId, facts);
     this.inheritFromFolders(artifact.id, artifact.ownerId, facts);
+    this.inheritFromTeamspaceFolders(verification?.teamspaceFolderId ?? null, facts);
     // Whatever the flag says, an artifact that may not be public is not read
     // as public: a dashboard marked sensitive after it was made public, by a
     // live edit or an op, closes at once (dashboards/index.ts then clears the flag).
@@ -271,6 +274,17 @@ export class SharingService {
     }
   }
 
+  private inheritFromTeamspaceFolders(teamspaceFolderId: string | null, facts: ArtifactAccessFacts): void {
+    if (!teamspaceFolderId) return;
+    const emails = facts.roles!.emails!;
+    const domainRoles = facts.roles!.domains!;
+    for (const { folder, people, domains } of teamspaceFolderGrantsFor(this.db, teamspaceFolderId)) {
+      if (folder.isPublic === 1) facts.isPublic = true;
+      for (const share of people) grantRole(emails, facts.sharedEmails, share.email, roleOf(share.role));
+      for (const share of domains) grantRole(domainRoles, facts.sharedDomains, share.domain, roleOf(share.role));
+    }
+  }
+
   state(artifactId: string): SharingState {
     const artifact = this.db.select().from(artifacts).where(eq(artifacts.id, artifactId)).get();
     if (!artifact) throw new ApiError('not_found', 'No such artifact.');
@@ -293,10 +307,16 @@ export class SharingService {
       },
       aiEditMode: artifact.aiEditMode === 'direct' ? 'direct' : 'suggest',
       workspace: this.workspaceStateOf(artifact),
-      sharedThroughFolders: folderGrantsFor(this.db, artifactId, artifact.ownerId).map(({ folder }) => ({
-        id: folder.id,
-        name: folder.name,
-      })),
+      sharedThroughFolders: [
+        ...folderGrantsFor(this.db, artifactId, artifact.ownerId).map(({ folder }) => ({
+          id: folder.id,
+          name: folder.name,
+        })),
+        ...teamspaceFolderGrantsFor(this.db, artifact.teamspaceFolderId).map(({ folder }) => ({
+          id: folder.id,
+          name: folder.name,
+        })),
+      ],
       people: this.db
         .select()
         .from(artifactShares)
@@ -713,7 +733,8 @@ export class SharingService {
     const address = normaliseEmail(email);
     return (
       this.db.select().from(artifactShares).where(eq(artifactShares.email, address)).get() !== undefined ||
-      this.db.select().from(folderShares).where(eq(folderShares.email, address)).get() !== undefined
+      this.db.select().from(folderShares).where(eq(folderShares.email, address)).get() !== undefined ||
+      this.db.select().from(teamspaceFolderShares).where(eq(teamspaceFolderShares.email, address)).get() !== undefined
     );
   }
 
@@ -728,11 +749,17 @@ export class SharingService {
     const address = normaliseEmail(email);
 
     // Folder invitations attach too, so the share panel stops calling them pending.
-    const folderWaiting = this.db
-      .update(folderShares)
-      .set({ userId })
-      .where(and(eq(folderShares.email, address), isNull(folderShares.userId)))
-      .run().changes;
+    const folderWaiting =
+      this.db
+        .update(folderShares)
+        .set({ userId })
+        .where(and(eq(folderShares.email, address), isNull(folderShares.userId)))
+        .run().changes +
+      this.db
+        .update(teamspaceFolderShares)
+        .set({ userId })
+        .where(and(eq(teamspaceFolderShares.email, address), isNull(teamspaceFolderShares.userId)))
+        .run().changes;
 
     const waiting = this.db
       .select()

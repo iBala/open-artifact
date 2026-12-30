@@ -616,6 +616,8 @@ export class TeamspaceService {
       icon: optionalChoice('icon', input.icon, FOLDER_ICONS),
       color: optionalChoice('color', input.color, FOLDER_COLORS),
       position,
+      isPublic: 0,
+      expiresAt: null,
       createdBy: actor.id,
       createdAt: timestamp,
       updatedAt: timestamp,

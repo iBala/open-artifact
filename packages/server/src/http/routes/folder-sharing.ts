@@ -90,7 +90,7 @@ export function registerFolderSharingRoutes(app: Hono<AppEnv>, context: AppConte
       const content = sharedFolderEmail({
         sharedBy: user.displayName ?? user.email,
         folderName: folder.name,
-        url: `${config.baseUrl}/`,
+        url: `${config.baseUrl}/folder/${folder.id}`,
         instanceName: instanceNameFrom(config.baseUrl),
         recipientHasAccount: share.userId !== null,
       });

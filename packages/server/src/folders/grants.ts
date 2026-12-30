@@ -11,7 +11,17 @@
 
 import { and, eq } from 'drizzle-orm';
 import type { Db } from '../db/index.js';
-import { folderItems, folders, folderShares, folderDomainShares, type FolderRow } from '../db/schema.js';
+import {
+  folderItems,
+  folders,
+  folderShares,
+  folderDomainShares,
+  teamspaceFolders,
+  teamspaceFolderShares,
+  teamspaceFolderDomainShares,
+  type FolderRow,
+  type TeamspaceFolderRow,
+} from '../db/schema.js';
 import { nowIso } from '../time.js';
 
 /** Deeper than folders may go, so a cycle written by mistake still stops. */
@@ -19,6 +29,12 @@ const MAX_WALK = 12;
 
 export interface FolderGrant {
   folder: FolderRow;
+  people: { email: string; role: string }[];
+  domains: { domain: string; role: string }[];
+}
+
+export interface TeamspaceFolderGrant {
+  folder: TeamspaceFolderRow;
   people: { email: string; role: string }[];
   domains: { domain: string; role: string }[];
 }
@@ -49,8 +65,48 @@ export function folderChain(db: Db, folderId: string | null): FolderRow[] {
   return chain;
 }
 
-export function isFolderExpired(folder: Pick<FolderRow, 'expiresAt'>): boolean {
+export function isFolderExpired(folder: { expiresAt: string | null }): boolean {
   return folder.expiresAt !== null && folder.expiresAt <= nowIso();
+}
+
+/** A Teamspace folder and the folders above it, nearest first. */
+export function teamspaceFolderChain(db: Db, folderId: string | null): TeamspaceFolderRow[] {
+  const chain: TeamspaceFolderRow[] = [];
+  const seen = new Set<string>();
+  let cursor = folderId;
+  while (cursor && !seen.has(cursor) && chain.length < MAX_WALK) {
+    seen.add(cursor);
+    const row = db.select().from(teamspaceFolders).where(eq(teamspaceFolders.id, cursor)).get();
+    if (!row) break;
+    chain.push(row);
+    cursor = row.parentId;
+  }
+  return chain;
+}
+
+/**
+ * Every live grant a Teamspace folder (or an ancestor Teamspace folder) puts
+ * on an artifact filed inside it.
+ */
+export function teamspaceFolderGrantsFor(db: Db, teamspaceFolderId: string | null): TeamspaceFolderGrant[] {
+  if (!teamspaceFolderId) return [];
+  const grants: TeamspaceFolderGrant[] = [];
+  for (const folder of teamspaceFolderChain(db, teamspaceFolderId)) {
+    if (isFolderExpired(folder)) continue;
+    const people = db
+      .select({ email: teamspaceFolderShares.email, role: teamspaceFolderShares.role })
+      .from(teamspaceFolderShares)
+      .where(eq(teamspaceFolderShares.folderId, folder.id))
+      .all();
+    const domains = db
+      .select({ domain: teamspaceFolderDomainShares.domain, role: teamspaceFolderDomainShares.role })
+      .from(teamspaceFolderDomainShares)
+      .where(eq(teamspaceFolderDomainShares.folderId, folder.id))
+      .all();
+    if (people.length === 0 && domains.length === 0 && folder.isPublic !== 1) continue;
+    grants.push({ folder, people, domains });
+  }
+  return grants;
 }
 
 /**

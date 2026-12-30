@@ -9,6 +9,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { endpoints, type SharedArtifact, type SharedFolderListing } from '../../api.js';
+import { useRouter } from '../../router.jsx';
 import { artifactIdsIn, buildTree, type FolderNode } from './tree.js';
 import { FolderGlyph, Glyph } from './icons.js';
 
@@ -117,40 +118,65 @@ function SharedFolderRow({
   setOpen: (folderId: string, open: boolean) => void;
   renderArtifact: (artifact: SharedArtifact, depth: number) => React.ReactNode;
 }) {
+  const { path, navigate } = useRouter();
   const { folder, children, depth } = node;
   const open = expanded.has(folder.id);
   const filed = artifactIdsIn(listing, folder.id)
     .map((id) => byId.get(id))
     .filter((artifact): artifact is SharedArtifact => artifact !== undefined);
   const hasContents = children.length > 0 || filed.length > 0;
+  const folderUrl = `/folder/${folder.id}`;
+  const isFolderActive = path === folderUrl;
 
   return (
-    <div role="treeitem" aria-expanded={hasContents ? open : undefined} aria-selected={false}>
-      <button
-        type="button"
-        onClick={() => setOpen(folder.id, !open)}
-        onKeyDown={(event) => {
-          if (event.key === 'ArrowRight' && hasContents) setOpen(folder.id, true);
-          if (event.key === 'ArrowLeft') setOpen(folder.id, false);
-        }}
-        aria-label={`${open ? 'Collapse' : 'Expand'} ${folder.name}${depth === 0 && owner ? `, shared by ${owner}` : ''}`}
-        className="flex w-full items-center gap-0.5 rounded-[--radius-sm] py-[5px] pr-1 text-left text-[13.5px] text-ink hover:bg-sidebar-hover"
-        style={{ paddingLeft: 4 + depth * 14 }}
+    <div role="treeitem" aria-expanded={hasContents ? open : undefined} aria-selected={isFolderActive}>
+      <div
+        className={[
+          'group flex items-center gap-0.5 rounded-[--radius-sm] pr-1.5 transition-colors',
+          isFolderActive ? 'bg-sidebar-active font-medium text-ink' : 'text-ink hover:bg-sidebar-hover',
+        ].join(' ')}
+        style={{ paddingLeft: 4 + depth * 10 }}
       >
-        <span className={['grid size-5 shrink-0 place-items-center text-ink-3', hasContents ? '' : 'invisible'].join(' ')}>
+        <button
+          type="button"
+          onClick={() => setOpen(folder.id, !open)}
+          aria-label={`${open ? 'Collapse' : 'Expand'} ${folder.name}`}
+          tabIndex={hasContents ? 0 : -1}
+          className={[
+            'grid size-5 shrink-0 place-items-center rounded-[--radius-xs] text-ink-3 hover:text-ink',
+            hasContents ? '' : 'invisible',
+          ].join(' ')}
+        >
           <Glyph name="chevron" size={11} className={['transition-transform duration-150', open ? 'rotate-90' : ''].join(' ')} />
-        </span>
-        <span className="flex min-w-0 flex-1 items-center gap-2 pl-0.5">
+        </button>
+        <button
+          type="button"
+          title={folder.name}
+          onClick={() => navigate(folderUrl)}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowRight' && hasContents) setOpen(folder.id, true);
+            if (event.key === 'ArrowLeft') setOpen(folder.id, false);
+          }}
+          className="flex min-w-0 flex-1 items-center gap-1.5 py-[5px] pl-0.5 text-left text-[13.5px]"
+        >
           <FolderGlyph icon={folder.icon} color={folder.color} />
           <span className="min-w-0 flex-1">
             <span className="block truncate">{folder.name}</span>
             {depth === 0 && owner && <span className="block truncate text-[11px] text-ink-3">{owner}</span>}
           </span>
-        </span>
-      </button>
+        </button>
+        {filed.length > 0 && (
+          <span className="shrink-0 text-[11px] tabular-nums text-ink-3">{filed.length}</span>
+        )}
+      </div>
 
       {open && (
-        <div role="group">
+        <div role="group" className="relative">
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute bottom-1 top-0.5 w-px bg-line/70"
+            style={{ left: 13 + depth * 10 }}
+          />
           {children.map((child) => (
             <SharedFolderRow
               key={child.folder.id}
