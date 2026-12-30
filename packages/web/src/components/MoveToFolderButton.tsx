@@ -130,6 +130,7 @@ export function MoveToFolderButton({
       }
       await endpoints.fileArtifact(artifactId, folderId);
       window.dispatchEvent(new CustomEvent('oa:artifacts-changed'));
+      window.dispatchEvent(new Event('oa:folders-changed'));
       setOpen(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not move artifact.');
@@ -145,6 +146,7 @@ export function MoveToFolderButton({
     try {
       await endpoints.moveArtifactToTeamspace(artifactId, teamspaceId, folderId);
       window.dispatchEvent(new CustomEvent('oa:artifacts-changed'));
+      window.dispatchEvent(new Event('oa:folders-changed'));
       setOpen(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not move artifact to Teamspace.');

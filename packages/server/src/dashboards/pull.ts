@@ -745,6 +745,7 @@ export class PullService {
       const written = ((batch.extra?.datasets as Array<{ id: string; version: number; row_count: number; as_of: string }> | undefined) ?? []).find(
         (entry) => entry.id === ref.id,
       );
+      this.context.artifacts.touchUpdatedAt(artifact.id, fetched.asOf);
       this.context.connections.finishRun(runId, {
         status: 'ok',
         rowCount: fetched.rows.length,
