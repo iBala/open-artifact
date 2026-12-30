@@ -8,7 +8,7 @@
 
 import { useMemo, useRef, useState } from 'react';
 import { endpoints, type ArtifactSummary } from '../api.js';
-import { TYPE_LETTER } from '../type-letter.js';
+import { ArtifactTypeIcon } from '../components/ArtifactTypeIcon.js';
 import { Link } from '../router.jsx';
 import { Badge, Button, Dialog, EmptyState, RelativeTime } from '../components/primitives.js';
 import { useFolders } from '../components/folders/FoldersProvider.js';
@@ -234,12 +234,7 @@ function UnfiledRow({
         to={`/a/${artifact.slug}`}
         className="flex min-w-0 flex-1 items-center gap-3 rounded-[--radius-sm] px-2 py-2.5 transition-colors hover:bg-sunken"
       >
-        <span
-          aria-hidden="true"
-          className="grid size-[18px] shrink-0 place-items-center rounded-[4px] border border-line text-[8px] font-bold uppercase text-ink-3"
-        >
-          {TYPE_LETTER[artifact.type]}
-        </span>
+        <ArtifactTypeIcon type={artifact.type} />
         <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-ink">
           {artifact.title}
         </span>
