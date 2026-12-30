@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FolderView } from '../../api.js';
 import { FOLDER_COLORS, FOLDER_ICONS } from '../../api.js';
+import { useRouter } from '../../router.jsx';
 import { Button, Dialog } from '../primitives.js';
 import { useFolders } from './FoldersProvider.js';
 import { canNest, contentsOf, descendantsOf, type FolderNode } from './tree.js';
@@ -294,10 +295,12 @@ function FolderRow({
   renderArtifact: (artifactId: string, depth: number) => React.ReactNode;
 }) {
   const folders = useFolders();
+  const { path, navigate } = useRouter();
   const { folder, children, depth } = node;
   const open = expanded.has(folder.id);
   const filed = folders.artifactIdsIn(folder.id);
   const hasContents = children.length > 0 || filed.length > 0;
+  const isFolderActive = path === `/folder/${folder.id}`;
   const [dropZone, setDropZone] = useState<DropZone | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
@@ -393,7 +396,9 @@ function FolderRow({
           'group relative flex items-center rounded-[--radius-sm] pr-1 transition-colors',
           dropZone === 'inside'
             ? 'bg-accent-wash outline outline-[1.5px] outline-accent'
-            : 'hover:bg-sidebar-hover',
+            : isFolderActive
+              ? 'bg-sidebar-active font-medium text-ink'
+              : 'hover:bg-sidebar-hover',
           dropZone === 'before'
             ? 'before:pointer-events-none before:absolute before:inset-x-2 before:top-0 before:h-[2px] before:rounded-full before:bg-accent'
             : '',
@@ -402,7 +407,7 @@ function FolderRow({
             : '',
           pending ? 'opacity-60' : '',
         ].join(' ')}
-        style={{ paddingLeft: 4 + depth * 14 }}
+        style={{ paddingLeft: 4 + depth * 10 }}
       >
         <button
           type="button"
@@ -428,14 +433,15 @@ function FolderRow({
         ) : (
           <button
             type="button"
-            onClick={() => setOpen(folder.id, !open)}
+            title={folder.name}
+            onClick={() => navigate(`/folder/${folder.id}`)}
             onDoubleClick={() => setRenaming(folder.id)}
             onKeyDown={(event) => {
               if (event.key === 'F2') setRenaming(folder.id);
               if (event.key === 'ArrowRight' && hasContents) setOpen(folder.id, true);
               if (event.key === 'ArrowLeft') setOpen(folder.id, false);
             }}
-            className="flex min-w-0 flex-1 items-center gap-2 py-[5px] pl-0.5 text-left text-[13.5px] text-ink"
+            className="flex min-w-0 flex-1 items-center gap-1.5 py-[5px] pl-0.5 text-left text-[13.5px] text-ink"
           >
             <FolderGlyph icon={folder.icon} color={folder.color} />
             <span className="truncate">{folder.name}</span>
@@ -449,20 +455,27 @@ function FolderRow({
         )}
 
         {!pending && renaming !== folder.id && (
-          <button
-            ref={menuButton}
-            type="button"
-            onClick={() => setMenuOpen((wasOpen) => !wasOpen)}
-            aria-label={`Options for ${folder.name}`}
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            className={[
-              'grid size-6 shrink-0 place-items-center rounded-[--radius-sm] text-ink-3 hover:bg-sidebar-active hover:text-ink focus-visible:opacity-100',
-              menuOpen ? 'bg-sidebar-active text-ink opacity-100' : 'opacity-0 group-hover:opacity-100',
-            ].join(' ')}
-          >
-            <Glyph name="dots" size={14} />
-          </button>
+          <>
+            {filed.length > 0 && !menuOpen && (
+              <span className="shrink-0 pr-1 text-[11px] tabular-nums text-ink-3 group-hover:hidden">
+                {filed.length}
+              </span>
+            )}
+            <button
+              ref={menuButton}
+              type="button"
+              onClick={() => setMenuOpen((wasOpen) => !wasOpen)}
+              aria-label={`Options for ${folder.name}`}
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              className={[
+                'grid size-6 shrink-0 place-items-center rounded-[--radius-sm] text-ink-3 hover:bg-sidebar-active hover:text-ink focus-visible:grid',
+                menuOpen ? 'bg-sidebar-active text-ink grid' : 'hidden group-hover:grid',
+              ].join(' ')}
+            >
+              <Glyph name="dots" size={14} />
+            </button>
+          </>
         )}
 
         <FolderMenu
@@ -482,7 +495,12 @@ function FolderRow({
       </div>
 
       {open && (
-        <div role="group">
+        <div role="group" className="relative">
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute bottom-1 top-0.5 w-px bg-line/70"
+            style={{ left: 13 + depth * 10 }}
+          />
           {children.map((child) => (
             <FolderRow
               key={child.folder.id}
@@ -506,7 +524,7 @@ function FolderRow({
             <div key={artifactId}>{renderArtifact(artifactId, depth + 1)}</div>
           ))}
           {!hasContents && (
-            <p className="py-1 text-[12px] text-ink-3" style={{ paddingLeft: 30 + depth * 14 }}>
+            <p className="py-1 text-[12px] text-ink-3" style={{ paddingLeft: 24 + depth * 10 }}>
               Empty. Drag something here.
             </p>
           )}

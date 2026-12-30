@@ -42,6 +42,22 @@ import { TeamspacesSection } from './TeamspacesSection.js';
 import { usePageTree, nestedIds, summaryOf } from '../doc/page-tree.js';
 
 const COLLAPSE_PREFERENCE = 'oa.sidebar.collapsed';
+const SIDEBAR_WIDTH_KEY = 'oa.sidebar.width';
+const SIDEBAR_WIDTH_DEFAULT = 260;
+const SIDEBAR_WIDTH_MIN = 240;
+const SIDEBAR_WIDTH_MAX = 420;
+
+function readSidebarWidth(): number {
+  try {
+    const raw = localStorage.getItem(SIDEBAR_WIDTH_KEY);
+    if (!raw) return SIDEBAR_WIDTH_DEFAULT;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return SIDEBAR_WIDTH_DEFAULT;
+    return Math.min(SIDEBAR_WIDTH_MAX, Math.max(SIDEBAR_WIDTH_MIN, Math.round(parsed)));
+  } catch {
+    return SIDEBAR_WIDTH_DEFAULT;
+  }
+}
 
 export interface SidebarData {
   mine: ArtifactSummary[];
@@ -127,6 +143,41 @@ function Sidebar({
   const [deleting, setDeleting] = useState<ArtifactSummary | null>(null);
   const [bellOpen, setBellOpen] = useState(false);
   const [refreshVersion, setRefreshVersion] = useState(0);
+  const [width, setWidth] = useState<number>(readSidebarWidth);
+  const [resizing, setResizing] = useState(false);
+
+  const startResize = (event: React.PointerEvent) => {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = width;
+    let latest = startWidth;
+    setResizing(true);
+    const prevCursor = document.body.style.cursor;
+    const prevSelect = document.body.style.userSelect;
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+
+    const onMove = (moveEvent: PointerEvent) => {
+      latest = Math.min(SIDEBAR_WIDTH_MAX, Math.max(SIDEBAR_WIDTH_MIN, Math.round(startWidth + (moveEvent.clientX - startX))));
+      setWidth(latest);
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevSelect;
+      setResizing(false);
+      try {
+        localStorage.setItem(SIDEBAR_WIDTH_KEY, String(latest));
+      } catch {
+        // Private browsing refuses storage.
+      }
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
 
   // Single coalesced listener for sidebar-wide refreshes (shared folders,
   // page tree, teamspaces) so mutations trigger 1 clean refresh and clicking
@@ -200,9 +251,13 @@ function Sidebar({
   const mine = data.mine.filter(unfiled);
   const shared = data.shared.filter((artifact) => unfiled(artifact) && !inSharedFolder.has(artifact.id));
 
-  const row = (artifact: ArtifactSummary, options: { subtitle?: string; depth?: number } = {}): React.ReactNode => {
+  const row = (
+    artifact: ArtifactSummary,
+    options: { subtitle?: string; depth?: number; inTeamspace?: boolean } = {},
+  ): React.ReactNode => {
     const folderId = folders.folderOf(artifact.id);
     const isShared =
+      !options.inTeamspace &&
       ownedIds.has(artifact.id) &&
       (Boolean(artifact.shared) || artifact.isPublic === 1 || (folderId !== null && sharedFolderIds.has(folderId)));
     return (
@@ -219,7 +274,10 @@ function Sidebar({
         />
         {(options.depth ?? 0) < 6 &&
           (tree[artifact.id] ?? []).map((child) =>
-            row(known.get(child.id)?.artifact ?? summaryOf(child), { depth: (options.depth ?? 0) + 1 }),
+            row(known.get(child.id)?.artifact ?? summaryOf(child), {
+              depth: (options.depth ?? 0) + 1,
+              inTeamspace: options.inTeamspace,
+            }),
           )}
       </Fragment>
     );
@@ -281,7 +339,32 @@ function Sidebar({
     // z-10: the notifications panel pops out of this sidebar over the content
     // area. Without an explicit order on the aside, a content row that happens
     // to sit under the panel can win the paint order and swallow its clicks.
-    <aside className="oa-fade sticky top-0 z-10 flex h-dvh w-[248px] shrink-0 flex-col bg-sidebar">
+    <aside
+      style={{ width }}
+      className="oa-fade sticky top-0 z-10 flex h-dvh shrink-0 flex-col border-r border-line-2/70 bg-sidebar"
+    >
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize sidebar"
+        aria-valuenow={width}
+        aria-valuemin={SIDEBAR_WIDTH_MIN}
+        aria-valuemax={SIDEBAR_WIDTH_MAX}
+        title="Drag to resize · Double-click to reset"
+        onPointerDown={startResize}
+        onDoubleClick={() => {
+          setWidth(SIDEBAR_WIDTH_DEFAULT);
+          try {
+            localStorage.setItem(SIDEBAR_WIDTH_KEY, String(SIDEBAR_WIDTH_DEFAULT));
+          } catch {
+            // Private browsing refuses storage.
+          }
+        }}
+        className={[
+          'absolute inset-y-0 -right-[3px] z-20 w-[6px] cursor-col-resize select-none after:absolute after:inset-y-0 after:left-[2.5px] after:w-[1.5px] after:transition-colors',
+          resizing ? 'after:bg-accent' : 'hover:after:bg-ink-3/40',
+        ].join(' ')}
+      />
       <div className="flex shrink-0 items-center gap-1 px-3 pb-2 pt-3">
         <Link
           to="/"
@@ -384,7 +467,7 @@ function Sidebar({
         <TeamspacesSection
           refreshKey={String(refreshVersion)}
           onChanged={notifyArtifactsChanged}
-          renderArtifact={(artifact, depth) => row(artifact, { depth })}
+          renderArtifact={(artifact, depth) => row(artifact, { depth, inTeamspace: true })}
         />
 
         <FoldersSection
@@ -727,10 +810,11 @@ function ArtifactLink({
     >
       <Link
         to={`/a/${artifact.slug}`}
-        className="flex min-w-0 flex-1 items-center gap-2 py-[5px] pr-1"
+        title={artifact.title}
+        className="flex min-w-0 flex-1 items-center gap-1.5 py-[5px] pr-2"
       >
-        {/* Inside a folder, the badge lines up with that folder's own subfolder icons. */}
-        <span style={{ width: depth === 0 ? 10 : 18 + depth * 14 }} className="shrink-0" aria-hidden="true" />
+        {/* Inside a folder, align cleanly under the parent folder's guide line. */}
+        <span style={{ width: depth === 0 ? 8 : 8 + depth * 10 }} className="shrink-0" aria-hidden="true" />
         <TypeIcon type={artifact.type} />
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1.5">
@@ -750,7 +834,13 @@ function ArtifactLink({
           {subtitle && <span className="block truncate text-[11px] text-ink-3">{subtitle}</span>}
         </span>
       </Link>
-      <span className="flex shrink-0 items-center pr-1">
+      <span
+        className={[
+          'absolute right-1 top-1/2 -translate-y-1/2 items-center gap-0.5 rounded-[--radius-xs] pl-1.5 pr-0.5',
+          active ? 'bg-sidebar-active' : 'bg-sidebar-hover',
+          menuOpen || moving ? 'flex' : 'hidden group-hover:flex group-focus-within:flex',
+        ].join(' ')}
+      >
         {onToggleStar && <StarToggle starred={starred} onToggle={onToggleStar} />}
         <button
           ref={menuButton}
@@ -759,10 +849,7 @@ function ArtifactLink({
           aria-haspopup="menu"
           aria-expanded={menuOpen || moving}
           onClick={() => setMenuOpen((wasOpen) => !wasOpen)}
-          className={[
-            'grid size-5 place-items-center rounded-[--radius-xs] text-ink-3 hover:bg-sidebar-active hover:text-ink focus-visible:opacity-100',
-            menuOpen || moving ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
-          ].join(' ')}
+          className="grid size-5 place-items-center rounded-[--radius-xs] text-ink-3 hover:bg-sidebar-active hover:text-ink"
         >
           <Glyph name="dots" size={13} />
         </button>

@@ -33,6 +33,7 @@ import { safeDecode } from './doc/safe-urls';
 
 const SignIn = lazy(() => import('./pages/SignIn.jsx').then((m) => ({ default: m.SignIn })));
 const Unfiled = lazy(() => import('./pages/Unfiled.jsx').then((m) => ({ default: m.Unfiled })));
+const FolderViewPage = lazy(() => import('./pages/FolderView.jsx').then((m) => ({ default: m.FolderViewPage })));
 const Sessions = lazy(() => import('./pages/Sessions.jsx').then((m) => ({ default: m.Sessions })));
 const Brands = lazy(() => import('./pages/Brands.jsx').then((m) => ({ default: m.Brands })));
 const NotFound = lazy(() => import('./pages/NotFound.jsx').then((m) => ({ default: m.NotFound })));
@@ -186,6 +187,24 @@ function SignedIn({ path }: { path: string }) {
   }, [load]);
 
   const artifactSlug = path.startsWith('/a/') ? safeDecode(path.slice(3)) : null;
+  const personalFolderMatch = /^\/folder\/([^/]+)\/?$/.exec(path);
+  const teamspaceFolderMatch = /^\/teamspace\/([^/]+)\/folder\/([^/]+)\/?$/.exec(path);
+  const teamspaceRootMatch = /^\/teamspace\/([^/]+)\/?$/.exec(path);
+  const folderTarget = personalFolderMatch?.[1]
+    ? ({ kind: 'personal', folderId: safeDecode(personalFolderMatch[1]) } as const)
+    : teamspaceFolderMatch?.[1] && teamspaceFolderMatch[2]
+      ? ({
+          kind: 'teamspace',
+          teamspaceId: safeDecode(teamspaceFolderMatch[1]),
+          folderId: safeDecode(teamspaceFolderMatch[2]),
+        } as const)
+      : teamspaceRootMatch?.[1]
+        ? ({
+            kind: 'teamspace',
+            teamspaceId: safeDecode(teamspaceRootMatch[1]),
+            folderId: null,
+          } as const)
+        : null;
 
   return (
     <AppFrame data={{ mine, shared, loading, refresh: load }} focusMode={artifactSlug !== null}>
@@ -196,6 +215,14 @@ function SignedIn({ path }: { path: string }) {
           <Home mine={mine} shared={shared} loading={loading} failed={failed} onRetry={load} />
         ) : path === '/unfiled' ? (
           <Unfiled mine={mine} loading={loading} onRefresh={load} />
+        ) : folderTarget !== null ? (
+          <FolderViewPage
+            target={folderTarget}
+            mine={mine}
+            shared={shared}
+            loading={loading}
+            onRefresh={load}
+          />
         ) : path === '/settings/sessions' ? (
           <Sessions />
         ) : path === '/settings/brands' ? (

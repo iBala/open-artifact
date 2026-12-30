@@ -69,10 +69,12 @@ export function Link({
   to,
   children,
   className,
+  title,
 }: {
   to: string;
   children: React.ReactNode;
   className?: string;
+  title?: string;
 }) {
   const { navigate } = useRouter();
 
@@ -80,6 +82,7 @@ export function Link({
     <a
       href={withBase(to)}
       className={className}
+      title={title}
       onClick={(event) => {
         if (event.defaultPrevented) return;
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
