@@ -71,6 +71,41 @@ export function registerLegalRoutes(app: Hono<AppEnv>, context: AppContext): voi
     return c.body(termsMarkdown);
   });
 
+  const publicPages = [
+    '/',
+    '/compare',
+    '/compare/claude-projects',
+    '/compare/google-workspace',
+    '/compare/microsoft-365',
+    '/compare/notion',
+    '/compare/chatgpt-canvas',
+    '/compare/confluence',
+    '/privacy',
+    '/terms',
+  ];
+  const baseUrl = config.baseUrl.replace(/\/+$/, '');
+  const sitemapXml = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ...publicPages.map((p) => `  <url><loc>${baseUrl}${p}</loc></url>`),
+    '</urlset>',
+  ].join('\n');
+  const robotsTxt = `User-agent: *\nAllow: /\nSitemap: ${baseUrl}/sitemap.xml\n`;
+
+  app.get('/sitemap.xml', (c: Context<AppEnv>) => {
+    c.header('Content-Type', 'application/xml; charset=utf-8');
+    c.header('Cache-Control', 'public, max-age=3600');
+    c.header('X-Content-Type-Options', 'nosniff');
+    return c.body(sitemapXml);
+  });
+
+  app.get('/robots.txt', (c: Context<AppEnv>) => {
+    c.header('Content-Type', 'text/plain; charset=utf-8');
+    c.header('Cache-Control', 'public, max-age=3600');
+    c.header('X-Content-Type-Options', 'nosniff');
+    return c.body(robotsTxt);
+  });
+
   /**
    * Proof to a directory that whoever submitted this server also controls the
    * domain it answers on. The value is handed out by the directory and means

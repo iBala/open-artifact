@@ -32,6 +32,7 @@ import { NewDeckHost } from './components/folders/new-deck.js';
 import { safeDecode } from './doc/safe-urls';
 
 const SignIn = lazy(() => import('./pages/SignIn.jsx').then((m) => ({ default: m.SignIn })));
+const ComparePage = lazy(() => import('./pages/Compare.jsx').then((m) => ({ default: m.ComparePage })));
 const Unfiled = lazy(() => import('./pages/Unfiled.jsx').then((m) => ({ default: m.Unfiled })));
 const FolderViewPage = lazy(() => import('./pages/FolderView.jsx').then((m) => ({ default: m.FolderViewPage })));
 const Sessions = lazy(() => import('./pages/Sessions.jsx').then((m) => ({ default: m.Sessions })));
@@ -99,6 +100,16 @@ function Shell() {
         setStatus('signed-out');
       });
   }, []);
+
+  const compareMatch = /^\/compare(?:\/([^/]+))?\/?$/.exec(path);
+  if (compareMatch) {
+    const slug = compareMatch[1] ? safeDecode(compareMatch[1]) : null;
+    return (
+      <Suspense fallback={<div className="min-h-dvh" />}>
+        <ComparePage slug={slug} signedIn={status === 'signed-in' && user !== null} />
+      </Suspense>
+    );
+  }
 
   if (status === 'checking') {
     // Deliberately blank. Anything here would flash for the fraction of a
